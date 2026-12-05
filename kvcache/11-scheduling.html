@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>11. 调度 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="11-scheduling.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>11. 调度：组批、切块与 PD 分离</h1>
+<p>前面算的都是“一条序列”或“固定 batch”的成本。真实服务里，请求不断到达、长度各不相同、有的 prefill 很长、有的 decode 很久。调度器要在容量、带宽、SLO 之间做取舍。这一节把 TTFT、TPOT、吞吐写成公式，再看 continuous batching、chunked prefill、prefill/decode 分离各自改哪一项。</p>
+
+<h2>11.1 四个指标</h2>
+<ul>
+<li><b>TTFT</b>（time to first token）：从请求到达到第一个 token 返回，包含排队 + prefill + 采样。</li>
+<li><b>TPOT</b>（time per output token）：decode 阶段相邻 token 的间隔，近似等于一步 decode 的时间。</li>
+<li><b>吞吐</b>：单位时间生成的 token 数，通常按整机统计。</li>
+<li><b>goodput</b>：满足 SLO 的有效吞吐；超时的请求再快也不算。</li>
+</ul>
+<p>它们不是一回事：把 batch 加大，吞吐上升，但 TPOT 也上升；超过 SLO 后，goodput 反而下降。</p>
+
+<h2>11.2 一步 decode 的时间</h2>
+<p>沿用第 4 节：</p>
+\[
+t_{\text{mem}}=\frac{M_w+BmT}{W},
+\]
+\[
+t_{\text{flop}}=\frac{B(2P+4LDT)}{F},
+\]
+\[
+t_{\text{dec}}(B)=\max(t_{\text{mem}},t_{\text{flop}}).
+\]
+<p>吞吐</p>
+\[
+X(B)=\frac{B}{t_{\text{dec}}(B)}.
+\]
+<p>当 <span>\(B\)</span> 很小时，第一项里的 <span>\(M_w\)</span> 占主导，<span>\(t_{\text{dec}}\approx M_w/W\)</span>，吞吐随 <span>\(B\)</span> 线性上升；当 <span>\(BmT\gg M_w\)</span> 时，<span>\(t_{\text{dec}}\approx BmT/W\)</span>，吞吐饱和在</p>
+\[
+X_{\max}=\frac{W}{mT}.
+\]
+<p>这和第 4 节的 <span>\(I_\infty\)</span> 是同一件事的两面。</p>
+<p>TPOT 约束给 batch 上限：</p>
+\[
+B_{\text{SLO}}=\max\{B:\ t_{\text{dec}}(B)\le \text{TPOT}_{\text{SLO}}\}.
+\]
+<p>8K、70B、bf16、3.35 TB/s：</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">B</th><th class="num">TPOT</th><th class="num">吞吐</th></tr></thead><tbody>
+<tr><td class="num">1</td><td class="num">42.6 ms</td><td class="num">23 tok/s</td></tr>
+<tr><td class="num">4</td><td class="num">45.0 ms</td><td class="num">89 tok/s</td></tr>
+<tr><td class="num">10</td><td class="num">49.8 ms</td><td class="num">201 tok/s</td></tr>
+<tr><td class="num">16</td><td class="num">54.6 ms</td><td class="num">293 tok/s</td></tr>
+<tr><td class="num">32</td><td class="num">67.4 ms</td><td class="num">475 tok/s</td></tr>
+<tr><td class="num">64</td><td class="num">93.1 ms</td><td class="num">688 tok/s</td></tr>
+</tbody></table></div>
+<p>TPOT 50 ms 时，<span>\(B\approx10\)</span>；再加 batch，吞吐虽然涨，SLO 已经破了。</p>
+
+<h2>11.3 Prefill 的时间</h2>
+<p>prefill 是计算受限的：</p>
+\[
+t_{\text{pre}}(T)\approx\max\left(
+\frac{M_w}{W},
+\ \frac{2PT+2LDT^2}{F}
+\right).
+\]
+<p>70B、8K：<span>\(2PT\approx1.15\times10^{15}\)</span>，<span>\(2LDT^2\approx8.8\times10^{13}\)</span>，合计约 <span>\(1.23\times10^{15}\)</span>，除以 989 TFLOPS 得 1.25 s，远大于读权重的 42 ms。</p>
+<p>prefill 和 decode 混在一个 batch 里时，一步的时间变成两项相加再取 max：</p>
+\[
+t_{\text{iter}}=\max(t_{\text{mem}},t_{\text{comp}}),
+\]
+\[
+t_{\text{comp}}=t_{\text{pre}}+t_{\text{flop}},
+\]
+\[
+t_{\text{pre}}=\frac{2PT_{\text{pre}}}{F},
+\]
+\[
+t_{\text{flop}}=\frac{B(2P+4LDT)}{F}.
+\]
+<p>长 prefill 会把整批的 TPOT 拉高，这就是“prefill 干扰 decode”。</p>
+
+<h2>11.4 Chunked prefill：把长 prefill 切片</h2>
+<p>把长度 <span>\(T\)</span> 的 prefill 切成 <span>\(c\)</span> 个 token 一片，每轮只处理一片：</p>
+\[
+t_{\text{iter}}^{(k)}=\max(t_{\text{mem}},t_{\text{comp}}^{(k)}),
+\]
+\[
+t_{\text{comp}}^{(k)}=t_{\text{pre}}^{(k)}+t_{\text{flop}},
+\]
+\[
+t_{\text{pre}}^{(k)}=\frac{2Pc+4LDc\,T_k}{F}.
+\]
+<p>其中 <span>\(T_k\)</span> 是处理到第 <span>\(k\)</span> 片时的上下文长度。总共需要 <span>\(\lceil T/c\rceil\)</span> 轮。</p>
+<p>它<b>不减少总 FLOPs</b>：注意力项加起来仍然约 <span>\(2LDT^2\)</span>，只是被拆开。它改的是：</p>
+<ul>
+<li><b>TTFT 更平滑：</b> 长 prefill 不会一次占满 1.25 s，而是分散到多轮。</li>
+<li><b>权重读取被摊薄：</b> 每一轮都要读一遍权重，但这一轮同时服务了 <span>\(B\)</span> 条 decode 序列，等于把 prefill 的权重读取消掉了一部分。</li>
+<li><b>TPOT 变差：</b> 每轮多了 <span>\(2Pc\)</span> 的计算；<span>\(c\)</span> 越大，decode 被拖得越久。</li>
+</ul>
+<p>所以 <span>\(c\)</span> 是“TTFT 平滑度”和“TPOT 抖动”的旋钮，不是越大越好。</p>
+
+<h2>11.5 Continuous batching：每一步重新组批</h2>
+<p>静态 batch 要等整批里最长的请求结束才能换人，短请求结束后槽位空转。continuous batching 在每个 decode 步检查：</p>
+<ol class="steps">
+<li>有新请求且块、token 预算够 → 准入。</li>
+<li>每个 running 序列推进一个 token。</li>
+<li>遇到 EOS 或达到最大长度 → 退出，释放块。</li>
+<li>下一轮重新组批。</li>
+</ol>
+<p>用 Little 定律看吞吐、并发、延迟的关系：</p>
+\[
+L=\lambda W,
+\]
+<p><span>\(L\)</span> 是系统内平均并发，<span>\(\lambda\)</span> 是吞吐（请求/秒），<span>\(W\)</span> 是平均逗留时间。continuous batching 通过减少“等最长请求”的空转来提高 <span>\(L\)</span>，从而在同样的 <span>\(W\)</span> 下提高 <span>\(\lambda\)</span>。</p>
+<p>但 <span>\(L\)</span> 不能无限大：它受容量（第 5 节）和 TPOT（第 4 节）双重约束。准入策略通常是“先到先服务 + 长度感知”：长请求排队，短请求优先，避免一个 32K prefill 堵住所有人。</p>
+
+<h2>11.6 PD 分离：prefill 和 decode 用不同的池子</h2>
+<p>prefill 是计算受限，decode 是带宽受限。放在同一组 GPU 上，长 prefill 会抢 decode 的算力和带宽，造成 TPOT 抖动。PD 分离把两件事拆到两个池子：</p>
+<ul>
+<li><b>Prefill 池：</b> 追求 TTFT，配置高算力，允许大 batch 的 prefill。</li>
+<li><b>Decode 池：</b> 追求 TPOT，配置高带宽，保持稳定的 decode batch。</li>
+<li><b>KV 传输：</b> prefill 完成后，把整段 KV 发给 decode 节点。</li>
+</ul>
+<p>传输量就是第 1 节的 <span>\(mT\)</span>。传输时间：</p>
+\[
+t_{\text{kv}}=\frac{mT}{W_{\text{link}}\,\eta_{\text{link}}}.
+\]
+<p>70B、8K、bf16：<span>\(mT=2.5\)</span> GiB。若链路 100 GB/s，<span>\(t_{\text{kv}}\approx27\)</span> ms；若 25 GB/s，约 107 ms。相比 prefill 的 1.25 s，前者只占 2%，后者占 8.6%。</p>
+<p>PD 分离成立的条件是“传输能被 prefill 掩盖”：</p>
+\[
+t_{\text{kv}}&lt;t_{\text{pre}} .
+\]
+<p>如果链路太慢，decode 池会空等 KV，TTFT 反而变差。跨节点用 RDMA/IB，同节点用 NVLink/PCIe；跨机房基本不可行。</p>
+
+<h2>11.7 一个完整的 SLO 算例</h2>
+<p>目标：70B、8K 上下文、TPOT ≤ 50 ms、TTFT ≤ 2 s。</p>
+<ul>
+<li>TPOT 给出 <span>\(B\le10\)</span>（bf16）或 <span>\(B\le72\)</span>（fp8 权重 + fp8 KV）。</li>
+<li>吞吐分别约 200 tok/s 和 1,450 tok/s。</li>
+<li>TTFT：prefill 约 1.25 s，留给排队 0.75 s。若每个 prefill 占 1.25 s，队列里最多等 0.75 s，意味着 prefill 池要能在一个 prefill 时间内清掉队列。</li>
+<li>若开启前缀缓存，命中 90% 的 prefill 可以把 1.25 s 降到约 0.13 s，TTFT 余量变大，队列可以更长。</li>
+</ul>
+<p>只优化 TPOT 或只优化 TTFT 都不够：decode 的 batch 上限决定吞吐，prefill 的队列决定首 token 延迟。两者共享 GPU，必须一起规划。</p>
+
+<h2>11.8 调度是在分配三种预算</h2>
+<div class="tablewrap"><table><thead><tr><th>预算</th><th>被谁消耗</th><th>调度手段</th></tr></thead><tbody>
+<tr><td>显存块</td><td>活跃 KV + 前缀缓存</td><td>准入、抢占、淘汰、量化</td></tr>
+<tr><td>带宽</td><td>decode 读 KV、prefill 读权重</td><td>batch 上限、chunk 大小、PD 分离</td></tr>
+<tr><td>算力</td><td>prefill、decode 的矩阵乘</td><td>chunk、优先级、并行切分</td></tr>
+</tbody></table></div>
+<div class="key"><span class="tag">一句话</span><p>调度不是“把 batch 调大”，而是在显存、带宽、算力三个预算里，按 SLO 分配。chunked prefill 用“TPOT 抖动”换“TTFT 平滑”，PD 分离用“网络传输”换“干扰隔离”。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>用 <span>\(t_{\text{dec}}\)</span> 公式，算 2K 上下文、70B、bf16 下 TPOT 50 ms 允许的 batch。</li>
+<li>证明当 <span>\(BmT\gg M_w\)</span> 时，吞吐趋近 <span>\(W/(mT)\)</span>。</li>
+<li>chunked prefill 的 <span>\(c\)</span> 取太小会有什么问题？取太大会有什么问题？</li>
+<li>PD 分离中，若 <span>\(t_{\text{kv}}>t_{\text{pre}}\)</span>，瓶颈在谁？怎么缓解？</li>
+<li>为什么“吞吐上升”不等于“goodput 上升”？举一个 SLO 被打破的例子。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

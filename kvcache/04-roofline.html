@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>4. 屋顶线 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="04-roofline.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>4. 屋顶线：decode 为什么是带宽问题</h1>
+<p>第 3 节看到，70B 生成 8K 个 token，纯计算只要 1.25 秒，实际却要 349 秒。差出来的时间全在“搬字节”。这一节把“算力”和“带宽”放到同一张屋顶线图上，推出 decode 的 batch 上限，并说明为什么优化顺序是先降字节、再谈算力。</p>
+
+<h2>4.1 算术强度</h2>
+<p>定义一次操作的<b>算术强度</b>（arithmetic intensity）为</p>
+\[
+I=\frac{\text{FLOPs}}{\text{bytes}} .
+\]
+<p>它回答“每从显存搬 1 字节，能做多少次浮点运算”。机器的屋顶线由两个常数决定：峰值算力 <span>\(F\)</span>（FLOP/s）和峰值带宽 <span>\(W\)</span>（byte/s）。两者的比值叫 ridge point：</p>
+\[
+R=\frac{F}{W}\quad\text{FLOP/byte}.
+\]
+<ul>
+<li><span>\(I&lt;R\)</span>：搬得太慢，算力吃不饱，<b>带宽受限</b>。</li>
+<li><span>\(I>R\)</span>：数据够用，算力成为上限，<b>计算受限</b>。</li>
+</ul>
+<p>H100 SXM（bf16 dense）：<span>\(F\approx989\)</span> TFLOPS，<span>\(W\approx3.35\)</span> TB/s，</p>
+\[
+R\approx\frac{989\times10^{12}}{3.35\times10^{12}}\approx295 .
+\]
+<p>也就是每搬 1 字节，至少要做 295 次运算，才算“不亏带宽”。</p>
+
+<h2>4.2 decode 的算术强度</h2>
+<p>设 batch 为 <span>\(B\)</span>，每条序列长度都是 <span>\(T\)</span>，权重占 <span>\(M_w\)</span> 字节（bf16 时 <span>\(M_w=2P\)</span>），每 token cache 为 <span>\(m\)</span>。一步 decode：</p>
+\[
+\text{FLOPs}=B\,(2P+4LDT),
+\]
+\[
+\text{bytes}=M_w+B\,mT .
+\]
+<p>所以</p>
+\[
+I(B,T)=\frac{B(2P+4LDT)}{M_w+BmT}.
+\]
+<p>两个极限很有用：</p>
+<ul>
+<li><span>\(B=1\)</span>：<span>\(I\approx2P/M_w=1\)</span>（bf16），远低于 295。单条 decode 是彻底的内存受限。</li>
+<li><span>\(B\to\infty\)</span>：<span>\(I_\infty=(2P+4LDT)/(mT)\)</span>。KV 的读取量随 <span>\(T\)</span> 线性增长，所以上下文越长，<span>\(I_\infty\)</span> 越小，越难进入计算受限。</li>
+</ul>
+<p>令 <span>\(I(B,T)=R\)</span>，解出临界 batch：</p>
+\[
+B^*=\frac{2P\,R}{2P+4LDT-R\,mT}.
+\]
+<p>分母必须为正；若 <span>\(2P+4LDT\le RmT\)</span>，则无论 batch 多大都到不了计算受限，decode 永远是带宽瓶颈。</p>
+
+<h2>4.3 70B 的数例</h2>
+<p>取 <span>\(P=70\times10^9\)</span>、<span>\(L=80\)</span>、<span>\(D=8192\)</span>、bf16、<span>\(m=327{,}680\)</span> B/token。</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">T</th><th class="num">I∞</th><th class="num">B*</th><th class="num">带宽上限</th><th class="num">算力上限</th></tr></thead><tbody>
+<tr><td class="num">128</td><td class="num">3346</td><td class="num">323</td><td class="num">79,870 tok/s</td><td class="num">7,047 tok/s</td></tr>
+<tr><td class="num">512</td><td class="num">843</td><td class="num">450</td><td class="num">19,968 tok/s</td><td class="num">6,997 tok/s</td></tr>
+<tr><td class="num">2,048</td><td class="num">217</td><td class="num">无</td><td class="num">4,992 tok/s</td><td class="num">6,803 tok/s</td></tr>
+<tr><td class="num">8,192</td><td class="num">60</td><td class="num">无</td><td class="num">1,248 tok/s</td><td class="num">6,125 tok/s</td></tr>
+<tr><td class="num">32,768</td><td class="num">21</td><td class="num">无</td><td class="num">312 tok/s</td><td class="num">4,378 tok/s</td></tr>
+</tbody></table></div>
+<p>读法：</p>
+<ul>
+<li>短上下文（128、512）时，只要 batch 够大，可以进入计算受限；<span>\(B^*\)</span> 分别是 323 和 450。</li>
+<li>上下文到 2K 以上，<span>\(I_\infty&lt;R\)</span>，无论怎么加 batch，都到不了算力上限。此时吞吐上限由 <span>\(W/(mT)\)</span> 决定，加 batch 只会线性增加 TPOT。</li>
+<li>8K 时理论上限约 1,248 tok/s；这只是“带宽全部用来读 KV”的理想值，实际还要读权重、写新 token，能到几百就不错。</li>
+</ul>
+<div class="key"><span class="tag">关键结论</span><p>长上下文 decode 的天花板不是 FLOPS，而是 <span>\(W/(mT)\)</span>。要提吞吐，先降 <span>\(m\)</span>（量化/结构压缩）或降 <span>\(T\)</span>（缓存/驱逐），再考虑换更快的卡。换一张算力翻倍但带宽不变的卡，对长上下文 decode 几乎没有帮助。</p></div>
+
+<h2>4.4 固定 batch 看时间</h2>
+<p>一步的时间是</p>
+\[
+t_{\text{mem}}=\frac{M_w+BmT}{W},
+\]
+\[
+t_{\text{flop}}=\frac{B(2P+4LDT)}{F},
+\]
+\[
+t_{\text{step}}=\max(t_{\text{mem}},t_{\text{flop}}).
+\]
+<p>8K 上下文，70B：</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">B</th><th class="num">读字节</th><th class="num">带宽时间</th><th class="num">算力时间</th><th class="num">吞吐</th></tr></thead><tbody>
+<tr><td class="num">1</td><td class="num">142.7 GB</td><td class="num">42.6 ms</td><td class="num">0.16 ms</td><td class="num">23 tok/s</td></tr>
+<tr><td class="num">10</td><td class="num">166.8 GB</td><td class="num">49.8 ms</td><td class="num">1.6 ms</td><td class="num">201 tok/s</td></tr>
+<tr><td class="num">32</td><td class="num">225.9 GB</td><td class="num">67.4 ms</td><td class="num">5.2 ms</td><td class="num">475 tok/s</td></tr>
+<tr><td class="num">64</td><td class="num">311.8 GB</td><td class="num">93.1 ms</td><td class="num">10.5 ms</td><td class="num">688 tok/s</td></tr>
+</tbody></table></div>
+<p>batch 从 1 到 64，吞吐涨了 30 倍，但每步延迟也从 42.6 ms 涨到 93.1 ms。如果 SLO 要求 TPOT ≤ 50 ms，8K 上下文下只有 <span>\(B\approx10\)</span>：</p>
+\[
+(140+2.68B)/3.35\le0.05,
+\]
+\[
+\Longrightarrow\quad
+B\le\frac{0.05\times3350-140}{2.68}\approx10 .
+\]
+<p>这就是“容量够、但 SLO 不允许”的典型：显存也许能放 180 条 8K 序列，但 50 ms 的 TPOT 只允许 10 条同时解码。第 5 节算容量，第 11 节把 SLO 放进调度。</p>
+
+<h2>4.5 优化顺序</h2>
+<p>按对 <span>\(t_{\text{step}}\)</span> 的影响排序：</p>
+<ol class="steps">
+<li><b>降权重字节。</b> 70B bf16 是 140 GB；fp8 是 70 GB。小 batch 时权重项占主导，直接减半。</li>
+<li><b>降 KV 字节。</b> fp8 把 <span>\(m\)</span> 减半；GQA/MLA 在结构上降 <span>\(H_{kv}d\)</span>。长上下文、大 batch 时 KV 项占主导。</li>
+<li><b>提高 batch。</b> 摊薄权重，但受 SLO 和容量约束。</li>
+<li><b>换带宽更高的卡。</b> 对 <span>\(I&lt;R\)</span> 的负载，带宽是硬上限；算力再高也用不上。</li>
+</ol>
+<p>把权重和 KV 都换成 fp8，8K、TPOT 50 ms 的 batch 上限变成：</p>
+\[
+B\le\frac{0.05\times3350-70}{1.342}\approx72 .
+\]
+<p>吞吐从约 200 tok/s 提到约 1,450 tok/s。这不是算力变强，是每步搬的字节少了。</p>
+
+<h2>4.6 屋顶线的边界</h2>
+<p>真实机器还有三个修正：</p>
+<ul>
+<li><b>利用率。</b> 峰值带宽是理论值，实际大矩阵乘/注意力内核通常能到 70%～90%；算力也是。把 <span>\(F,W\)</span> 乘上 0.7 更接近实测。</li>
+<li><b>读写混合。</b> 写新 KV 与读旧 KV 争带宽；分页的随机访问会降低有效带宽。</li>
+<li><b>并行切分。</b> TP 会把权重和 KV 切到多卡，单卡带宽仍是瓶颈，但总带宽叠加；通信又会占一部分（第 12 节）。</li>
+</ul>
+<div class="warn"><span class="tag">别拿峰值算 SLO</span><p>用 3.35 TB/s 算出 42.6 ms，实测可能是 55～60 ms。容量规划留 20% 余量，SLO 规划留 30%。第 15 节会给一份实测对账方法。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>用 <span>\(F=312\)</span> TFLOPS、<span>\(W=2.04\)</span> TB/s 算 A100 80GB 的 ridge point。</li>
+<li>70B、8K、batch 1 时，权重和 KV 各占读字节的百分之多少？</li>
+<li>若只把 KV 换成 fp8、权重仍是 bf16，8K、TPOT 50 ms 的 batch 上限是多少？</li>
+<li>为什么 <span>\(T\)</span> 越大，<span>\(I_\infty\)</span> 越小？用公式说明。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

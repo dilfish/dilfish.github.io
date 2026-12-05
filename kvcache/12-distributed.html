@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>12. 分布式 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="12-distributed.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>12. 分布式：TP、PP、SP 与 KV 传输</h1>
+<p>单卡放不下时，要把模型和 KV 切开。切法不同，KV 放在哪、通信多少、能不能共享，完全不同。这一节把四种并行拆开：<b>TP 切头，PP 切层，SP 切序列，PD 切阶段</b>。每一种都给一条 KV 账和一条通信账。</p>
+
+<h2>12.1 TP：按头切，KV 基本不通信</h2>
+<p>张量并行把 Q/K/V 的输出维度切到 <span>\(t_p\)</span> 张卡上。每个 rank 分到</p>
+\[
+H/t_p\ \text{个 Q 头},\qquad H_{kv}/t_p\ \text{个 KV 头}
+\]
+<p>（假设整除）。每层每个 rank 的 KV 字节是</p>
+\[
+m_{\text{rank}}=2sL\,\frac{H_{kv}}{t_p}\,d=\frac{m}{t_p}.
+\]
+<p>也就是说，TP 下 KV 容量按卡数线性分摊，这是它最舒服的地方。</p>
+<p>但如果 <span>\(H_{kv}&lt;t_p\)</span>，有的 rank 分不到完整的 KV 头。常见做法是复制：让每个 KV 头在多个 rank 上各存一份，保证每个 rank 至少有一个头。复制因子</p>
+\[
+f=\max\left(1,\frac{t_p}{H_{kv}}\right),
+\]
+<p>每 rank 的 KV 变成</p>
+\[
+m_{\text{rank}}=\frac{m}{\min(t_p,H_{kv})}.
+\]
+<p>例：<span>\(H_{kv}=8\)</span>、<span>\(t_p=16\)</span>，每 rank 仍要存 1 个头，等于 <span>\(m/8\)</span>，而不是 <span>\(m/16\)</span>。TP 超过 KV 头数后，容量收益减半。</p>
+<p><b>通信账。</b> TP 的注意力不需要 all-gather K/V：每个 rank 用自己那份头算自己的输出。需要通信的是输出投影后的 all-reduce：</p>
+\[
+\text{每层 all-reduce}\approx 2\,B\,T\,D\,s_{\text{act}}\ \text{byte}.
+\]
+<p>decode 时 <span>\(T=1\)</span>，这个量很小；prefill 时 <span>\(T\)</span> 很大，通信会和计算抢时间。70B、<span>\(B=10\)</span>、<span>\(T=8192\)</span>、<span>\(D=8192\)</span>、bf16，每层约 2.7 GB，80 层就是 214 GB；NVLink 600 GB/s 下约 0.36 s，已经和 prefill 的 1.25 s 同量级。所以 TP 的 prefill 不是“免费切”。</p>
+
+<h2>12.2 PP：按层切，KV 跟着层走</h2>
+<p>流水并行把 <span>\(L\)</span> 层分成 <span>\(p_p\)</span> 段，每段一个 stage。第 <span>\(i\)</span> 个 stage 只存自己那 <span>\(L_i\)</span> 层的 KV：</p>
+\[
+m_i=2sL_iH_{kv}d .
+\]
+<p>总量仍然是 <span>\(m\)</span>，只是分散到各 stage。PP 不需要在 stage 之间搬 KV：一个 token 的 K/V 永远留在它所属的层所在的 stage。stage 之间只传激活（每层边界一次），decode 时是 <span>\([B,1,D]\)</span>，很小；prefill 时是 <span>\([B,T,D]\)</span>。</p>
+<p>PP 的代价是流水线气泡。设 <span>\(p_p\)</span> 个 stage、<span>\(M\)</span> 个 micro-batch，稳态利用率约为</p>
+\[
+\eta_{\text{pipe}}=\frac{M}{M+p_p-1}.
+\]
+<p><span>\(M\)</span> 越大，气泡占比越小；但 <span>\(M\)</span> 受显存和 batch 上限约束。PP 适合跨节点放超大模型，因为 stage 之间只传激活，不传 KV。</p>
+
+<h2>12.3 SP：按序列切，KV 要 all-gather</h2>
+<p>序列并行把长度 <span>\(T\)</span> 切成 <span>\(s_p\)</span> 段，每个 rank 存 <span>\(T/s_p\)</span> 个位置。每层每个 rank 的 KV 是</p>
+\[
+m_{\text{rank}}=\frac{m}{s_p}.
+\]
+<p>听起来和 TP 一样省，但注意力需要看到全部 key：每个 rank 只有一段 KV，必须把其他段的 K/V 收集过来，或者用 ring attention 逐块交换。以 all-gather 为例，每层要搬</p>
+\[
+2\,B\,s\,H_{kv}\,T\,d\ \text{byte}
+\]
+<p>（K 和 V 各一份全长）。把 <span>\(m=2sLH_{kv}d\)</span> 代进去，每层约 <span>\(BmT/L\)</span>；所有层加起来约 <span>\(BmT\)</span>，相当于每步把整段 KV 再读一遍。也就是说，SP 把“单卡放不下”换成了“KV 流量翻倍”。</p>
+<p>SP 的适用场景是<b>单条超长序列</b>（比如 1M 上下文），不是提高吞吐。短序列用 SP 只会增加通信。</p>
+
+<h2>12.4 PD 分离：按阶段切，KV 要传输</h2>
+<p>第 11 节已经讲过 PD 的动机。这里补传输账。prefill 节点算完，把长度 <span>\(T\)</span> 的 KV 发给 decode 节点：</p>
+\[
+M_{\text{kv}}=mT,\qquad
+t_{\text{kv}}=\frac{mT}{W_{\text{link}}\eta}.
+\]
+<p>70B、8K、bf16 是 2.5 GiB：</p>
+<div class="tablewrap tight"><table><thead><tr><th>链路</th><th class="num">有效带宽</th><th class="num">传输时间</th></tr></thead><tbody>
+<tr><td>NVLink（同节点）</td><td class="num">450 GB/s</td><td class="num">约 6 ms</td></tr>
+<tr><td>IB 400G（跨节点）</td><td class="num">40 GB/s</td><td class="num">约 67 ms</td></tr>
+<tr><td>25G 以太网</td><td class="num">3 GB/s</td><td class="num">约 0.9 s</td></tr>
+</tbody></table></div>
+<p>跨节点 RDMA 还能接受；普通以太网会把 PD 的收益吃掉。传输可以和下一个请求的 prefill 重叠，条件是 <span>\(t_{\text{kv}}&lt;t_{\text{pre}}\)</span>；否则 decode 池会空等。</p>
+<p>如果 decode 节点已经有一模一样的前缀缓存，只需要传缺失的后缀，传输量从 <span>\(mT\)</span> 降到 <span>\(m(T-h)\)</span>。这也是 PD 和前缀缓存经常一起出现的原因。</p>
+
+<h2>12.5 DP 与前缀感知路由</h2>
+<p>数据并行是复制整个模型，每个副本有独立的 KV 和前缀树。请求落到哪个副本，就只能命中哪个副本的缓存。两种路由：</p>
+<ul>
+<li><b>前缀哈希：</b> 对前缀哈希取模，保证同前缀同副本；代价是负载可能倾斜。</li>
+<li><b>负载优先：</b> 选最空的副本；命中率靠本地复用，前缀分散时更好。</li>
+</ul>
+<p>常见折中：先按前缀哈希得到候选集，再在候选里选负载最低的；如果都超过水位，退回轮询。这样既保留命中率，又避免热点。</p>
+
+<h2>12.6 四种并行的对照</h2>
+<ul>
+<li><b>TP：</b>切头 / 矩阵；KV 各 rank 分头；不搬 KV，只 all-reduce 输出；适合单节点、大模型。</li>
+<li><b>PP：</b>切层；KV 按层留在各 stage；不搬 KV，只传激活；适合跨节点、超大模型。</li>
+<li><b>SP：</b>切序列；KV 各 rank 分段；每层 all-gather K/V；适合单条超长上下文。</li>
+<li><b>PD：</b>切阶段；KV 由 prefill 算完传给 decode；整段 KV 传输；适合分离 TTFT/TPOT。</li>
+</ul>
+
+<h2>12.7 组合时的账</h2>
+<p>真实部署常把几种并行叠起来，例如 TP=8 + PP=4 + DP=2。KV 的账要逐层算：</p>
+<ol class="steps">
+<li>PP 先把层分到 4 个 stage，每个 stage 的 <span>\(L_i=L/4\)</span>。</li>
+<li>每个 stage 内 TP=8 再分头，每 rank 的 KV 是 <span>\(m_i/\min(8,H_{kv})\)</span>。</li>
+<li>DP=2 复制两份，每份独立。</li>
+<li>前缀缓存只在副本内共享，跨副本要路由或传输。</li>
+</ol>
+<p>最容易踩的坑是“TP 超过 <span>\(H_{kv}\)</span> 后的复制”：账面上以为 16 卡能省 16 倍，实际只省 8 倍。规划时先看 <span>\(H_{kv}\)</span>，再决定 TP 大小。</p>
+
+<div class="key"><span class="tag">一句话</span><p>TP 切头，KV 不通信但容量按头分；PP 切层，KV 不通信但只适合大模型；SP 切序列，KV 通信翻倍；PD 切阶段，KV 要过网络。选并行先问“瓶颈是容量、带宽还是延迟”，再问“KV 要不要搬家”。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>70B、<span>\(H_{kv}=8\)</span>、TP=16，每 rank 的 KV 是 <span>\(m\)</span> 的几分之一？总 KV 是 <span>\(m\)</span> 的几倍？</li>
+<li>PP 有 4 个 stage、8 个 micro-batch，流水线利用率是多少？</li>
+<li>SP=8、8K 上下文，每步 all-gather 的 KV 字节约是多少（用 <span>\(BmT\)</span> 估）？和单卡读一遍比呢？</li>
+<li>PD 传输 8K、70B 的 KV，25G 以太网要多久？为什么这时候 PD 不划算？</li>
+<li>TP 的 prefill 通信为什么比 decode 大得多？用 <span>\(T\)</span> 说明。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

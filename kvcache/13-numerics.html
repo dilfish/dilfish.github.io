@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>13. 数值 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="13-numerics.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>13. 数值：存什么精度，误差怎么进 softmax</h1>
+<p>第 8 节讲“量化怎么算”，这一节讲“存进 cache 之后，数值上会发生什么”。同样是把 K/V 存成 bf16，有人只损失 0.4% 的相对精度，有人却在长上下文里崩掉；差别往往不在格式，而在<b>哪里累加、哪里减最大值、哪里用了低精度</b>。</p>
+
+<h2>13.1 存储精度和计算精度是两件事</h2>
+<p>“cache 用 bf16”通常只说明<b>存储</b>是 bf16。真正做矩阵乘时，可能：</p>
+<ul>
+<li>把 bf16 读进来，转成 fp32 累加；</li>
+<li>用 bf16 乘、fp32 加（Tensor Core 的常见模式）；</li>
+<li>把 fp8 反量化成 bf16 再算；</li>
+<li>softmax 的指数和分母始终在 fp32。</li>
+</ul>
+<p>所以“存储精度”决定容量和带宽，“计算精度”决定误差。两者可以不同，但反量化本身要花带宽和指令。</p>
+
+<h2>13.2 三种误差来源</h2>
+<ol class="steps">
+<li><b>存储舍入。</b> K/V 写进 cache 时被舍入到 bf16/fp8。相对误差由格式的有效位数决定，bf16 约 <span>\(2^{-8}\approx0.4\%\)</span>，fp8 e4m3 约 <span>\(2^{-4}\approx6.3\%\)</span>。</li>
+<li><b>累加误差。</b> 点积和加权和要对 <span>\(d\)</span> 或 <span>\(T\)</span> 项求和。fp16/bf16 累加会丢低位，fp32 累加约 <span>\(n\varepsilon\)</span>（最坏）或 <span>\(\sqrt n\varepsilon\)</span>（随机）。长上下文主要怕这一项。</li>
+<li><b>指数与减法。</b> softmax 先减最大值再取指数；减法是精确的（同号相近数相减在二进制里没有额外误差，但会放大相对误差），指数函数的输入误差会被放大 <span>\(e^{\delta s}\approx1+\delta s\)</span>，所以分数误差直接变成权重误差。</li>
+</ol>
+
+<h2>13.3 误差预算：从 K 到输出</h2>
+<p>用第 8.5 节的界。设 K 的每个元素相对误差为 <span>\(\varepsilon_K\)</span>，Q 精确，则</p>
+\[
+|\delta s_{ij}|
+\le\frac{\lVert q_i\rVert\,\lVert\delta k_j\rVert}{\sqrt d}
+\approx\varepsilon_K\,\frac{\lVert q_i\rVert\,\lVert k_j\rVert}{\sqrt d}.
+\]
+<p>如果分数本身是 <span>\(O(1)\)</span> 的量级，那么 <span>\(|\delta s|\sim\varepsilon_K\)</span>（差一个 <span>\(\sqrt d\)</span> 的常数，取决于 q/k 的尺度）。softmax 权重的总误差</p>
+\[
+\sum_i|\delta p_i|\le2\max_j|\delta s_j|,
+\]
+<p>所以 bf16 的 <span>\(\varepsilon_K\approx0.4\%\)</span> 对应权重误差上界约 0.8%；fp8 e4m3 的 6.3% 对应约 12.6% 的上界。这是最坏情况，实际通常小一个量级，但长上下文、尖峰注意力、离群通道会把它推向上界。</p>
+<p>V 的误差直接进输出：</p>
+\[
+\lVert\delta o\rVert\le2\max|\delta s|\max\lVert v\rVert+\max\lVert\delta v\rVert .
+\]
+<p>如果 <span>\(\lVert v\rVert\sim1\)</span>，bf16 的 V 误差约 0.4%，fp8 约 6.3%。所以 fp8 V 在短上下文可能没问题，在需要精确复述的长文档任务上就会暴露。</p>
+
+<h2>13.4 长上下文为什么更危险</h2>
+<p>三点叠加：</p>
+<ul>
+<li><b>求和项变多。</b> 点积长度 <span>\(d\)</span> 不变，但加权和要对 <span>\(T\)</span> 项求和；fp32 累加的误差随 <span>\(\sqrt T\)</span> 增长。</li>
+<li><b>权重更分散。</b> 上下文越长，softmax 越接近均匀，单个 token 的权重 <span>\(p_j\sim1/T\)</span>；V 的舍入误差被平均掉一部分，但 K 的分数误差会影响很多小权重。</li>
+<li><b>层数累积。</b> 每层的输出误差会作为下一层的输入误差。残差连接把误差原样传下去，不会自动清零；粗略地说，误差随层数线性增长。</li>
+</ul>
+<p>这也是为什么“8K 上测着没事”的 fp8 配置，到 128K 可能就崩：不是格式变了，是累加项和层数把误差堆起来了。</p>
+
+<h2>13.5 各部件建议的精度</h2>
+<ul>
+<li><b>K/V 存储：</b>bf16；fp8 需分组 scale。理由：容量 / 带宽 vs 误差。</li>
+<li><b>QK 点积：</b>fp32 累加。理由：<span>\(d\)</span> 项求和，低精度会丢有效位。</li>
+<li><b>softmax：</b>fp32，先减最大值。理由：防溢出、保相对精度。</li>
+<li><b>AV 加权和：</b>fp32 累加。理由：<span>\(T\)</span> 项求和。</li>
+<li><b>RoPE 角度：</b>fp32 计算。理由：长位置的角度误差会累积。</li>
+<li><b>block table：</b>int32。理由：块号是整数，不需要浮点。</li>
+</ul>
+<div class="warn"><span class="tag">RoPE 的低精度陷阱</span><p>如果位置 <span>\(j\)</span> 很大，<span>\(j\theta\)</span> 的相位对舍入很敏感。用 fp16 算 <span>\(j\theta\)</span> 再转成旋转，可能在长上下文里产生可见误差。做法是角度用 fp32 算，旋转后的 K 再存 bf16。</p></div>
+
+<h2>13.6 溢出、下溢与“减最大值”</h2>
+<p>softmax 的原始形式</p>
+\[
+p_j=\frac{e^{s_j}}{\sum_k e^{s_k}}
+\]
+<p>在 <span>\(s_j\)</span> 很大时溢出，很小时下溢。减最大值：</p>
+\[
+p_j=\frac{e^{s_j-m}}{\sum_k e^{s_k-m}},\qquad m=\max_k s_k .
+\]
+<p>分子最大是 1，分母在 <span>\([1,T]\)</span> 之间，不会溢出；最小的项可能下溢成 0，但它的权重本来就接近 0，误差可接受。分母用 fp32 累加，避免 <span>\(T\)</span> 很大时丢精度。</p>
+<p>在线 softmax（分块计算）把“减最大值”做成增量更新，数学上等价，只是舍入顺序不同。第 11 节的 paged attention 就依赖这个性质。</p>
+
+<h2>13.7 确定性与容差</h2>
+<p>同一组输入，用不同的 kernel（连续 vs 分页、不同 block size、不同 split-k）会得到不同的舍入结果。原因：</p>
+<ul>
+<li>浮点加法不满足结合律；</li>
+<li>GPU 的并行归约顺序不固定；</li>
+<li>atomic 累加的顺序不固定。</li>
+</ul>
+<p>所以测试不能用逐位相等，要用相对误差：</p>
+\[
+\text{rel}=\frac{\lVert a-b\rVert}{\lVert b\rVert}.
+\]
+<p>经验阈值：fp32 参考实现之间 <span>\(10^{-6}\)</span>～<span>\(10^{-5}\)</span>；bf16 存储 + fp32 累加约 <span>\(10^{-3}\)</span>；fp8 约 <span>\(10^{-2}\)</span>。如果误差比这些大一个量级，通常不是舍入，而是索引、mask、位置或反量化 scale 写错了。</p>
+
+<h2>13.8 一个误差预算的算例</h2>
+<p>目标：长上下文检索，允许输出相对误差 1%。</p>
+<ul>
+<li>K 用 bf16：分数误差约 0.4%，softmax 权重误差上界 0.8%，输出误差约 1% 量级。勉强达标。</li>
+<li>K 用 fp8 e4m3、per-tensor：分数误差约 6%，权重误差上界 12%，超预算。</li>
+<li>K 用 fp8、每 64 个元素一组 scale：局部动态范围缩小，误差可降到 1%～2%，再配合最近窗口 bf16，能压到 1% 以内。</li>
+</ul>
+<p>这就是“fp8 能用，但不能裸用”的定量解释。</p>
+
+<div class="key"><span class="tag">一句话</span><p>缓存精度不是“存进去就完了”：K 的误差经 softmax 放大，V 的误差直接叠加，累加和层数会把两者放大。默认用 bf16 存、fp32 算；要用 fp8，就分组 scale、保住近处、评测长上下文。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>bf16 的有效位数是多少？最大相对舍入误差约多少？fp8 e4m3 呢？</li>
+<li>为什么 softmax 要先减最大值？不减会在大分数时发生什么？</li>
+<li>fp32 累加 <span>\(10^4\)</span> 项，最坏相对误差的量级是多少？随机误差呢？</li>
+<li>同一模型，连续 KV 和分页 KV 的输出不完全相同。这是 bug 吗？怎么判断？</li>
+<li>设计一个 1% 误差预算的 fp8 KV 方案，写出 K、V、近处窗口各用什么精度。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>2. 合法性 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="02-validity.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>2. 合法性：什么时候可以复用缓存</h1>
+<p>缓存能接上，靠的不是“token 一样”，而是一组更强的不变量：<b>同一个模型、同一段前缀、同一组位置、同一种注意力语义、同一种数值格式</b>。这一节把这句话写成可检查的条件，并给出反例。</p>
+
+<h2>2.1 形式化：每层的 K/V 是什么的函数</h2>
+<p>把第 <span>\(l\)</span> 层的输入记作 <span>\(h_{1:t}^{(l)}\)</span>，位置编码记作 <span>\(\mathrm{pos}(j)\)</span>。K/V 的产生可以写成：</p>
+\[
+k_j^{(l)}=W_K^{(l)}\,\mathrm{PE}\big(h_j^{(l)},j\big),
+\]
+\[
+v_j^{(l)}=W_V^{(l)}h_j^{(l)} .
+\]
+<p>更一般地，写成两个函数：</p>
+\[
+k_j^{(l)}=f_l\big(x_{1:j},\,j\big),
+\qquad
+v_j^{(l)}=g_l\big(x_{1:j},\,j\big).
+\]
+<p>这里 <span>\(x_{1:j}\)</span> 是前缀 token，<span>\(j\)</span> 是位置。因果掩码保证 <span>\(j\)</span> 位置看不到 <span>\(j\)</span> 之后的内容，所以函数里不会出现未来 token。</p>
+
+<h2>2.2 归纳证明：追加新 token 不改旧缓存</h2>
+<p>对层数 <span>\(l\)</span> 做归纳。</p>
+<p><b>基础：</b>第 0 层是 embedding，<span>\(h_j^{(0)}=E[x_j]+\mathrm{pos}(j)\)</span>，只依赖 <span>\(x_j\)</span> 和 <span>\(j\)</span>。</p>
+<p><b>归纳：</b>假设第 <span>\(l\)</span> 层所有 <span>\(j\le t\)</span> 的输入只依赖 <span>\(x_{1:j}\)</span> 和 <span>\(j\)</span>。注意力的输出是</p>
+\[
+o_j^{(l)}=\sum_{i\le j}p_{ji}\,v_i^{(l)},
+\]
+\[
+p_{ji}=\operatorname{softmax}_i\!\left(\frac{q_j^\top k_i}{\sqrt d}\right).
+\]
+<p>求和只到 <span>\(j\)</span>，所以 <span>\(o_j^{(l)}\)</span> 只依赖 <span>\(x_{1:j}\)</span> 和位置。残差、LayerNorm/RMSNorm（逐 token 做）、MLP（逐 token 做）都不跨位置，因此第 <span>\(l+1\)</span> 层的输入仍只依赖前缀和位置。归纳完成。</p>
+<p>于是，当新 token <span>\(x_{t+1}\)</span> 到来时，旧位置的 <span>\(k_j,v_j\)</span>（<span>\(j\le t\)</span>）作为前缀的函数没有变化。<b>它们可以原样保留。</b></p>
+<div class="key"><span class="tag">一句话证明</span><p>因果掩码把“第 <span>\(j\)</span> 个位置的表示”和“未来 token”切断了；只要前缀和位置不变，第 <span>\(j\)</span> 个位置的 K/V 就是一个常数。缓存只是把这个常数存下来。</p></div>
+
+<h2>2.3 位置：最容易被忽略的变量</h2>
+<p>函数 <span>\(f_l\)</span> 的第二个参数是位置 <span>\(j\)</span>。不同位置编码对缓存的依赖不同：</p>
+<ul>
+<li><b>可学习绝对位置：</b>K 依赖绝对位置；embedding 已加进输入，直接存算好的 K/V。</li>
+<li><b>RoPE：</b>K 依赖位置（旋转角随 <span>\(j\)</span>）；建议存<b>旋转后</b>的 K；若存旋转前，读时按原位置补旋转。</li>
+<li><b>ALiBi：</b>K 不依赖绝对位置；K/V 与位置无关；偏置在打分时按距离加。</li>
+<li><b>NoPE：</b>K 不依赖位置；K/V 与位置无关。</li>
+</ul>
+<p>以 RoPE 为例，第 <span>\(j\)</span> 个位置的旋转是</p>
+\[
+k'_j=R_j\,k_j,
+\]
+\[
+R_j=\operatorname{diag}\big(R(j\theta_1),\dots,R(j\theta_{d/2})\big).
+\]
+<p>其中每个 <span>\(R(\alpha)\)</span> 是 <span>\(2\times2\)</span> 旋转矩阵。缓存里存的如果是 <span>\(k'_j\)</span>，追加时只需要对新 token 用 <span>\(R_t\)</span>；如果存的是 <span>\(k_j\)</span>，读的时候必须对每个旧位置重新乘 <span>\(R_j\)</span>，乘错位置就会得到完全不同的分数。</p>
+<div class="warn"><span class="tag">经典 bug</span><p>左 padding 的 batch 里，序列的真实起始位置不是 0。如果 position ids 没跟着 padding 调整，旧 token 的 RoPE 角度整体偏移，缓存看起来“能跑”，但输出会悄悄变差。位置错不会报 shape error，只会让模型变笨。</p></div>
+
+<h2>2.4 复用条件的清单</h2>
+<p>下面任何一项不同，缓存都不能直接接上：</p>
+<ol class="steps">
+<li><b>模型与权重。</b> 不同 checkpoint、不同 LoRA adapter、不同专家路由，K/V 都不同。</li>
+<li><b>token 前缀。</b> 必须逐 token 相同，包括 system prompt、BOS、分隔符、空格。</li>
+<li><b>位置。</b> 同一段 token 出现在不同位置，K 不同（RoPE/绝对位置）。</li>
+<li><b>注意力语义。</b> 因果掩码、滑动窗口大小、sink 数量、是否跨文档共享，都会改变可见集合。</li>
+<li><b>数值格式。</b> bf16 与 fp8 的 K/V 不是同一个数；量化 scale 变了也不能混用。</li>
+<li><b>并行切分。</b> TP/PP 的切法变了，块表与物理布局可能不兼容。</li>
+</ol>
+<p>工程上把这六项压成一个“缓存命名空间”或“salt”：</p>
+\[
+\begin{aligned}
+\text{ns}=H(&\text{model id},\ \text{adapter id},\\
+&\text{dtype},\ \text{mask},\ \text{parallel}).
+\end{aligned}
+\]
+<p>只有同一个 <span>\(\text{ns}\)</span> 下的块才允许互相引用。</p>
+
+<h2>2.5 哈希链：怎么判断“前缀真的相同”</h2>
+<p>逐 token 比较太慢。按块做链式哈希：</p>
+\[
+h_0=H(\text{ns}),
+\]
+\[
+h_i=H\big(h_{i-1},\ \text{block }i\big).
+\]
+<p>第 <span>\(i\)</span> 块的哈希包含了从第 0 块到第 <span>\(i\)</span> 块的全部 token，所以两个序列的第 <span>\(i\)</span> 块哈希相等，等价于它们的前 <span>\(i+1\)</span> 块逐 token 相同。位置也随之确定：块 <span>\(i\)</span> 的起始位置就是 <span>\(ib\)</span>。</p>
+<p>这也是前缀缓存（第 7 节）能做 O(1) 查找的基础：用 <span>\(h_i\)</span> 做 key，block table 做 value。</p>
+
+<h2>2.6 三个反例</h2>
+<p><b>反例一：同样的 token，不同位置。</b> 序列 A 是 <span>\([\![\text{sys}]\!]+\text{user}\)</span>，序列 B 是 <span>\([\![\text{prefix}]\!]+\text{sys}+\text{user}\)</span>。即使 <span>\([\![\text{sys}]\!]\)</span> 这段 token 完全相同，它在 B 里的位置整体后移，RoPE 角度不同，K 不能复用。</p>
+<p><b>反例二：改了 chat template。</b> 上一版模板在 system 后加了一个换行，这一版没加。token 序列变了，哈希链在第一个不同的 token 处就分叉，后面的块全部失效。</p>
+<p><b>反例三：滑动窗口。</b> 模型原本用全注意力，后来开了窗口 <span>\(W\)</span>。旧缓存里保留了窗口外的 K/V；如果直接接上，新 query 会看到本不该看到的远距离 token。要么按窗口截断，要么重新算。</p>
+
+<h2>2.7 安全：前缀缓存是共享资源</h2>
+<p>前缀缓存会暴露“某个前缀是否存在、被用过几次”。在多租户环境里，这可以被用来探测其他用户是否发过某段内容（计时侧信道）。做法：</p>
+<ul>
+<li>按租户加 salt，<span>\(\text{ns}=H(\text{tenant id},\dots)\)</span>，不同租户的块永不共享。</li>
+<li>共享系统提示词时，只共享公开、固定的部分，并在命中统计里做聚合。</li>
+<li>不把“命中长度”直接返回给客户端，避免逐 token 探测。</li>
+</ul>
+<p>正确性和安全性是两笔独立的账：语义上合法，不代表允许跨租户复用。</p>
+
+<div class="key"><span class="tag">检查表</span><p>接缓存前问五句：模型一样吗？adapter 一样吗？token 逐位一样吗？位置一样吗？mask/精度/切分一样吗？五句都“是”，才能把 block table 指过去；有一句不确定，就重新 prefill。重算最多是慢，接错是错。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>ALiBi 模型为什么可以只按 token 前缀共享，而不必担心绝对位置？RoPE 模型为什么不行？</li>
+<li>如果缓存存的是旋转前的 K，读时对旧位置补 <span>\(R_j\)</span>，每步多做多少次乘法？和存旋转后的 K 比，哪个更划算？</li>
+<li>设计一个命名空间 <span>\(\text{ns}\)</span>，至少包含五个字段，并说明漏掉每个字段会出什么错。</li>
+<li>为什么哈希链要包含前一块的哈希，而不是只哈希当前块？</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>8. 量化 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="08-quantization.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>8. 量化：仿射、分组与误差传播</h1>
+<p>第 1 节的 <span>\(m=2sLH_{kv}d\)</span> 里，<span>\(s\)</span> 是唯一可以直接砍半的因子：bf16 的 2 字节换成 fp8 的 1 字节，容量和读取流量同时减半。代价是 K/V 不再是精确值。这一节把“量化误差”从舍入步长一路推到 softmax 权重，回答两个问题：误差有多大？为什么 K 和 V 要用不同的粒度？</p>
+
+<h2>8.1 仿射量化</h2>
+<p>给定步长 <span>\(s_q\)</span>、零点 <span>\(z\)</span>、位宽 <span>\(b\)</span>，量化与反量化是</p>
+\[
+q=\operatorname{clamp}\!\big(\operatorname{round}(x/s_q)+z\big),
+\]
+\[
+\hat x=s_q\,(q-z).
+\]
+<p>对称量化取 <span>\(z=0\)</span>，整数范围 <span>\([-2^{b-1},2^{b-1}-1]\)</span>。步长通常由最小/最大决定：</p>
+\[
+s_q=\frac{x_{\max}-x_{\min}}{2^b-1}
+\quad\text{或}\quad
+s_q=\frac{\max|x|}{2^{b-1}-1}.
+\]
+<p>前者的范围更紧，但有零点；后者实现简单，适合权重和 K/V。</p>
+
+<h2>8.2 舍入误差：方差是步长的平方除以 12</h2>
+<p>忽略裁剪，舍入误差 <span>\(\varepsilon=\hat x-x\)</span> 在 <span>\([-s_q/2,s_q/2]\)</span> 上近似均匀。均值</p>
+\[
+\mathbb E[\varepsilon]=\frac{1}{s_q}\int_{-s_q/2}^{s_q/2}e\,de=0 .
+\]
+<p>方差</p>
+\[
+\operatorname{Var}(\varepsilon)
+=\frac{1}{s_q}\int_{-s_q/2}^{s_q/2}e^2\,de
+=\frac{s_q^2}{12}.
+\]
+<p>所以量化噪声的均方误差是 <span>\(s_q^2/12\)</span>。步长减半，噪声降到四分之一；位宽每多 1 位，信噪比约提高 6 dB。</p>
+<p>如果信号标准差是 <span>\(\sigma_x\)</span>，相对误差约为</p>
+\[
+\frac{\sqrt{s_q^2/12}}{\sigma_x}
+=\frac{s_q}{2\sqrt3\,\sigma_x}.
+\]
+<p>关键在 <span>\(s_q\propto\)</span> 动态范围。一个离群值把 <span>\(x_{\max}\)</span> 拉大 10 倍，步长就大 10 倍，噪声大 100 倍。所有“分组量化”的动机都在这里。</p>
+
+<h2>8.3 粒度：把动态范围切小</h2>
+<ul>
+<li><b>per-tensor：</b>1 个 scale；适合快速原型；一个离群值会毁掉全部通道。</li>
+<li><b>per-head：</b><span>\(H_{kv}\)</span> 个；头之间尺度差异大；头内仍可能有通道离群。</li>
+<li><b>per-token：</b><span>\(T\)</span> 个；适合 V（逐位置变化）；token 内仍有通道离群。</li>
+<li><b>per-channel：</b><span>\(d\)</span> 个；适合 K（通道离群稳定）；token 之间尺度会变。</li>
+<li><b>per-group：</b><span>\(Td/G\)</span> 个；fp8/int4 的折中；代价是元数据变多。</li>
+</ul>
+<p>分组的直觉：把 <span>\(T\times d\)</span> 的 K 矩阵切成 <span>\(G\)</span> 个一段，每段一个 scale。段越短，动态范围越小，误差越小；代价是每段要存一个 scale（通常 fp16/bf16），以及反量化时多一次乘加。</p>
+
+<h2>8.4 为什么 K 用 per-channel、V 用 per-token</h2>
+<p>K 和 V 进入注意力的方式不同：</p>
+\[
+s_{ij}=\frac{q_i^\top k_j}{\sqrt d},
+\qquad
+o_i=\sum_j p_{ij}v_j .
+\]
+<ul>
+<li><b>K 先过点积，再过 softmax。</b> 某些通道在几乎所有 token 上都有稳定的离群值（这是 LLM 激活的常见现象）。如果按 per-tensor 量化，这些通道把步长拉大，其他通道全被压扁。按 <b>per-channel</b> 量化，每个通道用自己的范围，离群通道不影响别人。</li>
+<li><b>V 直接线性加权。</b> 离群值更多是“某些 token 的整条向量很大”，而不是固定通道。按 <b>per-token</b> 量化，每个位置用自己的范围，避免一个长 token 拉大全局步长。</li>
+</ul>
+<p>KIVI 的做法就是 K per-channel、V per-token；它不是理论最优，而是抓住了这两类离群值的统计差异。</p>
+
+<h2>8.5 误差怎么进 softmax</h2>
+<p>设 K 有误差 <span>\(\delta k_j\)</span>，Q 暂时视为精确。分数误差：</p>
+\[
+\delta s_{ij}=\frac{q_i^\top\delta k_j}{\sqrt d},
+\qquad
+|\delta s_{ij}|\le\frac{\lVert q_i\rVert\,\lVert\delta k_j\rVert}{\sqrt d}.
+\]
+<p>softmax 对分数的雅可比是</p>
+\[
+\frac{\partial p_i}{\partial s_j}=p_i(\delta_{ij}-p_j).
+\]
+<p>于是</p>
+\[
+\delta p_i=p_i\Big(\delta s_i-\sum_j p_j\,\delta s_j\Big).
+\]
+<p>取绝对值求和，记 <span>\(\bar{\delta s}=\sum_j p_j|\delta s_j|\)</span>：</p>
+\[
+\begin{aligned}
+\sum_i|\delta p_i|
+&\le\sum_i p_i|\delta s_i|+\bar{\delta s}\\
+&=2\bar{\delta s}
+\le2\max_j|\delta s_j|.
+\end{aligned}
+\]
+<p>也就是说，<b>softmax 权重的总误差不超过最大分数误差的两倍</b>。这是一个很松但很有用的上界：想控制权重误差，先控制分数误差。</p>
+<p>再看输出。设 <span>\(\delta v_j\)</span> 是 V 的误差：</p>
+\[
+\delta o_i=\sum_j\delta p_{ij}\,v_j+\sum_j p_{ij}\,\delta v_j .
+\]
+<p>取范数：</p>
+\[
+\lVert\delta o_i\rVert
+\le2\max_j|\delta s_{ij}|\cdot\max_j\lVert v_j\rVert
+\]
+\[
++\max_j\lVert\delta v_j\rVert .
+\]
+<p>两项分别对应“K 误差经 softmax 放大”和“V 误差直接叠加”。实际误差通常远小于这个最坏界，因为正负误差会相互抵消；但界给出了调参方向：</p>
+<ul>
+<li>K 的误差被 <span>\(2\max|\delta s|\)</span> 放大，长上下文里 <span>\(|\delta s|\)</span> 还会随 <span>\(\lVert q\rVert\)</span> 增长，所以 K 要更保守。</li>
+<li>V 的误差直接进输出，量级由 <span>\(\lVert\delta v\rVert\)</span> 决定；per-token 量化能把大 token 的误差压住。</li>
+</ul>
+
+<h2>8.6 fp8 的两种格式</h2>
+<div class="tablewrap tight"><table><thead><tr><th>格式</th><th class="num">指数位</th><th class="num">尾数位</th><th class="num">最大相对舍入</th><th class="num">动态范围</th></tr></thead><tbody>
+<tr><td>fp32</td><td class="num">8</td><td class="num">23</td><td class="num">6e-8</td><td class="num">很大</td></tr>
+<tr><td>tf32</td><td class="num">8</td><td class="num">10</td><td class="num">4.9e-4</td><td class="num">很大</td></tr>
+<tr><td>bf16</td><td class="num">8</td><td class="num">7</td><td class="num">3.9e-3</td><td class="num">很大</td></tr>
+<tr><td>fp16</td><td class="num">5</td><td class="num">10</td><td class="num">4.9e-4</td><td class="num">±65504</td></tr>
+<tr><td>fp8 e4m3</td><td class="num">4</td><td class="num">3</td><td class="num">6.3e-2</td><td class="num">±448</td></tr>
+<tr><td>fp8 e5m2</td><td class="num">5</td><td class="num">2</td><td class="num">1.3e-1</td><td class="num">±57344</td></tr>
+</tbody></table></div>
+<p>“最大相对舍入”按 <span>\(2^{-p}\)</span> 算，<span>\(p\)</span> 是有效位数（含隐含位）。bf16 约 0.4%，fp8 e4m3 约 6.3%。后者的误差已经和“分数差 0.1”同量级，所以 fp8 K/V 通常要配 per-group scale（如每 64/128 个元素一个），把局部范围压下来。</p>
+<div class="warn"><span class="tag">fp8 不是“无脑减半”</span><p>fp8 e4m3 的动态范围只有 ±448，K 的离群通道很容易溢出。常见做法是 per-channel/per-group scale + 溢出裁剪；e5m2 范围大但精度更差。选哪种要看离群值分布，不能只看“都是 8 位”。</p></div>
+
+<h2>8.7 混合精度：近处 bf16，远处 fp8</h2>
+<p>最近的 token 对下一个 token 最重要，远处的历史可以更粗。设保留最近 <span>\(r\)</span> 个 token 为高精度，其余为低精度，平均字节：</p>
+\[
+\bar m=m\left(1-\frac{r}{T}\right)\frac{s_{\text{lo}}}{s_{\text{hi}}}
++m\frac{r}{T}.
+\]
+<p>例如整体 fp8、最近 256 个 token 用 bf16，8K 时平均字节约 <span>\(m(0.97\times0.5+0.03)=0.515m\)</span>，几乎减半，却保住了近处的精度。这类“残差窗口”在长上下文里很常见。</p>
+
+<h2>8.8 一张检查表</h2>
+<div class="key"><span class="tag">量化 KV 前</span><p>① 先确认是 K 还是 V 的误差更敏感（用 8.5 的界估，或直接做消融）；② K 优先 per-channel/group，V 优先 per-token；③ scale 用代表性数据校准，不用单个 batch 的极值；④ softmax 和累加保持 fp32；⑤ 评测要覆盖长上下文检索、代码、数学，不要只看短问答的困惑度。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>位宽从 8 降到 4，步长变成几倍？量化噪声变成几倍？</li>
+<li>一个通道的 <span>\(\max|x|\)</span> 是其他通道的 20 倍。per-tensor 和 per-channel 的步长差多少？噪声差多少？</li>
+<li>用 8.5 的界，若 <span>\(\max|\delta s|=0.05\)</span>、<span>\(\max\lVert v\rVert=4\)</span>、<span>\(\max\lVert\delta v\rVert=0.02\)</span>，输出误差上界是多少？</li>
+<li>为什么 fp8 e4m3 的“最大相对舍入”比 bf16 大 16 倍，但很多场景仍能用？提示：动态范围和分组。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

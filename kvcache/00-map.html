@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>0. 地图 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="00-map.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>0. 地图：一次请求里 KV cache 的八个时刻</h1>
+<p>先不谈公式，先把一次自回归请求摊开在时间轴上。下面八个时刻里，只有两个时刻会<b>写</b> cache，两个时刻会<b>读</b> cache，其余时刻决定这份缓存“还在不在、还算不算数”。</p>
+
+<h2>0.1 时间轴</h2>
+<p>设请求的 prompt 有 <span>\(T_p\)</span> 个 token，要生成 <span>\(T_g\)</span> 个新 token，模型有 <span>\(L\)</span> 层。</p>
+<ol class="steps">
+<li><b>到达与准入。</b> tokenize、套 chat template、算 position ids。调度器检查空闲块和 token 预算，决定排队还是立刻 prefill。此时 cache 还不存在。</li>
+<li><b>Prefill（一次或分块）。</b> 所有 prompt token 一起前向。第 <span>\(l\)</span> 层算出 <span>\(k_{1:T_p}^{(l)}\)</span>、<span>\(v_{1:T_p}^{(l)}\)</span>，<b>写入</b> cache。这是第一次写。</li>
+<li><b>首 token 采样。</b> 取最后一个位置的 logits，采样出 <span>\(y_1\)</span>。用户看到的 TTFT（time to first token）到此结束。</li>
+<li><b>Decode step。</b> 把 <span>\(y_{t}\)</span> 喂进去，只有 1 个 query。第 <span>\(l\)</span> 层算出新的 <span>\(k,v\)</span>，<b>追加</b>到 cache 末尾；然后让 <span>\(q\)</span> 与<b>全部</b>历史 <span>\(K_{1:t}\)</span> 做注意力。这是每步都发生的“一写一读”。</li>
+<li><b>压缩或驱逐（可选）。</b> 如果 cache 超预算，可能把旧块量化、搬到 CPU/SSD、或按重要性丢掉。账本在这一步被改写。</li>
+<li><b>停止。</b> 遇到 EOS 或达到 <span>\(T_g\)</span>。请求结束，但物理块不一定立刻释放——如果开了前缀缓存，它可能被留在池子里等下一个请求命中。</li>
+<li><b>释放或保留。</b> 引用计数减到 0 才真正回收；否则只撤掉当前序列的 block table。</li>
+<li><b>复用。</b> 下一个请求带着相同前缀到达，命中缓存，跳过第 2 步中对命中部分的计算。</li>
+</ol>
+
+<h2>0.2 一张清单看清“谁动 cache”</h2>
+<ul>
+<li><b>2. prefill：</b>写 <span>\(T_p\)</span> 个位置；所有层、所有 KV 头；写 <span>\(mT_p\)</span> 字节，算 <span>\(O(T_p^2)\)</span>。</li>
+<li><b>4. decode：</b>写 1 个、读 <span>\(T\)</span> 个；所有层、所有 KV 头；每步读写约 <span>\(mT\)</span> 字节。</li>
+<li><b>5. 压缩：</b>原地改或搬家；压缩器 / 调度器；一次读写整段 cache。</li>
+<li><b>7. 释放：</b>引用计数；块管理器；几乎为零。</li>
+<li><b>8. 复用：</b>读命中部分；prefill 内核；省掉命中 token 的投影。</li>
+</ul>
+<p>其中 <span>\(m\)</span> 是“每 token 每序列的 cache 字节数”，第 1 节会推出 <span>\(m=2sLH_{kv}d\)</span>。先记住它只依赖模型结构，不依赖长度。</p>
+
+<h2>0.3 三个账本，不要混着算</h2>
+<p>“KV cache 多大”至少有三种问法，单位不同，结论也不同：</p>
+<ul>
+<li><b>容量账：</b>一个 token 占多少字节，一条 <span>\(T\)</span> 长的序列占多少，<span>\(B\)</span> 条并发占多少。单位是 byte，决定“放不放得下”。</li>
+<li><b>流量账：</b>每生成一个 token，要读多少字节的 K/V、写多少字节。单位是 byte/token，决定 decode 的速度。</li>
+<li><b>时间账：</b>prefill 的 TTFT、decode 的 TPOT、整条请求的延迟。单位是秒，决定 SLO 能不能满足。</li>
+</ul>
+<div class="warn"><span class="tag">常见混淆</span><p>“GQA 省了 4 倍 KV”说的是<b>容量和读取流量</b>，不是注意力 FLOPs：<span>\(H\)</span> 个 Q 头仍然各自算分数。反过来，“分页省内存”省的是<b>预留造成的浪费</b>，不是每 token 的字节数。把三种账混在一起，就会得出“换了分页，带宽也降了 4 倍”这种不成立的结论。</p></div>
+
+<h2>0.4 为什么缓存能成立：一行证明</h2>
+<p>第 <span>\(l\)</span> 层第 <span>\(j\)</span> 个位置的 K/V 是前缀和位置的函数：</p>
+\[
+k_j^{(l)}=f_l(x_{1:j},\,j),
+\]
+\[
+v_j^{(l)}=g_l(x_{1:j},\,j).
+\]
+<p>因果掩码保证位置 <span>\(j\)</span> 看不到 <span>\(j\)</span> 之后的 token，所以追加新 token 不会改变任何旧的 <span>\(k_j,v_j\)</span>。归纳到所有层，就得到“缓存可以一直往后接”的结论。严格证明和所有例外（位置编码、左 padding、适配器）放在第 2 节。</p>
+
+<h2>0.5 全书路线</h2>
+<p>第 1 节先把 <span>\(m\)</span> 算出来；第 2 节给出“什么时候不能复用”；第 3～4 节把重算、容量、带宽放进同一个成本模型；第 5～10 节逐个改账本；第 11～15 节把单个请求放进调度器、并行组和真实机器。附录 A 是可以贴在显示器旁边的公式表。</p>
+
+<div class="key"><span class="tag">本课目标</span><p>读完后，给你一个模型配置（<span>\(L,H_{kv},d,s\)</span>）和一个负载（<span>\(T,B\)</span>），你应该能在纸上算出：每 token 多少字节、单卡最多几条、decode 每步多少毫秒、瓶颈是带宽还是算力，以及分页/量化/前缀缓存各自能改掉哪一项。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>把上面八个时刻里“写 cache”和“读 cache”的时刻各圈出来。prefill 阶段读不读 cache？</li>
+<li>如果请求在 decode 到一半被抢占并释放，重新接入时哪些时刻会重做？</li>
+<li>“前缀缓存命中”省掉的是第 2 步的全部，还是只有一部分？先凭直觉回答，第 7 节会算。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>9. 驱逐 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="09-eviction.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>9. 驱逐：窗口、汇点与注意力质量</h1>
+<p>容量不够时，除了量化，还可以直接<b>丢掉</b>一部分 K/V。丢掉哪些、丢多少、误差多大，是这一节的主题。先给一个精确的误差恒等式，再看三类策略：固定窗口、attention sink、按重要性选。</p>
+
+<h2>9.1 丢掉一部分 key，输出会差多少</h2>
+<p>固定一个 query，设完整 key 集合是 <span>\(K\)</span>，丢掉集合 <span>\(D\)</span>。记保留集合上的总权重 <span>\(P_D=\sum_{j\in D}p_j\)</span>。丢掉后必须重新归一化：</p>
+\[
+p'_j=\frac{p_j}{1-P_D},\qquad j\notin D,
+\]
+\[
+o'=\sum_{j\notin D}p'_j\,v_j
+=\frac{1}{1-P_D}\sum_{j\notin D}p_jv_j .
+\]
+<p>因为 <span>\(o=\sum_{j\notin D}p_jv_j+\sum_{j\in D}p_jv_j\)</span>，且 <span>\(\sum_{j\notin D}p_j=1-P_D\)</span>，可以推出一个干净的关系：</p>
+\[
+o'-o=\sum_{j\in D}p_j\,(o'-v_j).
+\]
+<p>推导：<span>\(o'=(1-P_D)o'/(1-P_D)=o_{\text{keep}}/(1-P_D)\)</span>，所以 <span>\(o_{\text{keep}}=(1-P_D)o'\)</span>，代入 <span>\(o=o_{\text{keep}}+\sum_D p_jv_j\)</span> 即可。</p>
+<p>取范数：</p>
+\[
+\begin{aligned}
+\lVert o'-o\rVert
+&\le\sum_{j\in D}p_j\big(\lVert o'\rVert+\lVert v_j\rVert\big)\\
+&\le2P_D\max_j\lVert v_j\rVert .
+\end{aligned}
+\]
+<p>因为 <span>\(o'\)</span> 是保留的 <span>\(v\)</span> 的凸组合，<span>\(\lVert o'\rVert\le\max\lVert v\rVert\)</span>。所以：</p>
+<div class="key"><span class="tag">误差界</span><p>丢掉的总注意力质量 <span>\(P_D\)</span> 越小，输出误差越小；上界是 <span>\(2P_D\max\lVert v\rVert\)</span>。这条式子把“保留哪些 token”变成了“怎样让被丢掉的注意力质量最小”。</p></div>
+<p>注意这是<b>单个 query、单层</b>的界。多层、多步会累积，实际误差通常比这个界小（正负抵消），但也可能被后续层放大。</p>
+
+<h2>9.2 滑动窗口：只留最近 W 个</h2>
+<p>最简单的策略：每个 query 只看最近 <span>\(W\)</span> 个 key。如果模型本来就是窗口注意力（如 Mistral 的滑动窗口层），这是<b>精确</b>的，不是近似；如果是全注意力，就变成近似，被丢掉的 <span>\(P_D\)</span> 取决于注意力有多集中。</p>
+<p>窗口的容量账很简单：每层每头只存 <span>\(W\)</span> 个位置，</p>
+\[
+M_{\text{win}}=mW\quad(\text{每序列}),
+\]
+<p>与上下文长度无关。代价是“看不到远处”。对摘要、检索、长文档问答，这通常是致命的；对聊天里的局部语法，影响不大。</p>
+
+<h2>9.3 attention sink：为什么开头几个 token 不能丢</h2>
+<p>StreamingLLM 观察到一个现象：保留<b>最前面几个 token</b>（通常 4 个）加上最近窗口，模型就能在远超训练长度的上下文上继续生成；只留最近窗口则会崩。这些开头的 token 被称为 attention sink（注意力汇点）。</p>
+<p>直觉解释：softmax 的权重必须和为 1。当当前 query 没有特别匹配的内容时，它需要一个“垃圾桶”来吸收多余的注意力质量；开头 token 对所有位置都可见，训练中逐渐承担了这个角色。丢掉它们，多余的 mass 会被迫分配到其他 token 上，输出就偏了。</p>
+<div class="warn"><span class="tag">这是经验规律</span><p>“4 个 sink token 够用”是实验观察，不是定理；不同的位置编码、训练数据、模型规模会有差异。工程上把它当默认值，但要在自己的模型上验证。</p></div>
+<p>容量账：<span>\(k\)</span> 个 sink 加 <span>\(W\)</span> 个窗口，每层每头 <span>\(k+W\)</span> 个位置。相比全量 <span>\(T\)</span>，当 <span>\(T\gg k+W\)</span> 时几乎常数。</p>
+
+<h2>9.4 H2O：按“被关注的历史”选</h2>
+<p>H2O 给每个 token 记一个累计重要性分数：</p>
+\[
+I_j=\sum_{t}p_{t,j},
+\]
+<p>也就是从生成开始到现在，位置 <span>\(j\)</span> 收到的注意力权重总和。预算为 <span>\(B\)</span> 个 token 时，保留分数最高的 <span>\(B\)</span> 个（heavy hitters），再加一个最近窗口。</p>
+<p>为什么是贪心而不是最优？把“保留集合 <span>\(S\)</span>”的目标写成“最大化保留的注意力质量”：</p>
+\[
+\max_{S,\,|S|\le B}\ \sum_{j\in S}I_j .
+\]
+<p>如果 <span>\(I_j\)</span> 是固定的（不随保留集合变化），这就是按分数排序取前 <span>\(B\)</span>，贪心就是最优。但实际中，丢掉一些 token 会改变后续 softmax 的归一化，<span>\(I_j\)</span> 会漂移；所以它是“用历史分数近似未来重要性”的启发式，不是严格最优。</p>
+<p>H2O 的代价：要维护每个位置的累计分数（每层每头一个标量），以及周期性重排。收益：比固定窗口更能保住“被反复关注”的 token，比如系统提示词、关键实体。</p>
+
+<h2>9.5 SnapKV：用最近的观察窗口打分</h2>
+<p>SnapKV 的思路：在 prefill 末尾取一段“观察窗口”（最后若干个 query），看它们对前缀各位置的注意力，把分数高的前缀位置留下。它假设“最近这段 query 的关注模式能代表未来”。</p>
+<p>步骤：</p>
+<ol class="steps">
+<li>prefill 完成后，取最后 <span>\(L_{\text{obs}}\)</span> 个 query 的注意力权重。</li>
+<li>对每个前缀位置，把观察窗口内的权重求和（或取最大），得到重要性分数。</li>
+<li>按分数选 top-<span>\(k\)</span>，可以按块/簇选择以保持连续。</li>
+<li>保留选中位置 + 最近窗口，丢掉其余。</li>
+</ol>
+<p>它比 H2O 少维护一份累计状态，但依赖“未来关注类似最近”的假设；对突然切换话题的对话，可能选错。</p>
+
+<h2>9.6 几种策略的对比</h2>
+<ul>
+<li><b>滑动窗口：</b>保留最近 <span>\(W\)</span>；精确（窗口模型）、实现简单；长距离检索、摘要会失效。</li>
+<li><b>sink + 窗口：</b>保留开头 <span>\(k\)</span> 个加最近 <span>\(W\)</span> 个；流式生成稳定、常数内存；需要中间细节时会失效。</li>
+<li><b>H2O：</b>保留高累计注意力加最近；能保住反复被关注的 token；一次性关键信息、分布漂移时会失效。</li>
+<li><b>SnapKV：</b>保留观察窗口高分加最近；无需训练、实现较轻；话题突变、观察窗口不代表未来时会失效。</li>
+</ul>
+
+<h2>9.7 预算怎么分</h2>
+<p>“每层每头都留同样多”通常不是最优。经验上：</p>
+<ul>
+<li>有些头负责“看局部”，窗口就够；有些头负责“检索”，需要保留长距离。</li>
+<li>浅层和深层的注意力模式不同，统一的 sink/窗口大小会浪费预算。</li>
+<li>可以按头的重要性（例如该头对输出的影响）分配不同预算，或者对检索头保留全量。</li>
+</ul>
+<p>代价是调度和内核更复杂：不同头长度不同，分页的块表要支持变长。很多系统先用统一预算，再针对少数关键头做例外。</p>
+
+<h2>9.8 评测：不要只看困惑度</h2>
+<p>驱逐的误差在短问答上可能看不出来，但在这些任务上会暴露：</p>
+<ul>
+<li><b>大海捞针：</b> 关键信息只出现一次，且可能不在开头/结尾。</li>
+<li><b>精确复制：</b> 要求逐字复述中间段落，V 的细节不能丢。</li>
+<li><b>多步算术/代码：</b> 需要同时保留多个中间结果。</li>
+<li><b>长文档摘要：</b> 需要覆盖全文，而不是最近窗口。</li>
+</ul>
+<div class="warn"><span class="tag">压缩比不是免费的</span><p>把 128K 压到 4K，容量省了 32 倍，但误差界里的 <span>\(P_D\)</span> 可能从 0.01 涨到 0.5。务必在目标任务上量准确率，而不是只看“还能生成通顺的句子”。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>若被丢掉的注意力质量 <span>\(P_D=0.1\)</span>、<span>\(\max\lVert v\rVert=3\)</span>，输出误差上界是多少？</li>
+<li>证明 <span>\(o'-o=\sum_{j\in D}p_j(o'-v_j)\)</span>。</li>
+<li>窗口模型和全注意力模型使用滑动窗口，语义上有什么本质区别？</li>
+<li>H2O 的贪心在什么假设下是最优的？实际中哪个假设不成立？</li>
+<li>为什么“开头 4 个 token”能当 sink，而中间随便 4 个 token 不行？</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

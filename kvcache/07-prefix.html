@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>7. 前缀缓存 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="07-prefix.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>7. 前缀缓存：命中、收益与淘汰</h1>
+<p>分页解决“同一条序列内部”的分配；前缀缓存解决“不同请求之间”的复用。典型场景是固定的 system prompt、few-shot 示例、多轮对话的历史、代码仓库的公共前缀。这一节先算“命中 h 个 token 到底省多少”，再讲 radix tree 怎么存、怎么淘汰、怎么防止串租户。</p>
+
+<h2>7.1 命中的收益：省的是哪一段计算</h2>
+<p>设总前缀长 <span>\(T=h+u\)</span>，其中 <span>\(h\)</span> 命中，<span>\(u\)</span> 是新 token。没有缓存时，prefill 要处理 <span>\(T\)</span> 个 token；有缓存时只处理 <span>\(u\)</span> 个，但新的 <span>\(u\)</span> 个 query 仍然要看到全部 <span>\(T\)</span> 个 key。</p>
+<p>用每对 query-key <span>\(4LD\)</span> 次运算的成本：</p>
+<ul>
+<li>完整 prefill 的注意力：<span>\(4LD\cdot T(T+1)/2=2LD\,T(T+1)\)</span>。</li>
+<li>命中后，只算后缀 <span>\(u\)</span> 个 query 对全部 <span>\(T\)</span> 个 key：<span>\(4LD\,uT\)</span>。</li>
+<li>投影与 MLP：从 <span>\(2PT\)</span> 降到 <span>\(2Pu\)</span>。</li>
+</ul>
+<p>省下的 FLOPs：</p>
+\[
+S=2Ph+2LD\,T(T+1-2u).
+\]
+<p>其中 <span>\(u=T-h\)</span>。总成本在分母，命中比例是</p>
+\[
+\frac{S}{2PT+2LDT(T+1)} .
+\]
+<p>两个极端：</p>
+<ul>
+<li><span>\(h=T\)</span>：<span>\(S=2PT+2LD T(T+1)\)</span>，省掉全部 prefill 计算。</li>
+<li><span>\(h=T/2\)</span>：投影省一半，但注意力项 <span>\(T(T+1)-2uT=T\)</span>，只剩 <span>\(2LDT\)</span>，相对 <span>\(2LDT^2\)</span> 几乎为零。也就是说，<b>命中一半 token，并不能省一半注意力</b>。</li>
+</ul>
+<div class="key"><span class="tag">反直觉</span><p>前缀缓存对“长前缀、短后缀”收益最大；对“前缀后缀各一半”的请求，省的主要是投影，注意力几乎没省。因为后缀的每个 query 仍然要看完整上下文。</p></div>
+
+<h2>7.2 数例：2000 token system prompt + 200 token 用户输入</h2>
+<p>70B，<span>\(T=2200\)</span>、<span>\(h=2000\)</span>、<span>\(u=200\)</span>。<span>\(P=70\times10^9\)</span>、<span>\(LD=80\times8192\)</span>。</p>
+<p>完整 prefill 的 FLOPs：</p>
+\[
+2\times70\times10^9\times2200\approx3.08\times10^{14},
+\]
+\[
+2\times655360\times2200\times2201\approx6.35\times10^{12},
+\]
+<p>合计约 <span>\(3.14\times10^{14}\)</span>。</p>
+<p>命中后的 FLOPs：</p>
+\[
+2\times70\times10^9\times200=2.8\times10^{13},
+\]
+\[
+4\times655360\times200\times2200\approx1.15\times10^{12},
+\]
+<p>合计约 <span>\(2.92\times10^{13}\)</span>。</p>
+<p>省下约 <span>\(2.85\times10^{14}\)</span>，占 90.7%。按 989 TFLOPS 算，prefill 计算时间从约 318 ms 降到约 30 ms。</p>
+<p>但别忘了权重读取：无论命中多少，prefill 仍要把 140 GB 权重读一遍，约 42 ms。它和计算是重叠的，所以 TTFT 大致是 <span>\(\max(\text{计算},\text{读权重})\)</span>：完整 prefill 约 318 ms，命中后计算降到约 30 ms，TTFT 的下限就变成约 42 ms。<b>命中率再高，TTFT 也有一个“读一遍权重”的地板。</b></p>
+
+<h2>7.3 命中率怎么定义</h2>
+<p>三个不同的命中率，报告时要写清楚：</p>
+<ul>
+<li><b>token 命中率：</b> <span>\(\sum h_i/\sum T_i\)</span>。决定省多少 FLOPs。</li>
+<li><b>请求命中率：</b> 命中长度大于 0 的请求占比。决定“有没有用”。</li>
+<li><b>字节命中率：</b> 命中的块字节 / 总请求块字节。决定省多少显存分配和写入。</li>
+</ul>
+<p>只有 token 命中率高、且命中集中在前缀时，收益才大。一个 90% token 命中率但每次只命中 20 个 token 的负载，TTFT 改善很小。</p>
+
+<h2>7.4 数据结构：radix tree</h2>
+<p>把 token 序列按块切开，用一棵前缀树存：</p>
+<ul>
+<li>根到某个节点的路径 = 一段 token 前缀；节点上存对应的物理块号、引用计数、最后访问时间。</li>
+<li>边可以压缩（radix tree）：只有分叉处才建新节点，公共前缀共享同一条边。</li>
+<li>查找：从根开始，按块哈希逐段匹配；命中到第 <span>\(k\)</span> 块，命中长度就是 <span>\(kb\)</span>（最后一块可能只命中一部分，取决于实现）。</li>
+<li>插入：在第一个不匹配的块处分叉，把剩余 token 建成新节点。</li>
+<li>引用：活跃请求持有路径上的引用；请求结束后释放自己的引用，但缓存保留一份，等待复用。</li>
+</ul>
+<p>哈希链（第 2.5 节）保证“路径相同”等价于“token 前缀逐位相同”，不需要逐 token 比对。</p>
+
+<h2>7.5 淘汰：LRU 不够，但通常够用</h2>
+<p>前缀缓存和活跃 KV 抢同一块显存。淘汰策略要满足两条：</p>
+<ol class="steps">
+<li><b>只淘汰引用计数为 0 的节点。</b> 活跃请求正在用的块不能动。</li>
+<li><b>按“未来还会不会被用”排序。</b> 最常见的是 LRU：淘汰最久没被访问的叶子；整棵子树都没人用时一起回收。</li>
+</ol>
+<p>LRU 的假设是“最近用过的前缀更可能再用”。对固定 system prompt 的负载，这个假设成立；对一次性长文档，命中率接近 0，缓存只会挤占活跃 KV。于是需要准入策略：</p>
+<ul>
+<li><b>只缓存长度超过阈值的公共前缀。</b> 太短的前缀省不了多少，还占块。</li>
+<li><b>按租户/业务分配配额。</b> 防止一个业务把缓存池打满。</li>
+<li><b>命中一次才晋升。</b> 第一次见到不缓存，第二次命中后才插入，过滤一次性前缀。</li>
+</ul>
+
+<h2>7.6 共享的边界</h2>
+<p>前缀缓存的合法性完全继承第 2 节：</p>
+<ul>
+<li>同一模型、同一 adapter、同一 dtype/量化 scale。</li>
+<li>token 逐位相同，位置从 0 开始相同。</li>
+<li>mask 语义相同（全注意力 vs 滑动窗口不能混）。</li>
+</ul>
+<p>多租户还要加租户 salt，避免计时侧信道。共享系统提示词时，只共享公开部分；用户私有内容不进共享树。</p>
+<div class="warn"><span class="tag">模板一变，全树作废</span><p>升级 chat template 时，哪怕只改了一个空格，哈希链也会在第一个不同 token 处分叉。旧缓存不会“部分命中”，而是从分叉点之后全部失效。发布前要么清空前缀缓存，要么把模板版本写进命名空间，让旧树自然淘汰。</p></div>
+
+<h2>7.7 路由：让命中发生在同一台机器上</h2>
+<p>前缀缓存是<b>节点本地</b>的：请求被路由到哪台机器，就只能命中那台机器的树。多副本部署时有两种做法：</p>
+<ul>
+<li><b>按前缀哈希路由。</b> 对前缀哈希取模选副本，保证相同前缀落到同一台；代价是负载可能不均。</li>
+<li><b>按负载路由 + 本地命中。</b> 负载均衡优先，命中率靠本地树的自然复用；适合前缀分散的负载。</li>
+</ul>
+<p>生产上常用“前缀感知 + 负载上限”的混合策略：先算前缀哈希，在候选副本里选负载最低的；如果都过载，再退回普通轮询。第 12 节会把这件事放进分布式。</p>
+
+<h2>7.8 前缀缓存改的是哪本账</h2>
+<div class="tablewrap"><table><thead><tr><th>账</th><th>影响</th></tr></thead><tbody>
+<tr><td>计算</td><td>省命中部分的投影 + 部分注意力；<span>\(h\)</span> 越接近 <span>\(T\)</span> 越明显</td></tr>
+<tr><td>TTFT</td><td>下降，但有“读一遍权重”的地板</td></tr>
+<tr><td>容量</td><td><b>上升</b>：缓存要常驻，和活跃 KV 抢显存</td></tr>
+<tr><td>写入流量</td><td>下降：命中部分不重新写 K/V</td></tr>
+<tr><td>复杂度</td><td>树、哈希、引用计数、淘汰、路由、租户隔离</td></tr>
+</tbody></table></div>
+<p>它是少数“计算和流量都省、但容量更紧张”的优化。是否开启，取决于负载的前缀复用率和显存余量。</p>
+
+<h2>练习</h2>
+<ol>
+<li>固定 system prompt 1500 token，用户输入平均 300 token。token 命中率是多少？若只命中前 1000 token，命中率又是多少？</li>
+<li>用 7.2 的公式，算 <span>\(h=1000\)</span>、<span>\(T=2200\)</span> 时省下的 FLOPs 比例。</li>
+<li>为什么“命中一半 token”省不到一半注意力？画一个 query 看向哪些 key 的示意。</li>
+<li>LRU 在什么负载下会失效？给出一个反例。</li>
+<li>前缀缓存为什么需要租户 salt？不加会发生什么？</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

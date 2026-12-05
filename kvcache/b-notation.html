@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>附录 B. 记号、形状与练习 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<style>summary{min-height:44px;padding:.55em 0;cursor:pointer}</style>
+</head>
+<body data-page="b-notation.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>附录 B. 记号、形状与练习</h1>
+
+<h2>B.1 记号</h2>
+<div class="tablewrap"><table><thead><tr><th>符号</th><th>含义</th><th>典型值</th></tr></thead><tbody>
+<tr><td><code>B</code></td><td>批内序列数</td><td>1～几百</td></tr>
+<tr><td><code>T</code></td><td>序列长度</td><td>1～1M</td></tr>
+<tr><td><code>L</code></td><td>层数</td><td>28～96</td></tr>
+<tr><td><code>H</code></td><td>Q 头数</td><td>16～128</td></tr>
+<tr><td><code>H_kv</code></td><td>KV 头数</td><td>1～H</td></tr>
+<tr><td><code>d</code></td><td>每头维度</td><td>64～256</td></tr>
+<tr><td><code>D</code></td><td><code>H·d</code>，注意力宽度</td><td>1024～16384</td></tr>
+<tr><td><code>s</code></td><td>缓存元素字节</td><td>2（bf16）</td></tr>
+<tr><td><code>b</code></td><td>分页块大小</td><td>16</td></tr>
+<tr><td><code>P</code></td><td>参数量</td><td>0.6B～175B</td></tr>
+<tr><td><code>M_w</code></td><td>权重字节</td><td><code>s_w·P</code></td></tr>
+<tr><td><code>F</code></td><td>峰值算力</td><td>989 TFLOPS</td></tr>
+<tr><td><code>W</code></td><td>峰值带宽</td><td>3.35 TB/s</td></tr>
+<tr><td><code>r</code></td><td>每 token 每层标量数</td><td>256～16384</td></tr>
+<tr><td><code>m</code></td><td>每 token 字节</td><td><code>s·L·r</code></td></tr>
+</tbody></table></div>
+
+<h2>B.2 形状</h2>
+<div class="tablewrap"><table><thead><tr><th>张量</th><th>prefill</th><th>decode</th></tr></thead><tbody>
+<tr><td>输入 <code>h</code></td><td><code>[B,T,D]</code></td><td><code>[B,1,D]</code></td></tr>
+<tr><td>Q</td><td><code>[B,H,T,d]</code></td><td><code>[B,H,1,d]</code></td></tr>
+<tr><td>K/V</td><td><code>[B,H_kv,T,d]</code></td><td><code>[B,H_kv,1,d]</code></td></tr>
+<tr><td>cache（每层）</td><td><code>[B,H_kv,T,d]</code></td><td><code>[B,H_kv,T+1,d]</code></td></tr>
+<tr><td>分数</td><td><code>[B,H,T,T]</code></td><td><code>[B,H,1,T+1]</code></td></tr>
+</tbody></table></div>
+<p>prefill 的分数矩阵是 <span>\(T\times T\)</span>，所以注意力 FLOPs 随 <span>\(T^2\)</span> 增长；decode 只有 1 行，随 <span>\(T\)</span> 线性增长。</p>
+
+<h2>B.3 练习</h2>
+<ol>
+<li>40 层、<span>\(H_{kv}=4\)</span>、<span>\(d=128\)</span>、bf16，每 token 多少字节？8K 多少？</li>
+<li>上题全部换 fp8 是多少？只把 V 换 fp8、K 保持 bf16 呢？</li>
+<li>70B 在 128K 下单条 40 GiB。8 卡 TP=8、每卡权重 17.5 GiB，每卡还能放几条 128K 序列？</li>
+<li>为什么“每 token 字节”与 <span>\(T\)</span> 无关，“每步读取字节”却与 <span>\(T\)</span> 成正比？</li>
+<li>70B、2K、bf16、TPOT 50 ms，batch 上限是多少？</li>
+<li>块大小 <span>\(b=32\)</span>、<span>\(T=1000\)</span>，浪费多少 token？相对浪费多少？</li>
+<li>前缀 5000 token、<span>\(b=16\)</span>、4 条序列共享，每块 2 MiB，节省多少字节？</li>
+<li>量化位宽从 8 降到 4，步长和噪声各变成几倍？</li>
+<li>被丢弃的注意力质量 <span>\(P_D=0.1\)</span>、<span>\(\max\lVert v\rVert=3\)</span>，输出误差上界是多少？</li>
+<li>70B、8K，只把 KV 换 fp8、权重保持 bf16，TPOT 50 ms 的 batch 上限是多少？</li>
+<li><span>\(H_{kv}=8\)</span>、TP=16，每 rank 的 KV 是 <span>\(m\)</span> 的几分之一？总 KV 是 <span>\(m\)</span> 的几倍？</li>
+<li>PP 有 4 个 stage、8 个 micro-batch，流水线利用率是多少？</li>
+<li>SP=8、8K、<span>\(B=1\)</span>，每步 all-gather 的 KV 字节约是多少？</li>
+<li>PD 传输 8K、70B 的 KV，25G 以太网（有效 3 GB/s）要多久？</li>
+<li>bf16 和 fp8 e4m3 的最大相对舍入误差各是多少？</li>
+</ol>
+
+<h2>B.4 答案</h2>
+<details><summary>1～5</summary>
+<p><b>1.</b> <span>\(m=2\times2\times40\times4\times128=81{,}920\)</span> B = 80 KiB；8K 是 640 MiB。</p>
+<p><b>2.</b> 全 fp8：40 KiB；只 V 换 fp8：<span>\(40\times4\times128\times(2+1)=61{,}440\)</span> B = 60 KiB。</p>
+<p><b>3.</b> 每卡 KV 是 <span>\(40/8=5\)</span> GiB，可用约 62 GiB，约 12 条。</p>
+<p><b>4.</b> 每 token 存固定 <span>\(m\)</span> 字节；每步要看全部 <span>\(T\)</span> 个 token，所以读 <span>\(mT\)</span>。</p>
+<p><b>5.</b> <span>\(mT=0.671\)</span> GB；<span>\((0.05\times3350-140)/0.671\approx41\)</span>。</p>
+</details>
+<details><summary>6～10</summary>
+<p><b>6.</b> <span>\(n=\lceil1000/32\rceil=32\)</span>，占用 1024，浪费 24 个 token，2.4%。</p>
+<p><b>7.</b> <span>\(\lfloor5000/16\rfloor=312\)</span> 块；节省 <span>\((4-1)\times312=936\)</span> 块，即 1872 MiB ≈ 1.83 GiB。</p>
+<p><b>8.</b> 步长 16 倍，噪声 256 倍（<span>\(s^2/12\)</span>）。</p>
+<p><b>9.</b> <span>\(2\times0.1\times3=0.6\)</span>。</p>
+<p><b>10.</b> <span>\(mT=1.342\)</span> GB；<span>\((167.5-140)/1.342\approx20\)</span>。</p>
+</details>
+<details><summary>11～15</summary>
+<p><b>11.</b> 每 rank <span>\(m/8\)</span>；总 KV 是 <span>\(16\times m/8=2m\)</span>，即 2 倍复制。</p>
+<p><b>12.</b> <span>\(8/(8+4-1)=8/11\approx0.727\)</span>。</p>
+<p><b>13.</b> 约 <span>\(BmT=2.684\)</span> GB/步（所有层合计），相当于把整段 KV 再读一遍。</p>
+<p><b>14.</b> <span>\(2.684/3\approx0.895\)</span> s，约 0.9 秒。</p>
+<p><b>15.</b> bf16 约 <span>\(2^{-8}=0.39\%\)</span>；fp8 e4m3 约 <span>\(2^{-4}=6.25\%\)</span>。</p>
+</details>
+
+<h2>B.5 如果只能记五件事</h2>
+<ol>
+<li><span>\(m=2sLH_{kv}d\)</span>，先算每 token 字节。</li>
+<li>decode 的时间是 <span>\(\max(\text{bytes}/W,\ \text{FLOPs}/F)\)</span>，长上下文看带宽。</li>
+<li>分页省的是预留浪费，不是每 token 字节。</li>
+<li>前缀缓存省计算，但容量更紧张，且命中一半不等于省一半注意力。</li>
+<li>量化和驱逐都在用精度换字节；误差最终会进 softmax，按 <span>\(2\max|\delta s|\)</span> 估。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

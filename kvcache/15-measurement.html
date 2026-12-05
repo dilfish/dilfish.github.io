@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>15. 测量 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="15-measurement.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>15. 测量：账本对不上时查什么</h1>
+<p>公式算出来 2.5 GiB，<code>nvidia-smi</code> 显示 4 GiB；屋顶线说 42 ms，实测 70 ms。这一节给一份对账流程：先分层定位差在哪，再看该测哪个指标，最后列一份常见 bug 清单。</p>
+
+<h2>15.1 先把名义值算出来</h2>
+<pre><code>def kv_bytes(L, Hkv, d, s=2):
+    return 2 * s * L * Hkv * d
+
+def seq_bytes(L, Hkv, d, s, T):
+    return kv_bytes(L, Hkv, d, s) * T</code></pre>
+<p>70B：<code>L=80, Hkv=8, d=128, s=2</code>，得到 <code>327680</code> B/token，8K 是 2.5 GiB。先把这个数写在纸上，再去和实测比。</p>
+
+<h2>15.2 对账的四层</h2>
+<ol class="steps">
+<li><b>名义值：</b> <span>\(m=2sLH_{kv}d\)</span>。先确认 <span>\(L,H_{kv},d,s\)</span> 没有填错。最常见的错是把 MHA 的 <span>\(H\)</span> 当成 GQA 的 <span>\(H_{kv}\)</span>，账直接大 4～8 倍。</li>
+<li><b>块取整：</b> 每条序列按 <span>\(b\)</span> 取整，平均多 <span>\((b-1)/2\)</span> 个 token。短请求多，长请求可忽略。</li>
+<li><b>分配器与池：</b> 框架预分配的显存池、CUDA graph、临时 workspace、通信缓冲。这部分通常 5～20 GB，和模型大小、并行度有关。</li>
+<li><b>复用与副本：</b> 前缀缓存会额外占块；TP 超过 <span>\(H_{kv}\)</span> 会复制 KV；多副本各存一份。</li>
+</ol>
+<p>如果实测是名义值的 2 倍，优先查：是不是 fp32（<span>\(s=4\)</span>）？是不是 MHA 而不是 GQA？是不是 TP 复制？如果只多 10%～30%，多半是块取整 + 池 + 碎片，属于正常范围。</p>
+
+<h2>15.3 该看哪些指标</h2>
+<ul>
+<li><b>prefill：</b>Tensor Core 利用率、SM 利用率、DRAM 带宽；正常信号是算力高、带宽中等。</li>
+<li><b>decode：</b>DRAM 带宽、SM 利用率、Tensor Core 利用率；正常信号是带宽接近峰值、SM 低。</li>
+<li><b>分页：</b>有效带宽 vs 峰值、块大小、L2 命中；正常信号是有效带宽 60%～90% 峰值。</li>
+<li><b>TP：</b>NVLink 流量、all-reduce 时间；正常信号是 decode 很小、prefill 明显。</li>
+<li><b>PD：</b>网络带宽、KV 传输时间、decode 等待；正常信号是传输被 prefill 掩盖。</li>
+</ul>
+<p>decode 的典型画像是“SM 空、DRAM 满”：算力在等数据。如果 decode 时 Tensor Core 也很忙，说明 batch 太大、上下文太短，或者你其实在跑 prefill。</p>
+
+<h2>15.4 TPOT 比屋顶线慢，查什么</h2>
+<ol class="steps">
+<li><b>带宽利用率。</b> 用 ncu/nsys 看 DRAM throughput 是否接近峰值。只有 50%，说明访问模式或并发不够。</li>
+<li><b>块太碎。</b> 分页的块越小，随机访问越多，有效带宽越低。试着把块从 8 调到 16/32。</li>
+<li><b>prefill 干扰。</b> 同一组 GPU 上是否有长 prefill 在跑？看 TPOT 的 P99 抖动，不只看均值。</li>
+<li><b>TP 通信。</b> decode 的 all-reduce 通常很小，但如果 <span>\(H_{kv}&lt;t_p\)</span> 复制严重，或者 all-reduce 没重叠，会拖慢。</li>
+<li><b>时钟/功耗。</b> 长时间跑 decode，GPU 可能降频；看实际时钟，不只看峰值规格。</li>
+<li><b>框架开销。</b> 每步的采样、调度、Python/CPU 开销。小模型、小 batch 时，CPU 可能才是瓶颈。</li>
+</ol>
+
+<h2>15.5 常见 bug 清单</h2>
+<ul>
+<li><b>输出乱码 / 重复：</b>mask 差一位、位置 id 错、cache 未清。查：和全量重算比对，打印 position ids。</li>
+<li><b>并发时互相污染：</b>COW 引用计数错、块表别名。查：单跑对、并发错，查共享块。</li>
+<li><b>长上下文变笨：</b>RoPE 位置错、fp8 误差、驱逐丢关键 token。查：关掉量化 / 驱逐复测。</li>
+<li><b>显存缓慢上涨：</b>块泄漏、前缀树不淘汰、请求结束未释放。查：压测看块池水位。</li>
+<li><b>TPOT 周期性尖峰：</b>chunked prefill 的 chunk 太大。查：看尖峰是否与 prefill 对齐。</li>
+<li><b>吞吐上不去：</b>batch 被 SLO 卡住、KV 带宽饱和。查：算 <span>\(W/(mT)\)</span> 和 <span>\(B_{\text{SLO}}\)</span>。</li>
+<li><b>OOM 但账面上够：</b>块取整、池、TP 复制、图捕获。查：按 15.2 四层对账。</li>
+</ul>
+
+<h2>15.6 一次 70B 的容量规划</h2>
+<p>8×H100 80GB，TP=8，bf16，<span>\(\eta=0.9\)</span>，<span>\(M_o=20\)</span> GB，<span>\(\varepsilon=0.15\)</span>。</p>
+<p>可用 KV：</p>
+\[
+8\times80\times0.9-140-20=416\ \text{GB}.
+\]
+<p>token 预算约 <span>\(1.1\times10^6\)</span>。按 SLO 50 ms 算：</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">T</th><th class="num">容量并发</th><th class="num">SLO 并发</th><th class="num">实际</th><th class="num">吞吐</th></tr></thead><tbody>
+<tr><td class="num">2K</td><td class="num">540</td><td class="num">41</td><td class="num">41</td><td class="num">约 820 tok/s</td></tr>
+<tr><td class="num">8K</td><td class="num">135</td><td class="num">10</td><td class="num">10</td><td class="num">约 200 tok/s</td></tr>
+<tr><td class="num">128K</td><td class="num">8</td><td class="num">0</td><td class="num">—</td><td class="num">—</td></tr>
+</tbody></table></div>
+<p>为什么 2K 的吞吐是约 820？<span>\(t_{\text{dec}}=(140+41\times0.671)/3.35\approx50\)</span> ms，41/0.05≈820。8K 是 10/0.05≈200。128K 单条就 54.6 ms，50 ms 的 SLO 达不到；要么放宽到 60 ms，要么换 fp8。</p>
+<p>换 fp8 权重 + fp8 KV：容量并发约 315（8K），SLO 并发约 72，吞吐约 1,450 tok/s。这是“降字节”带来的，不是“算力变强”。</p>
+
+<h2>15.7 压测时记录什么</h2>
+<ul>
+<li><b>延迟分布：</b> TTFT、TPOT 的 P50/P90/P99，不只看均值。</li>
+<li><b>吞吐：</b> 输入 token/s、输出 token/s、请求/s。</li>
+<li><b>命中：</b> token 命中率、请求命中率、前缀缓存占用。</li>
+<li><b>块：</b> 已用块、空闲块、块利用率、抢占次数。</li>
+<li><b>硬件：</b> DRAM 带宽、SM/Tensor 利用率、NVLink/网络流量、时钟。</li>
+</ul>
+<p>没有这些，调参就是猜。尤其是 P99：均值 50 ms、P99 200 ms 的服务，用户体验由后者决定。</p>
+
+<div class="key"><span class="tag">对账顺序</span><p>先算名义值，再乘块取整，再加池/图/副本，最后才怀疑“框架有 bug”。大多数“显存不对”都能在前三步解释；大多数“TPOT 不对”都能在带宽利用率和 prefill 干扰里找到原因。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>名义值 2.5 GiB，实测 3.2 GiB。列出三种可能原因，并说明怎么逐一排除。</li>
+<li>decode 时 SM 利用率 20%、DRAM 利用率 95%，说明什么？如果反过来呢？</li>
+<li>2K、70B、bf16，TPOT 50 ms 的 batch 是多少？用 15.6 的表核对。</li>
+<li>为什么 P99 TPOT 会比 P50 高很多？列出两个与 KV 有关的原因。</li>
+<li>设计一个测试，验证“前缀缓存没有跨租户共享”。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

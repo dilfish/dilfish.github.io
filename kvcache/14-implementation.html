@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>14. 实现 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="14-implementation.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>14. 实现：一个可验证的最小 KV cache</h1>
+<p>这一节把前面的公式落成一个最小实现：先预分配一块连续缓存，跑通 prefill 和逐 token decode，再用“全量重算”做 golden test。分页版只给伪代码，因为它的核心是块表和 COW，公式在第 6 节已经齐了。</p>
+
+<h2>14.1 形状约定</h2>
+<p>单序列、不分页的缓存可以写成四维张量：</p>
+<div class="tablewrap"><table><thead><tr><th>张量</th><th>形状</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>K</code></td><td><code>[L, H_kv, T_max, d]</code></td><td>所有层、所有 KV 头、所有位置</td></tr>
+<tr><td><code>V</code></td><td><code>[L, H_kv, T_max, d]</code></td><td>同上</td></tr>
+<tr><td><code>n</code></td><td>标量</td><td>已写入的 token 数</td></tr>
+<tr><td><code>q</code></td><td><code>[H, d]</code>（prefill 时 <code>[T, H, d]</code>）</td><td>当前 query</td></tr>
+<tr><td><code>k, v</code></td><td><code>[H_kv, d]</code></td><td>当前 token 的 K/V</td></tr>
+</tbody></table></div>
+<p>把 <code>n</code> 放在缓存对象里，而不是每层各记一份，可以避免“某一层多写了一个 token”这种错位。</p>
+
+<h2>14.2 预分配缓存</h2>
+<pre><code>import numpy as np
+
+class KVCache:
+    def __init__(self, L, Hkv,
+                 d, Tmax):
+        shape = (L, Hkv, Tmax, d)
+        self.k = np.zeros(
+            shape, np.float32)
+        self.v = np.zeros(
+            shape, np.float32)
+        self.n = 0
+
+    def append(self, l, k, v):
+        self.k[l, :, self.n] = k
+        self.v[l, :, self.n] = v
+
+    def read(self, l):
+        t = self.n
+        k = self.k[l, :, :t]
+        v = self.v[l, :, :t]
+        return k, v</code></pre>
+<p>注意 <code>append</code> 只写第 <code>n</code> 个位置，不增加 <code>n</code>；增 <code>n</code> 必须在“所有层都写完同一个 token”之后做一次：</p>
+<pre><code>for l in range(L):
+    cache.append(l, k[l], v[l])
+cache.n += 1</code></pre>
+<p>如果每层都 <code>n += 1</code>，第二层就会写到下一个位置，所有层错位。这是最常见的实现 bug 之一。</p>
+
+<h2>14.3 单头注意力与 GQA 映射</h2>
+<pre><code>def softmax(x):
+    m = x.max(-1, keepdims=True)
+    x = x - m
+    e = np.exp(x)
+    s = e.sum(-1, keepdims=True)
+    return e / s
+
+def attend(q, k, v, g):
+    s = k[g] @ q / np.sqrt(q.size)
+    p = softmax(s)
+    return p @ v[g]</code></pre>
+<p><code>k</code>、<code>v</code> 的形状是 <code>[H_kv, t, d]</code>，<code>k[g]</code> 是 <code>[t, d]</code>，<code>k[g] @ q</code> 得到 <code>[t]</code> 个分数。GQA 的组号是 <code>h // group</code>，其中 <code>group = H / H_kv</code>；写成 <code>h % H_kv</code> 在形状上也能过，但每个头读到的是错误的 KV。</p>
+<p>如果是 MHA，<code>group = 1</code>，<code>g = h</code>；如果是 MQA，<code>H_kv = 1</code>，<code>g = 0</code>。同一份代码覆盖三种结构。</p>
+
+<h2>14.4 一次完整的 prefill + decode</h2>
+<p>假设已经算好了每一层的 <code>q</code>、<code>k</code>、<code>v</code>。<b>Prefill</b> 要写所有位置，并且用因果掩码：</p>
+<pre><code># 写入所有位置（每层一次）
+for l in range(L):
+    cache.k[l, :, :T] = k[l]
+    cache.v[l, :, :T] = v[l]
+cache.n = T
+
+# 逐层、逐头做因果注意力
+for l in range(L):
+    for h in range(H):
+        g = h // group
+        s = q[l][h] @ k[l][g].T
+        s = np.where(
+            causal, s, -np.inf)
+        p = softmax(s)
+        o[l][h] = p @ v[l][g]</code></pre>
+<p><b>Decode</b> 只写一个位置，不加掩码（新 token 可以看到全部历史）：</p>
+<pre><code>for l in range(L):
+    cache.append(l, k[l], v[l])
+cache.n += 1
+
+for l in range(L):
+    k_all, v_all = cache.read(l)
+    for h in range(H):
+        g = h // group
+        qh = q[l][h]
+        o[l][h] = attend(qh, k_all,
+                         v_all, g)</code></pre>
+<p>这里把“写”和“读”分成两轮，是为了说明 <code>n</code> 的更新时机；真实内核会把同一层的写和读融合，减少一次遍历。</p>
+
+<h2>14.5 分页版：只换地址，不换数学</h2>
+<p>分页把 <code>[L, H_kv, T_max, d]</code> 换成“块池 + 块表”。写入时先翻译地址：</p>
+<pre><code># p -> block table -> physical
+lb = p // BLK
+slot = p % BLK
+phys = table[lb]
+K[phys, :, slot] = k
+V[phys, :, slot] = v</code></pre>
+<p>读取时按块遍历，块内仍然是连续的 <code>[BLK, d]</code>：</p>
+<pre><code>for lb in range(used_blocks):
+    phys = table[lb]
+    k = K[phys]   # (Hkv, BLK, d)
+    v = V[phys]
+    s = k[g] @ q  # (BLK,)
+    s = s[:valid]</code></pre>
+<p>数学和 14.3 完全一样，只是 <code>k_all</code> 从“一整块连续内存”变成了“若干块拼起来”。分页的复杂度在分配器、块表和 COW，不在注意力公式。</p>
+
+<h2>14.6 用全量重算做 golden test</h2>
+<p>最可靠的正确性测试：同一段 token，一条路径一次性 prefill 得到输出，另一条路径逐 token 写入并 decode，比较最后一步的输出。</p>
+<pre><code>def check(full, cached):
+    a = np.asarray(full)
+    b = np.asarray(cached)
+    rel = np.linalg.norm(a - b)
+    rel /= np.linalg.norm(b) + 1e-9
+    assert rel &lt; 1e-5, rel</code></pre>
+<p>测试要覆盖：</p>
+<ul>
+<li><code>T=1</code>（只有 prefill，没有 decode）；</li>
+<li><code>T</code> 跨越块边界（分页版）；</li>
+<li>GQA 的每个组（<code>h=0, group-1, group, ...</code>）；</li>
+<li>batch 里长度不同的序列（左 padding + position ids）；</li>
+<li>连续两次请求之间清空缓存。</li>
+</ul>
+
+<h2>14.7 一个手算的小例子</h2>
+<p>设 <span>\(d=2\)</span>、单头、<span>\(T=3\)</span>。写入三个 token 后：</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">t</th><th>k<sub>t</sub></th><th>v<sub>t</sub></th></tr></thead><tbody>
+<tr><td class="num">0</td><td>[1, 0]</td><td>[0, 1]</td></tr>
+<tr><td class="num">1</td><td>[0, 1]</td><td>[1, 0]</td></tr>
+<tr><td class="num">2</td><td>[1, 1]</td><td>[1, 1]</td></tr>
+</tbody></table></div>
+<p>新 query <span>\(q=[1,1]\)</span>，<span>\(\sqrt d=\sqrt2\)</span>。分数：</p>
+\[
+s_0=\frac{1}{\sqrt2},\quad
+s_1=\frac{1}{\sqrt2},\quad
+s_2=\frac{2}{\sqrt2}.
+\]
+<p>softmax 后 <span>\(p\approx[0.248,0.248,0.504]\)</span>，输出</p>
+\[
+o=0.248[0,1]+0.248[1,0]+0.504[1,1],
+\]
+\[
+o\approx[0.752,0.752].
+\]
+<p>手算一遍，再和代码的输出比；如果对不上，先检查 <span>\(1/\sqrt d\)</span> 和 softmax 的减最大值。</p>
+
+<h2>14.8 实现检查表</h2>
+<div class="key"><span class="tag">写完先查</span><p>① <code>n</code> 只在所有层写完后加一；② GQA 用整除，不用取模；③ prefill 加因果掩码，decode 不加；④ 位置 id 和 RoPE 对齐；⑤ 请求结束清空或释放引用；⑥ 分页最后一块按 valid 长度截断；⑦ 和全量重算比对相对误差。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>把 14.2 的缓存改成 batch 版，形状加一维 <code>[B, ...]</code>，写出 <code>append</code> 和 <code>read</code> 的签名。</li>
+<li>如果缓存存的是旋转前的 K，<code>read</code> 之后要对每个位置乘什么？写出形状。</li>
+<li>14.7 的例子，若 <span>\(q=[0,1]\)</span>，输出是多少？</li>
+<li>分页版最后一块为什么必须截断？不截断会看到什么？</li>
+<li>设计一个测试，能抓出“每层都 <code>n += 1</code>”的 bug。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

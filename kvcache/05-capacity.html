@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>5. 容量 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="05-capacity.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>5. 容量：从一条序列到一张卡</h1>
+<p>第 1 节算的是“一条序列”，这一节算“一张卡、一组卡能同时装多少条”。结论先给：权重是固定的，激活是小的，<b>KV 是唯一随负载伸缩的大项</b>；容量规划本质上是在算“还剩多少字节给 KV”。</p>
+
+<h2>5.1 一张卡的预算方程</h2>
+<p>设单卡显存 <span>\(C\)</span>，卡数 <span>\(N\)</span>，可用比例 <span>\(\eta\)</span>（扣掉驱动、框架、碎片，通常 0.85～0.9）。权重占 <span>\(M_w\)</span>，其他常驻（CUDA graph、通信缓冲、workspace）占 <span>\(M_o\)</span>。留给 KV 的字节是</p>
+\[
+M_{\text{kv}}=N C\eta-M_w-M_o .
+\]
+<p>可容纳的 token 总数：</p>
+\[
+N_{\text{tok}}=\frac{M_{\text{kv}}}{m\,(1+\varepsilon)},
+\]
+<p>其中 <span>\(\varepsilon\)</span> 是块取整、元数据和分配器的相对开销（第 1.5 节），预算时取 0.1～0.2。</p>
+<p>若所有序列长度都是 <span>\(T\)</span>，并发数：</p>
+\[
+B_{\max}=\frac{N_{\text{tok}}}{T}.
+\]
+<p>长度不齐时，约束是</p>
+\[
+\sum_{i=1}^{B}T_i\le N_{\text{tok}} .
+\]
+<p>注意这是“总 token 预算”，不是“总请求数”。两条 8K 和一条 16K 占用一样多。</p>
+
+<h2>5.2 70B 的一个完整算例</h2>
+<p>8 张 H100 80GB，TP=8，bf16 权重，<span>\(m=320\)</span> KiB/token。取 <span>\(\eta=0.9\)</span>，<span>\(M_o=20\)</span> GB，<span>\(\varepsilon=0.15\)</span>。先算 <span>\(8\times80\times0.9=576\)</span> GB：</p>
+\[
+M_{\text{kv}}=576-140-20=416\ \text{GB}.
+\]
+\[
+N_{\text{tok}}=\frac{416\times10^9}{327{,}680\times1.15}
+\approx1.10\times10^6 .
+\]
+<p>也就是约 110 万 token 的 KV 容量。</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">上下文 T</th><th class="num">单条 KV</th><th class="num">容量并发</th><th class="num">50 ms TPOT 并发</th></tr></thead><tbody>
+<tr><td class="num">2,048</td><td class="num">0.67 GB</td><td class="num">约 540</td><td class="num">约 41</td></tr>
+<tr><td class="num">8,192</td><td class="num">2.68 GB</td><td class="num">约 135</td><td class="num">约 10</td></tr>
+<tr><td class="num">32,768</td><td class="num">10.7 GB</td><td class="num">约 34</td><td class="num">约 2</td></tr>
+<tr><td class="num">131,072</td><td class="num">43.0 GB</td><td class="num">约 8</td><td class="num">0（单条已超 50 ms）</td></tr>
+</tbody></table></div>
+<p>“容量并发”是只按显存算的上限；“50 ms 并发”是第 4 节按带宽算的 SLO 上限。两者取小才是实际能同时跑的序列数：</p>
+<ul>
+<li>2K：容量 540，带宽只允许 41，实际约 41。</li>
+<li>8K：容量 135，带宽只允许 10，实际约 10。显存看起来很宽裕，但一加 batch 就超 TPOT。</li>
+<li>128K：容量 8，带宽连单条都超 50 ms。要满足 SLO，只能换 fp8、加带宽或降上下文。</li>
+</ul>
+<div class="key"><span class="tag">两个上限取小</span><p>容量上限告诉你能“放”多少，带宽上限告诉你能“跑”多少。上下文一长，几乎总是带宽先满；只有上下文极短（本例约 150 token 以下）或按最大长度预留时，容量才会先满。规划时两个都要算，不能只看 <code>nvidia-smi</code> 的剩余显存。</p></div>
+
+<h2>5.3 权重和 KV 的此消彼长</h2>
+<p>降低权重精度会把 <span>\(M_w\)</span> 腾出来给 KV，但也会改变算力路径。70B：</p>
+<div class="tablewrap tight"><table><thead><tr><th>配置</th><th class="num">权重</th><th class="num">8K 单条 KV</th><th class="num">容量并发</th></tr></thead><tbody>
+<tr><td>bf16 权重 + bf16 KV</td><td class="num">140 GB</td><td class="num">2.68 GB</td><td class="num">约 135</td></tr>
+<tr><td>fp8 权重 + bf16 KV</td><td class="num">70 GB</td><td class="num">2.68 GB</td><td class="num">约 157</td></tr>
+<tr><td>fp8 权重 + fp8 KV</td><td class="num">70 GB</td><td class="num">1.34 GB</td><td class="num">约 315</td></tr>
+</tbody></table></div>
+<p>从第一行到最后一行，容量翻了约 2.3 倍，但精度也降了两处。量化误差怎么进 softmax，第 8、13 节会算；这里只记住：<b>权重精度影响“底噪”，KV 精度影响“随长度增长的那部分”</b>。</p>
+
+<h2>5.4 准入：按当前长度还是按最大长度</h2>
+<p>一条请求 prefill 完长度是 <span>\(T_p\)</span>，但还要生成 <span>\(T_g\)</span> 个 token。如果只按 <span>\(T_p\)</span> 准入，生成到一半可能发现块不够。两种做法：</p>
+<ol class="steps">
+<li><b>预留最大长度。</b> 准入时按 <span>\(T_p+T_g\)</span> 预留，保证不会中途 OOM。代价是并发数按最坏情况算，短请求浪费预留。</li>
+<li><b>按需增长 + 抢占。</b> 只分配当前需要的块，块不够时抢占其他序列（释放或换出）。容量利用率高，但会引入尾延迟和重算。</li>
+</ol>
+<p>预留法的容量方程是</p>
+\[
+\sum_{i=1}^{B}(T_{p,i}+T_{g,i})\le N_{\text{tok}} .
+\]
+<p>如果 <span>\(T_g\)</span> 默认 4K，而用户大多只生成 200 token，预留法会把并发压得很低。生产系统通常给 <span>\(T_g\)</span> 一个较小的默认值，并在接近上限时触发抢占。</p>
+
+<h2>5.5 碎片和“名义值”的差距</h2>
+<p>用 110 万 token 的预算除以 8K，得到 135 条，这是名义值。实际会少：</p>
+<ul>
+<li>最后一块没装满，平均浪费 <span>\((b-1)/2\)</span> 个 token/序列；<span>\(b=16\)</span> 时约 7.5 个，8K 下可忽略。</li>
+<li>block table：每层每块一个 4 字节索引，<span>\(L=80\)</span>、<span>\(b=16\)</span>、8K 时约 <span>\(80\times512\times4=164\)</span> KB/序列，约占 KV 的 0.006%，可忽略。</li>
+<li>分配器水位、CUDA graph、临时 workspace：通常 5～15 GB。</li>
+<li>并行切分不对齐：TP 不能整除 KV 头时会有复制（第 12 节）。</li>
+</ul>
+<p>所以 135 条是上限，实际按 110～120 条规划比较稳。</p>
+
+<h2>5.6 从“能放”到“该放”</h2>
+<p>容量算完，还要回答“放多少条最划算”。第 4 节已经给出：decode 的吞吐随 batch 先升后饱和，TPOT 随 batch 线性上升。于是容量规划变成带约束的优化：</p>
+\[
+\begin{aligned}
+\max_B\ &\frac{B}{t_{\text{step}}(B)}\\
+\text{s.t.}\ &B T m\le M_{\text{kv}},\\
+&t_{\text{step}}(B)\le \text{TPOT}_{\text{SLO}}.
+\end{aligned}
+\]
+<p>第一个约束是显存，第二个是延迟。除了极短上下文，通常是第二个先咬住，因为 <span>\(t_{\text{step}}\)</span> 里的 KV 项随 <span>\(T\)</span> 增长。显存约束更多是防止“准入太多、排队太久”，或者防止按最大长度预留时把池子占满。</p>
+
+<div class="warn"><span class="tag">“显存还空着”不等于“还能加 batch”</span><p>8K、70B 的例子中，显存能放 135 条，但 50 ms TPOT 只允许 10 条。此时把 batch 从 10 加到 20，吞吐可能只涨一点，TPOT 直接翻倍，SLO 失败。看 GPU 利用率之前，先看 TPOT。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>4 张 A100 80GB（<span>\(\eta=0.9\)</span>）跑 70B bf16、TP=4，<span>\(M_o=15\)</span> GB，<span>\(\varepsilon=0.15\)</span>，8K 上下文能放多少条？</li>
+<li>同上，若权重和 KV 都换 fp8，容量变成多少？</li>
+<li>一条请求 prefill 2K、最大生成 1K。按预留法，它占多少 token 预算？按需增长法呢？</li>
+<li>为什么 block table 的字节数通常可以忽略，而 block 内浪费在短请求上不能忽略？</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

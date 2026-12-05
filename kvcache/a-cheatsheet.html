@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>附录 A. 公式速查 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="a-cheatsheet.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>附录 A. 公式速查</h1>
+<p>按“容量 → 时间 → 结构 → 工程”排列。所有符号见附录 B。</p>
+
+<h2>A.1 容量</h2>
+\[
+m=2\,s\,L\,H_{kv}\,d\quad\text{byte/token}
+\]
+\[
+M_{\text{seq}}=mT,\qquad
+M_{\text{batch}}=m\sum_{i=1}^{B}T_i
+\]
+\[
+N_{\text{tok}}=\frac{M_{\text{kv}}}{m(1+\varepsilon)},\qquad
+B_{\max}=\frac{N_{\text{tok}}}{T}
+\]
+\[
+T^*=\frac{s_wP}{m}
+\]
+<p class="note">这是 KV 与权重相等的上下文长度。</p>
+
+<h2>A.2 时间与屋顶线</h2>
+\[
+t_{\text{mem}}=\frac{M_w+BmT}{W}
+\]
+\[
+t_{\text{flop}}=\frac{B(2P+4LDT)}{F}
+\]
+\[
+t_{\text{step}}=\max(t_{\text{mem}},t_{\text{flop}})
+\]
+\[
+I(B,T)=\frac{B(2P+4LDT)}{M_w+BmT},\qquad
+R=\frac{F}{W}
+\]
+\[
+B^*=\frac{2PR}{2P+4LDT-RmT}
+\]
+\[
+X_\infty=\frac{W}{mT}\quad(\text{长上下文吞吐上限})
+\]
+\[
+t_{\text{w}}=\frac{M_w}{W},\quad
+t_{\text{comp}}=\frac{2PT+2LDT^2}{F}
+\]
+\[
+t_{\text{pre}}\approx\max(t_{\text{w}},t_{\text{comp}})
+\]
+
+<h2>A.3 分页</h2>
+\[
+n(T)=\left\lceil\frac{T}{b}\right\rceil,\qquad
+w(T)=b\,n(T)-T
+\]
+\[
+\mathbb E[w]=\frac{b-1}{2},\qquad
+\frac{\mathbb E[w]}{T}=\frac{b-1}{2T}
+\]
+\[
+B_{\text{blk}}=L\,H_{kv}\,b\,d\,s
+\]
+\[
+\text{共享节省}=(n-1)\left\lfloor\frac{p}{b}\right\rfloor B_{\text{blk}}
+\]
+
+<h2>A.4 前缀缓存</h2>
+\[
+S=2Ph+2LD\,T(T+1-2u)
+\]
+\[
+u=T-h
+\]
+\[
+\text{token 命中率}=\frac{\sum_i h_i}{\sum_i T_i}
+\]
+\[
+t_{\text{kv}}=\frac{mT}{W_{\text{link}}\eta}
+\]
+
+<h2>A.5 量化</h2>
+\[
+q=\operatorname{clamp}\!\left(\operatorname{round}\!\left(\frac{x}{s_q}\right)+z\right)
+\]
+\[
+\hat x=s_q(q-z)
+\]
+\[
+\operatorname{Var}(\varepsilon)=\frac{s_q^2}{12}
+\]
+\[
+|\delta s|\le\frac{\lVert q\rVert\,\lVert\delta k\rVert}{\sqrt d}
+\]
+\[
+\sum_i|\delta p_i|\le2\max_j|\delta s_j|
+\]
+\[
+\lVert\delta o\rVert\le2\max|\delta s|\max\lVert v\rVert+\max\lVert\delta v\rVert
+\]
+
+<h2>A.6 驱逐</h2>
+\[
+o'-o=\sum_{j\in D}p_j\,(o'-v_j)
+\]
+\[
+\lVert o'-o\rVert\le2P_D\max_j\lVert v_j\rVert
+\]
+
+<h2>A.7 结构与吸收</h2>
+\[
+r_{\text{MHA}}=2Hd,\quad
+r_{\text{GQA}}=2H_{kv}d
+\]
+\[
+r_{\text{MQA}}=2d
+\]
+\[
+r_{\text{MLA}}=d_c+d_r
+\]
+\[
+q^\top W_{UK}c=(W_{UK}^\top q)^\top c
+\]
+\[
+\sum_j p_j W_{UV}c_j=W_{UV}\sum_j p_j c_j
+\]
+\[
+S_t=S_{t-1}+\varphi(k_t)v_t^\top,\qquad
+o_t=\varphi(q_t)^\top S_t
+\]
+
+<h2>A.8 调度</h2>
+\[
+X(B)=\frac{B}{t_{\text{dec}}(B)},\qquad
+L=\lambda W
+\]
+\[
+t_{\text{iter}}^{(k)}=\max(t_{\text{mem}},t_{\text{comp}}^{(k)})
+\]
+\[
+t_{\text{comp}}^{(k)}=t_{\text{pre}}^{(k)}+t_{\text{flop}}
+\]
+\[
+t_{\text{pre}}^{(k)}=\frac{2Pc+4LDc\,T_k}{F}
+\]
+\[
+t_{\text{kv}}=\frac{mT}{W_{\text{link}}\eta}
+\]
+
+<h2>A.9 并行</h2>
+\[
+m_{\text{TP,rank}}=\frac{m}{\min(t_p,H_{kv})}
+\]
+\[
+m_{\text{PP,stage}}=2sL_iH_{kv}d
+\]
+\[
+\text{SP all-gather}\approx BmT\quad(\text{每步所有层})
+\]
+\[
+\eta_{\text{pipe}}=\frac{M}{M+p_p-1}
+\]
+
+<h2>A.10 数值</h2>
+\[
+\text{单位舍入}=2^{-p}
+\]
+<p class="note"><span>\(p\)</span> 为有效位数，含隐含位。</p>
+\[
+\text{fp16}:p=11,\quad
+\text{bf16}:p=8
+\]
+\[
+\text{fp8 e4m3}:p=4
+\]
+\[
+\text{rel}=\frac{\lVert a-b\rVert}{\lVert b\rVert}
+\]
+
+<h2>A.11 常用数</h2>
+<div class="tablewrap tight"><table><thead><tr><th>量</th><th class="num">值</th></tr></thead><tbody>
+<tr><td>H100 SXM 带宽</td><td class="num">3.35 TB/s</td></tr>
+<tr><td>H100 SXM bf16</td><td class="num">989 TFLOPS</td></tr>
+<tr><td>A100 80GB 带宽</td><td class="num">2.04 TB/s</td></tr>
+<tr><td>A100 bf16</td><td class="num">312 TFLOPS</td></tr>
+<tr><td>70B bf16 权重</td><td class="num">140 GB</td></tr>
+<tr><td>70B bf16 KV</td><td class="num">320 KiB/token</td></tr>
+<tr><td>8B bf16 KV</td><td class="num">128 KiB/token</td></tr>
+<tr><td>NVLink 有效带宽</td><td class="num">约 450～600 GB/s</td></tr>
+</tbody></table></div>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

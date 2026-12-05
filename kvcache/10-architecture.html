@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>10. 结构 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="10-architecture.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>10. 结构：MHA、GQA、MLA 的统一账</h1>
+<p>前面几节都在“已经有一个 KV cache”的前提下优化。这一节回到模型结构：每 token 到底需要存多少个数？MHA、GQA、MQA、MLA、线性注意力，能不能用同一个量描述？答案是能：<b>每 token 每层存 <span>\(r\)</span> 个数</b>。不同的结构只是在改 <span>\(r\)</span>，以及改“这 <span>\(r\)</span> 个数是不是精确的 K/V”。</p>
+
+<h2>10.1 统一成一个秩 r</h2>
+<p>设每 token、每层、每条序列存 <span>\(r\)</span> 个标量，每个标量 <span>\(s\)</span> 字节。整条序列的 cache：</p>
+\[
+M(T)=s\,L\,r\,T .
+\]
+<p>于是第 1 节的 <span>\(m\)</span> 就是 <span>\(sLr\)</span>。各种结构对应不同的 <span>\(r\)</span>：</p>
+<div class="tablewrap"><table><thead><tr><th>结构</th><th>每 token 每层存什么</th><th class="num">r</th></tr></thead><tbody>
+<tr><td>MHA</td><td>K 和 V，各 <span>\(H d\)</span> 个数</td><td class="num"><span>\(2Hd\)</span></td></tr>
+<tr><td>GQA</td><td>K 和 V，各 <span>\(H_{kv}d\)</span> 个数</td><td class="num"><span>\(2H_{kv}d\)</span></td></tr>
+<tr><td>MQA</td><td>K 和 V，各 <span>\(d\)</span> 个数</td><td class="num"><span>\(2d\)</span></td></tr>
+<tr><td>MLA</td><td>潜在向量 <span>\(c\)</span> + RoPE 部分</td><td class="num"><span>\(d_c+d_r\)</span></td></tr>
+<tr><td>线性注意力</td><td>固定状态矩阵 <span>\(S\)</span></td><td class="num">不随 <span>\(T\)</span> 增长</td></tr>
+</tbody></table></div>
+<p>这张表说明：MHA→GQA→MQA 是把 <span>\(H_{kv}\)</span> 一步步调小；MLA 是换了一个“低维潜在表示”；线性注意力是把“随 <span>\(T\)</span> 增长的集合”换成“固定大小的状态”。</p>
+
+<h2>10.2 GQA：共享的是 K/V，不是查询</h2>
+<p>把 Q 头按组划分，每组 <span>\(G=H/H_{kv}\)</span> 个头，第 <span>\(h\)</span> 个 Q 头使用第</p>
+\[
+g(h)=\left\lfloor\frac{h}{G}\right\rfloor
+\]
+<p>个 KV 头。<span>\(G=1\)</span> 退化成 MHA，<span>\(H_{kv}=1\)</span> 退化成 MQA。</p>
+<p>容量按 <span>\(H_{kv}/H\)</span> 下降，但注意力 FLOPs 不变：<span>\(H\)</span> 个 Q 头仍然各自算分数，只是读同一份 K/V。这一点在 <a href="../math/09-gqa.html">数学基础第 9 节</a>已经强调过，这里再重复一次，因为它是“省内存不等于省算力”的最常见误解。</p>
+<p>从 MHA 升级到 GQA 通常要做继续训练（uptraining）：把同一组里的多个 K/V 头做平均，作为共享头的初始化，再训练一段时间。直接切头会让质量明显下降。</p>
+
+<h2>10.3 MLA：把 K/V 变成同一个潜在向量的线性函数</h2>
+<p>MLA（multi-head latent attention）不再分别缓存每个头的 K 和 V，而是先降维成一个潜在向量：</p>
+\[
+c_t=W_{DKV}\,h_t\in\mathbb R^{d_c},
+\]
+\[
+k_t^{(h)}=W_{UK}^{(h)}c_t,\qquad
+v_t^{(h)}=W_{UV}^{(h)}c_t .
+\]
+<p>缓存里只放 <span>\(c_t\)</span>（以及解耦 RoPE 需要的 <span>\(k_t^R\)</span>），所以</p>
+\[
+r=d_c+d_r .
+\]
+<p>关键问题是：只存 <span>\(c\)</span>，历史位置的 <span>\(k,v\)</span> 每次都要现算吗？不用，因为可以把它吸收进查询和输出。</p>
+
+<h2>10.4 吸收恒等式</h2>
+<p><b>分数侧。</b> 把 <span>\(k_j=W_{UK}c_j\)</span> 代入点积：</p>
+\[
+s_{tj}=q_t^\top W_{UK}c_j
+=(W_{UK}^\top q_t)^\top c_j
+=\tilde q_t^\top c_j,
+\]
+<p>其中 <span>\(\tilde q_t=W_{UK}^\top q_t\)</span> 可以在算 Q 的时候一次算好，和历史长度无关。历史侧只剩 <span>\(c_j\)</span>。</p>
+<p><b>输出侧。</b> 把 <span>\(v_j=W_{UV}c_j\)</span> 代入加权和：</p>
+\[
+o_t=\sum_j p_{tj}W_{UV}c_j
+=W_{UV}\Big(\sum_j p_{tj}c_j\Big).
+\]
+<p>先对 <span>\(c_j\)</span> 做加权和，再乘 <span>\(W_{UV}\)</span>。如果后面还有输出投影 <span>\(W_O\)</span>，可以预先把 <span>\(W_O W_{UV}\)</span> 乘好；如果不方便合并，就保留一次小矩阵乘。</p>
+<p>这两个恒等式是<b>精确</b>的，不是低秩近似。MLA 省的是缓存，不是把 K/V 投影丢了。代价是：</p>
+<ul>
+<li><span>\(d_c\)</span> 通常比 <span>\(d\)</span> 大（例如 512 对 128），但它在所有头之间共享；头数 <span>\(H\)</span> 越大，摊薄越明显。</li>
+<li>吸收改变了矩阵乘的形状，算力未必下降；有些实现要在“物化 K/V”和“吸收”之间权衡。</li>
+<li>RoPE 部分要单独存，通常每个 token 一份（不是每个头一份），不能完全吸收。</li>
+</ul>
+<p>把 <span>\(d_c=512\)</span>、<span>\(d_r=64\)</span>、<span>\(H=64\)</span>、<span>\(d=128\)</span> 代入：</p>
+\[
+r_{\text{MLA}}=576,
+\]
+\[
+r_{\text{GQA}}=2\times8\times128=2048,
+\]
+<p>MLA 约为 GQA（<span>\(H_{kv}=8\)</span>）的 28%，约省 72%；相对 MHA（<span>\(r=16384\)</span>）约为 3.5%。</p>
+<div class="note"><p>DeepSeek-V4.1 在这个基础上还有 CED、CSA2 等按层/按序列的进一步压缩，具体账见 <a href="../dsv4.1/index.html">DSv4.1 架构导读</a>。这一节只讲通用的秩与吸收，不重复那套设计。</p></div>
+
+<h2>10.5 线性注意力：把“集合”换成“状态”</h2>
+<p>线性注意力去掉 softmax，把注意力写成核函数 <span>\(\varphi\)</span> 的内积：</p>
+\[
+o_t=\sum_{j\le t}\big(\varphi(q_t)^\top\varphi(k_j)\big)v_j .
+\]
+<p>它可以增量更新一个状态矩阵：</p>
+\[
+S_t=S_{t-1}+\varphi(k_t)\,v_t^\top,
+\qquad
+o_t=\varphi(q_t)^\top S_t .
+\]
+<p>归纳证明：<span>\(S_t=\sum_{j\le t}\varphi(k_j)v_j^\top\)</span>，左乘 <span>\(\varphi(q_t)^\top\)</span> 就得到上面的输出。状态大小是 <span>\(d_\varphi\times d_v\)</span>，<b>与 <span>\(T\)</span> 无关</b>。</p>
+<p>容量账：</p>
+\[
+M_{\text{lin}}=s\,L\,d_\varphi d_v ,
+\]
+<p>常数。代价是：固定状态是一个有损摘要，无法精确回忆任意远的位置； softmax 的“按内容精确选择”能力被换成了“固定容量的记忆”。所以常见做法是混合：多数层用线性/滑窗，少数层保留全注意力做检索。混合模型的 KV 账只算全注意力那几层。</p>
+
+<h2>10.6 五种结构的同一张账</h2>
+<p>取 <span>\(L=60\)</span>、<span>\(H=64\)</span>、<span>\(d=128\)</span>、bf16，GQA 取 <span>\(H_{kv}=8\)</span>，MLA 取 <span>\(d_c=512,d_r=64\)</span>，线性注意力取 <span>\(d_\varphi=d_v=128\)</span>：</p>
+<div class="tablewrap tight"><table><thead><tr><th>结构</th><th class="num">r</th><th class="num">每 token / 每序列</th><th class="num">128K 单条</th></tr></thead><tbody><tr><td>MHA</td><td class="num">16,384</td><td class="num">1.88 MiB</td><td class="num">240 GiB</td></tr>
+<tr><td>GQA (8)</td><td class="num">2,048</td><td class="num">240 KiB</td><td class="num">30 GiB</td></tr>
+<tr><td>MQA</td><td class="num">256</td><td class="num">30 KiB</td><td class="num">3.75 GiB</td></tr>
+<tr><td>MLA</td><td class="num">576</td><td class="num">67.5 KiB</td><td class="num">8.44 GiB</td></tr>
+<tr><td>线性</td><td class="num">常数</td><td class="num">约 1.9 MiB/序列</td><td class="num">约 1.9 MiB</td></tr>
+</tbody></table></div>
+<p>读法：</p>
+<ul>
+<li>MHA 在 128K 下是 240 GiB，单卡放不下；这不是“优化”，是必须换结构。</li>
+<li>GQA 把账降到 30 GiB，MLA 进一步到 8.4 GiB；两者都随 <span>\(T\)</span> 线性增长。</li>
+<li>线性注意力的状态是常数，128K 下几乎不占；但它的“记忆容量”也是常数，不能精确检索任意位置。</li>
+</ul>
+
+<h2>10.7 结构选择不是免费的</h2>
+<p>比较结构时，不能只比字节：</p>
+<ul>
+<li><b>质量：</b> MQA/GQA 会损失一些表达能力；MLA 需要专门训练；线性注意力在长距离精确回忆上通常弱于全注意力。</li>
+<li><b>算力：</b> GQA 省内存但省不了注意力 FLOPs；MLA 的吸收会改变矩阵形状；线性注意力可以做到 <span>\(O(T)\)</span>。</li>
+<li><b>工程：</b> 分页、量化、前缀缓存都要针对不同结构重写；MLA 缓存的是 <span>\(c\)</span> 不是 K/V，驱逐和量化的语义都变了。</li>
+</ul>
+<div class="key"><span class="tag">一句话</span><p>结构决定了 <span>\(r\)</span>，也就是每 token 的“底价”。分页、量化、驱逐、调度都是在这个底价上做乘法；如果 <span>\(r\)</span> 本身很大（MHA 长上下文），后面的优化再努力也很难救。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li><span>\(L=32\)</span>、<span>\(H=32\)</span>、<span>\(d=128\)</span>、bf16，分别算 MHA、GQA（<span>\(H_{kv}=8\)</span>）、MQA 的 <span>\(r\)</span> 和每 token 字节。</li>
+<li>证明 MLA 的输出吸收恒等式 <span>\(\sum_j p_j W_{UV}c_j=W_{UV}\sum_j p_j c_j\)</span>。</li>
+<li>MLA 的 <span>\(d_c=512\)</span> 比 <span>\(d=128\)</span> 大，为什么总缓存反而更小？</li>
+<li>线性注意力的状态大小与 <span>\(T\)</span> 无关，它的“容量”由什么决定？为什么不能无限记忆？</li>
+<li>GQA 省了内存，为什么注意力 FLOPs 没省？用公式说明。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

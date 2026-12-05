@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>1. 账本 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="01-ledger.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>1. 账本：形状、字节与每 token 的成本</h1>
+<p>这一节只做一件事：把“一条 KV 占多少字节”从张量形状一步一步乘出来，然后代入几个真实模型，得到可以背下来的数。公式本身在 <a href="../math/10-kv-cache.html">数学基础第 10 节</a>出现过；这里补上 GQA 的头数、层数、字节宽度，以及它和权重、上下文长度、并发数的关系。</p>
+
+<h2>1.1 从投影矩阵的形状开始</h2>
+<p>设模型隐状态宽度为 <span>\(D_{\text{model}}\)</span>，Q 头数为 <span>\(H\)</span>，KV 头数为 <span>\(H_{kv}\)</span>，每头维度 <span>\(d\)</span>。一层里的投影是：</p>
+\[
+W_Q\in\mathbb R^{D_{\text{model}}\times Hd},
+\]
+\[
+W_K,W_V\in\mathbb R^{D_{\text{model}}\times H_{kv}d}.
+\]
+<p>所以一个 token 经过投影后，K 和 V 各有 <span>\(H_{kv}d\)</span> 个数：</p>
+\[
+k_t,v_t\in\mathbb R^{H_{kv}\times d}.
+\]
+<p>注意 <span>\(Hd\)</span> 是 Q 的宽度，不一定等于 <span>\(D_{\text{model}}\)</span>。例如 Qwen3-0.6B 的隐维是 1024，但 <span>\(H=16\)</span>、<span>\(d=128\)</span>，Q 宽度是 2048。KV 的账只跟 <span>\(H_{kv}d\)</span> 有关，跟隐维没有直接关系。</p>
+
+<h2>1.2 一层、一个 token、一个 KV 头</h2>
+<p>一个 K 向量有 <span>\(d\)</span> 个数，一个 V 向量也有 <span>\(d\)</span> 个；每个数占 <span>\(s\)</span> 字节（bf16 为 2，fp8 为 1）：</p>
+\[
+\underbrace{2}_{K,V}\times d\times s .
+\]
+<p>乘上 <span>\(H_{kv}\)</span> 个头：<span>\(2H_{kv}ds\)</span>。再乘上 <span>\(L\)</span> 层：</p>
+\[
+\boxed{\,m \;=\; 2\,s\,L\,H_{kv}\,d\,}\quad\text{byte/token}.
+\]
+<p>这就是整本书反复出现的 <span>\(m\)</span>。它只由模型结构和存储精度决定，<b>与上下文长度无关</b>。长度只决定总量：一条长度 <span>\(T\)</span> 的序列占</p>
+\[
+M_{\text{seq}}(T)=mT,
+\]
+<p><span>\(B\)</span> 条并发（假设长度都为 <span>\(T\)</span>）占</p>
+\[
+M_{\text{batch}}(B,T)=B\,T\,m .
+\]
+<p>长度不齐时用求和代替乘法：<span>\(M=m\sum_{i=1}^{B}T_i\)</span>。</p>
+
+<h2>1.3 六个真实模型的账</h2>
+<p>下面按模型列出，全部按 bf16（<span>\(s=2\)</span>）计算，<span>\(m\)</span> 取精确的 KiB 值。</p>
+<ul>
+<li><b>Qwen3-0.6B</b>：<span>\(L=28\)</span>、<span>\(H=16\)</span>、<span>\(H_{kv}=8\)</span>、<span>\(d=128\)</span>；<span>\(m=112\)</span> KiB，8K 为 0.88 GiB，128K 为 14 GiB。</li>
+<li><b>Llama-2-7B</b>：<span>\(L=32\)</span>、<span>\(H=32\)</span>、<span>\(H_{kv}=32\)</span>、<span>\(d=128\)</span>；<span>\(m=512\)</span> KiB，8K 为 4.0 GiB，128K 为 64 GiB。</li>
+<li><b>Llama-3-8B</b>：<span>\(L=32\)</span>、<span>\(H=32\)</span>、<span>\(H_{kv}=8\)</span>、<span>\(d=128\)</span>；<span>\(m=128\)</span> KiB，8K 为 1.0 GiB，128K 为 16 GiB。</li>
+<li><b>Llama-3-70B</b>：<span>\(L=80\)</span>、<span>\(H=64\)</span>、<span>\(H_{kv}=8\)</span>、<span>\(d=128\)</span>；<span>\(m=320\)</span> KiB，8K 为 2.5 GiB，128K 为 40 GiB。</li>
+<li><b>Qwen2.5-72B</b>：<span>\(L=80\)</span>、<span>\(H=64\)</span>、<span>\(H_{kv}=8\)</span>、<span>\(d=128\)</span>；<span>\(m=320\)</span> KiB，8K 为 2.5 GiB，128K 为 40 GiB。</li>
+<li><b>GPT-3 175B</b>：<span>\(L=96\)</span>、<span>\(H=96\)</span>、<span>\(H_{kv}=96\)</span>、<span>\(d=128\)</span>；<span>\(m=4.5\)</span> MiB，8K 为 36 GiB，128K 为 576 GiB。</li>
+</ul>
+<p>读法：</p>
+<ul>
+<li>7B 级 GQA 模型，每 token 约 128 KiB；8K 上下文刚好 1 GiB，128K 是 16 GiB。</li>
+<li>MHA 的 Llama-2-7B 同样是 7B，每 token 是 512 KiB，是 Llama-3-8B 的 4 倍——差别只在 <span>\(H_{kv}\)</span> 从 8 变成 32。</li>
+<li>70B 每 token 320 KiB；128K 单条 40 GiB，已经超过一张 80GB 卡扣掉权重后的余量，所以长上下文 70B 必然要并行或量化。</li>
+<li>GPT-3 175B 是 MHA 的反面教材：每 token 4.5 MiB，2K 上下文就要 9 GiB；这也是后来 MQA/GQA 成为默认的原因。</li>
+</ul>
+
+<h2>1.4 和权重比：什么时候 KV 比模型还大</h2>
+<p>权重占 <span>\(s_wP\)</span>，其中 <span>\(P\)</span> 是参数量，<span>\(s_w\)</span> 是权重精度字节。令单条序列的 KV 等于权重：</p>
+\[
+mT^*=s_wP
+\quad\Longrightarrow\quad
+T^*=\frac{s_wP}{m}.
+\]
+<p>70B、bf16 权重、bf16 cache：</p>
+\[
+T^*=\frac{2\times70\times10^9}{327{,}680}\approx4.27\times10^5 .
+\]
+<p>也就是约 42.7 万 token。换算成 8K 请求，大约 52 条并发序列的 KV 就和整个 70B 权重一样大。这个数解释了为什么服务端的内存规划不能只看权重：在长上下文、多并发下，KV 才是主项。</p>
+<div class="note"><p>如果权重用 fp8（<span>\(s_w=1\)</span>），而 KV 仍是 bf16，<span>\(T^*\)</span> 减半；如果 KV 也 fp8，又回到 42.7 万。两个精度要一起看，不能只降一个。</p></div>
+
+<h2>1.5 名义值之外的四类开销</h2>
+<p>上面算的是“有效数据”的字节。真实显存还要加：</p>
+<ol class="steps">
+<li><b>块内取整。</b> 分页时每条序列按块分配，最后一块通常没装满。平均多出 <span>\((b-1)/2\)</span> 个 token 的容量，<span>\(b=16\)</span> 时约 7.5 个 token。相对长度 8K 可以忽略，短请求就不能忽略（第 6 节）。</li>
+<li><b>元数据。</b> block table、序列长度、引用计数、采样状态。每块几十字节，通常小于 KV 的 1%，但在极小模型或极短请求上会显现。</li>
+<li><b>分配器碎片。</b> 连续分配会留下空洞；分页把外部碎片消掉，但物理块池仍有水位和预留。</li>
+<li><b>运行时预留。</b> CUDA graph、通信缓冲、临时 workspace、框架的显存池。工程上常用“名义值 × 1.1～1.3”做预算。</li>
+</ol>
+<div class="warn"><span class="tag">别把名义值当上限</span><p>用公式算出 2.5 GiB 就按 2.5 GiB 配卡，通常会在压测时 OOM。至少留 10% 的块取整与元数据，再留 10% 给框架和临时张量。第 15 节会给一份对账清单。</p></div>
+
+<h2>1.6 三个必须记住的数</h2>
+<div class="key"><span class="tag">背下来</span><p>① 每 token：<span>\(m=2sLH_{kv}d\)</span>；② 单条：<span>\(mT\)</span>；③ 并发 <span>\(B\)</span> 条：<span>\(mBT\)</span>。看到任何“KV 省 N 倍”的说法，先问它改的是 <span>\(s\)</span>、<span>\(L\)</span>、<span>\(H_{kv}\)</span>、<span>\(d\)</span> 还是 <span>\(T\)</span>，以及它算的是容量还是每步读取量。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>一个 40 层、<span>\(H_{kv}=4\)</span>、<span>\(d=128\)</span> 的模型，bf16 下每 token 多少 KiB？8K 呢？</li>
+<li>把上题的 cache 换成 fp8，<span>\(m\)</span> 变成多少？如果只把 V 换成 fp8、K 保持 bf16，公式怎么写？</li>
+<li>70B 在 128K 下单条 40 GiB。若用 8 卡 TP=8、每卡 80GB，权重按每卡 17.5 GiB 算，单卡还能放几条 128K 序列？</li>
+<li>为什么“每 token 字节数”与 <span>\(T\)</span> 无关，而“每步读取字节数”与 <span>\(T\)</span> 成正比？</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

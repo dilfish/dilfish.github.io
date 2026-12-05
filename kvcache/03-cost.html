@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>3. 成本 · KV Cache 系统</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='11' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EKV%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+
+</head>
+<body data-page="03-cost.html">
+<header class="topbar"><a class="btn" href="../index.html" title="全部文档">&#9776;</a><a class="brand" href="index.html">KV Cache 系统</a></header>
+<main><article>
+<h1>3. 成本：重算、缓存与写入的三角</h1>
+<p><a href="../math/10-kv-cache.html">数学基础第 10 节</a>已经给出结论：不缓存是 <span>\(O(T^3)\)</span>，缓存是 <span>\(O(T^2)\)</span>。这一节把常数项、投影项和内存流量补全，看看缓存到底省了什么、又新增了什么，以及为什么“省了几千倍 FLOPs”不等于“快几千倍”。</p>
+
+<h2>3.1 记号与单步成本</h2>
+<p>设参数量为 <span>\(P\)</span>，层数 <span>\(L\)</span>，注意力宽度 <span>\(D=Hd\)</span>，每 token 的 cache 字节为 <span>\(m\)</span>。一个 token 前向的投影与 MLP 大约做 <span>\(2P\)</span> 次浮点运算（每个参数一次乘加）。</p>
+<p>带缓存时，decode 一步只有 1 个 query，但它要和 <span>\(T\)</span> 个历史 key 做点积，再做加权求和。每对 query-key 的 QK 与 AV 各约 <span>\(2d\)</span> 次运算，共 <span>\(4d\)</span>；乘上 <span>\(H\)</span> 个头、<span>\(L\)</span> 层：</p>
+\[
+F_{\text{att}}(T)=4LDT .
+\]
+<p>所以带缓存的一步是</p>
+\[
+F_{\text{cache}}(T)=2P+4LDT .
+\]
+<p>它读的字节包括权重和整段 KV：</p>
+\[
+B_{\text{cache}}(B,T)=2P+B\,mT+B\,m .
+\]
+<p>最后一项 <span>\(Bm\)</span> 是刚写入的新 K/V。写和读都要占带宽，不能只算读。</p>
+
+<h2>3.2 不缓存时，第 t 步在算什么</h2>
+<p>没有缓存，第 <span>\(t\)</span> 步要把前 <span>\(t\)</span> 个 token 全部重算。投影与 MLP 是 <span>\(2Pt\)</span>。注意力有 <span>\(t\)</span> 个 query，第 <span>\(i\)</span> 个 query 只能看前 <span>\(i\)</span> 个 key，所以 query-key 对数是 <span>\(t(t+1)/2\)</span>：</p>
+\[
+F_{\text{att}}(t)=4LD\cdot\frac{t(t+1)}{2}
+=2LD\,t(t+1).
+\]
+<p>第 <span>\(t\)</span> 步总计</p>
+\[
+F_{\text{re}}(t)=2Pt+2LD\,t(t+1).
+\]
+<p>生成 <span>\(T\)</span> 个 token，把 <span>\(t=1\)</span> 到 <span>\(T\)</span> 加起来：</p>
+\[
+F_{\text{re}}(1{:}T)
+=\sum_{t=1}^{T}\big[2Pt+2LD\,t(t+1)\big].
+\]
+<p>用 <span>\(\sum t=T(T+1)/2\)</span> 和 <span>\(\sum t^2=T(T+1)(2T+1)/6\)</span>：</p>
+\[
+\begin{aligned}
+F_{\text{re}}(1{:}T)
+={}&P\,T(T+1)\\
+&+\frac{2}{3}LD\,T(T+1)(T+2).
+\end{aligned}
+\]
+<p>最高次项是 <span>\(\frac{2}{3}LDT^3\)</span>；投影项是 <span>\(PT^2\)</span>。</p>
+
+<h2>3.3 带缓存时，生成同样 T 个 token</h2>
+<p>第 1 个 token 只有 1 个 query，注意力项为 0；之后第 <span>\(t\)</span> 步有 1 个 query、<span>\(t\)</span> 个 key，注意力为 <span>\(4LDt\)</span>。总计</p>
+\[
+F_{\text{cache}}(1{:}T)
+=2PT+4LD\sum_{t=2}^{T}t
+\]
+\[
+=2PT+2LD\,T(T+1)-4LD .
+\]
+<p>最高次项是 <span>\(2LDT^2\)</span>；投影项是 <span>\(2PT\)</span>。</p>
+<p>两者相除：</p>
+\[
+\frac{F_{\text{re}}}{F_{\text{cache}}}
+\approx
+\frac{PT^2+\frac{2}{3}LDT^3}{2PT+2LDT^2}.
+\]
+<p>当 <span>\(T\)</span> 很大、注意力项占主导时，比值约为 <span>\(T/3\)</span>；当投影项占主导时，约为 <span>\(T/2\)</span>。无论哪种，都是<b>随 <span>\(T\)</span> 线性增长</b>。</p>
+<p>代入 70B（<span>\(P=70\times10^9\)</span>、<span>\(LD=80\times8192\)</span>）：</p>
+<div class="tablewrap tight"><table><thead><tr><th class="num">T</th><th class="num">重算 FLOPs</th><th class="num">缓存 FLOPs</th><th class="num">比值</th></tr></thead><tbody>
+<tr><td class="num">10</td><td class="num">7.7e12</td><td class="num">1.4e12</td><td class="num">5.5</td></tr>
+<tr><td class="num">100</td><td class="num">7.1e14</td><td class="num">1.4e13</td><td class="num">50</td></tr>
+<tr><td class="num">1,000</td><td class="num">7.1e16</td><td class="num">1.4e14</td><td class="num">499</td></tr>
+<tr><td class="num">8,192</td><td class="num">4.9e18</td><td class="num">1.2e15</td><td class="num">4,000</td></tr>
+<tr><td class="num">131,072</td><td class="num">2.2e21</td><td class="num">4.1e16</td><td class="num">53,500</td></tr>
+</tbody></table></div>
+<p>注意这张表只数 FLOPs，还没有算内存。它回答的是“计算上值不值”，不回答“快不快”。</p>
+
+<h2>3.4 为什么快不了几千倍：时间由 max(算, 搬) 决定</h2>
+<p>用 70B、bf16、3.35 TB/s、989 TFLOPS 算一个 8K 的例子。</p>
+<p><b>Prefill 8K：</b> FLOPs 约 <span>\(1.23\times10^{15}\)</span>，纯算时间是</p>
+\[
+1.23\times10^{15}/989\times10^{12}\approx1.25\ \text{s}.
+\]
+<p>这一步是大矩阵乘，算力吃满，显存带宽不是瓶颈。</p>
+<p><b>Decode 8K × 8K：</b> 每步只算 <span>\(1.23\times10^{15}/8192\approx1.5\times10^{11}\)</span> FLOPs，纯算只要 0.15 ms；但每步要读 140 GB 权重加 2.5 GiB KV，按 3.35 TB/s 要 42.6 ms。生成 8192 个 token：</p>
+\[
+8192\times42.6\ \text{ms}\approx349\ \text{s}.
+\]
+<p>纯计算只要 1.25 s，实际却被内存拖到 349 s，差约 280 倍。缓存确实把“重算”的 <span>\(O(T^3)\)</span> 砍掉了，但 decode 从此变成<b>搬字节</b>的游戏，省下来的 FLOPs 大部分用不上。</p>
+<div class="key"><span class="tag">两个问题分开问</span><p>“缓存值不值”看 FLOPs：值，且 <span>\(T\)</span> 越大越值。“缓存后快不快”看 <span>\(\max(\text{FLOPs}/F,\ \text{bytes}/W)\)</span>：decode 几乎总是后者赢。第 4 节把这件事写成屋顶线。</p></div>
+
+<h2>3.5 三角：计算、容量、流量</h2>
+<p>缓存把成本从“计算”挪到了另外两个角：</p>
+<div class="tablewrap"><table><thead><tr><th>角</th><th>带缓存</th><th>不带缓存</th></tr></thead><tbody>
+<tr><td>计算</td><td><span>\(2PT+2LDT^2\)</span></td><td><span>\(PT^2+\frac{2}{3}LDT^3\)</span></td></tr>
+<tr><td>常驻容量</td><td><span>\(mT\)</span></td><td>0</td></tr>
+<tr><td>每步流量</td><td><span>\(2P+mT\)</span></td><td><span>\(2P\)</span>（权重）</td></tr>
+</tbody></table></div>
+<p>三个角不能同时省：</p>
+<ul>
+<li>想省计算 → 存 cache，容量和流量上升。</li>
+<li>想省容量 → 驱逐/量化/压缩，精度或计算上升。</li>
+<li>想省流量 → 量化/结构压缩，精度下降；或者增大 batch 摊薄权重，但 KV 流量仍按 <span>\(B\)</span> 增长。</li>
+</ul>
+
+<h2>3.6 重算也是一种策略</h2>
+<p>当容量是硬约束时，“不存、以后重算”并不荒唐。被抢占的序列可以释放全部块，等资源够了再用 chunked prefill 把前缀重新喂一遍。它把容量账换成了计算账：</p>
+\[
+\text{释放 }mT\text{ 字节}
+\;\longleftrightarrow\;
+\text{重算 }F_{\text{re}}.
+\]
+<p>在 decode 已经带宽受限、而算力有富余的机器上，这个交换有时是划算的；在算力也紧张的机器上，重算会把尾延迟拉长。第 11 节会把它放进调度器里比较。</p>
+<div class="warn"><span class="tag">不要只看单请求</span><p>单请求的重算成本是 <span>\(O(T^3)\)</span>，但服务端同时有很多请求。重算一个 8K 前缀要 1.25 s 的纯算时间，期间它会占住整个 batch 的算力，其他请求的 TPOT 会抖。是否重算，要看整机的 goodput，不是单条请求的 FLOPs。</p></div>
+
+<h2>练习</h2>
+<ol>
+<li>用 <span>\(P=8\times10^9\)</span>、<span>\(L=32\)</span>、<span>\(D=4096\)</span>，算 <span>\(T=4096\)</span> 时重算与缓存的 FLOPs 比值。</li>
+<li>证明 <span>\(\sum_{t=1}^{T}t(t+1)=\frac{1}{3}T(T+1)(T+2)\)</span>。</li>
+<li>如果 batch 为 <span>\(B\)</span>，带缓存的每步字节变成 <span>\(2P+BmT\)</span>。权重项为什么不被 <span>\(B\)</span> 乘？</li>
+<li>在什么条件下“释放缓存、以后重算”比“保留缓存”更划算？列出至少两个条件。</li>
+</ol>
+</article></main>
+<script src="../assets/katex/katex.min.js" defer></script><script src="../assets/katex/auto-render.min.js" defer></script><script src="series.js"></script><script src="../assets/js/nav.js"></script>
+</body></html>

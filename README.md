@@ -12,10 +12,12 @@
 |---|---|
 | `gpu/` | 《GPU 编程基础》—— 从 CPU 思维迁移到 GPU，9 篇 |
 | `math/` | 《inferserver 的数学基础》—— 推理服务用到的公式逐条推导，18 篇 |
+| `nn/` | 《神经网络的数学基础》—— 从函数、矩阵和概率推到训练算法，18 篇 |
+| `kvcache/` | 《KV Cache 系统：流程、数学与账本》—— prefill/decode 读写、容量、分页、量化、驱逐、调度与并行，18 篇 |
 | `dsv4.1/` | 《DSv4.1 Flash 架构导读》—— 从两本书接到 DeepSeek-V4.1 Flash 的结构与 KV 账，10 篇 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 
-三个系列下的页面共用 `assets/js/nav.js`（面包屑、上一章 / 下一章、KaTeX 渲染），
+各系列下的页面共用 `assets/js/nav.js`（面包屑、上一章 / 下一章、KaTeX 渲染），
 各自用 `series.js` 声明章节列表。
 
 ## 本地预览
