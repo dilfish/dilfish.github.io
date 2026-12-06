@@ -30,7 +30,7 @@
 <p>Math problems provide a natural example: depending on the problem’s complexity, they benefit from step-by-step reasoning, yet evaluation is straightforward because the final answer can be checked against the correct answer. In this setting, the verifier provides a simple and reliable way to measure whether a model’s reasoning steps lead to the correct outcome.</p>
 <p>In this chapter, we’ll focus on verifiers as a benchmark-based approach for measuring answer correctness in math problems. Verifiers compare the extracted answer with the reference solution, as shown in figure 3.2, often by relying on external tools such as code interpreters or calculator programs.</p>
 <figure class="fig"><img src="../assets/img/barm-figure-3.2.webp" alt="Figure 3.2Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free" loading="lazy" decoding="async" width="1015" height="613"><figcaption><span class="lbl">Figure 3.2</span>Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free-form answer (which may include multiple steps) and a final boxed answer, which is extracted and compared with the correct answer from the dataset.</figcaption></figure>
-<aside><span class="tag">Note</span>Appendix F covers other evaluation methods, such as multiple-choice benchmarks, preference-based leader boards, and LLM-as-a-judge approaches.</aside>
+<aside class="sidenote"><span class="tag">Note</span> Appendix F covers other evaluation methods, such as multiple-choice benchmarks, preference-based leader boards, and LLM-as-a-judge approaches.</aside>
 <p>While our immediate focus is evaluation, verifiers will reappear later in this book. They serve not only as a way to measure performance but also as the feedback signal used in reinforcement learning methods to train reasoning models, which we’ll explore in chapter 6.</p>
 <p>The downside is that verifier methods can be applied only to domains that can be easily (and, ideally, deterministically) verified, such as math and code. Also, this approach can introduce additional complexity and dependencies, and it may shift part of the evaluation burden from the model itself to the external tool.</p>
 <p>Because math problem solving can be generated in unlimited variations programmatically and because it benefits from step-by-step reasoning, this task has become a cornerstone of evaluating and developing reasoning models. In this chapter, we’ll build a math verifier step by step, following the eight steps shown in figure 3.3.</p>
@@ -143,34 +143,12 @@ a^2 + b^2 = (3)^2 - 2 \left( \frac{13}{6} \right)
 <pre><code class="language-python"><span class="tok-kw">from</span> IPython.display <span class="tok-kw">import</span> Latex, display
 display<span class="tok-kw">(</span>Latex<span class="tok-kw">(</span>all_tokens<span class="tok-kw">))</span></code></pre>
 <p>The result of running the preceding code in a code notebook is shown in figure 3.4.</p>
-<p>**Step 1:** Substitute the given values into the equation.</p>
-<p>2 = (3) 2 −2( 13</p>
-<p>2</p>
-<p>6 )</p>
-<p>**Step2:**Calculate (3)2.</p>
-<p>(3)2 = 9</p>
-<p>13</p>
-<p>6 .</p>
-<p>**Step3:**Calculate 2 ×</p>
-<p>2 × 13</p>
-<p>6 = 26</p>
-<p>6 = 13</p>
-<p>3</p>
-<p>**Step 4:** Subtract the second result from the ﬁrst.</p>
-<p>2 = 9 −13</p>
-<p>2</p>
-<p>3</p>
-<p>**Step 5:** Convert 9 to a fraction with a denominator of 3 to perform the subtraction.</p>
-<p>9 = 27</p>
-<p>3</p>
-<p>2 = 27</p>
-<p>3 −13</p>
-<p>3 = 14</p>
-<p>2</p>
-<p>3</p>
-<p>**FinalAnswer:**</p>
-<p>14</p>
-<p>3</p>
+<p>**Step 1:** Substitute the given values into the equation.<br>a<sup>2</sup> + b<sup>2</sup> = (3)<sup>2</sup> − 2(13/6)</p>
+<p>**Step2:**Calculate (3)<sup>2</sup>.<br>(3)<sup>2</sup> = 9</p>
+<p>**Step3:**Calculate 2 × 13/6.<br>2 × 13/6 = 26/6 = 13/3</p>
+<p>**Step 4:** Subtract the second result from the first.<br>a<sup>2</sup> + b<sup>2</sup> = 9 − 13/3</p>
+<p>**Step 5:** Convert 9 to a fraction with a denominator of 3 to perform the subtraction.<br>9 = 27/3<br>a<sup>2</sup> + b<sup>2</sup> = 27/3 − 13/3 = 14/3</p>
+<p>**FinalAnswer:**<br>14/3</p>
 <figure class="fig"><img src="../assets/img/barm-figure-3.4.webp" alt="Figure 3.4Rendered response with step-by-step calculations and the final boxed answer" loading="lazy" decoding="async" width="810" height="868"><figcaption><span class="lbl">Figure 3.4</span>Rendered response with step-by-step calculations and the final boxed answer</figcaption></figure>
 <p>The final answer shown in figure 3.4 is indeed the correct answer to this problem.</p>
 <h2 id="h2-implementing-a-wrapper-for-easier-text-generation"><span class="num">3.3</span>Implementing a wrapper for easier text generation</h2>
@@ -227,7 +205,7 @@ display<span class="tok-kw">(</span>Latex<span class="tok-kw">(</span>all_tokens
 <pre><code class="language-python"><span class="tok-st">\boxed{\dfrac{14}{3}}</span></code></pre>
 <pre><code class="language-python"><span class="tok-st">\]</span>
 <span class="tok-st">"""</span>)</code></pre>
-<aside><span class="tag">Note</span><code>We are using a raw string (r"""...""" instead of a regular string"""..."""</code>). Raw strings make it easier to handle backslash (<code>\</code>) characters, which would otherwise be treated as escape sequences and require each backslash to be doubled.</aside>
+<aside class="sidenote"><span class="tag">Note</span> <code>We are using a raw string (r"""...""" instead of a regular string"""..."""</code>). Raw strings make it easier to handle backslash (<code>\</code>) characters, which would otherwise be treated as escape sequences and require each backslash to be doubled.</aside>
 <p>Next, let’s define a function to extract the answer box from <code>model_answer</code>.</p>
 <figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> get_last_boxed(text):
     boxed_start_idx = text.rfind<span class="tok-kw">(r</span><span class="tok-st">"\boxed"</span><span class="tok-kw">)</span>
@@ -415,9 +393,9 @@ SUPERSCRIPT_MAP = {
     <span class="tok-kw">except</span> (SympifyError, SyntaxError, TypeError, AttributeError,
             IndexError, TokenError, ValueError, PolynomialError):
         <span class="tok-kw">return</span> <span class="tok-kw">None</span></code></pre><figcaption><span class="lbl">Listing 3.7</span>Using the SymPy parser for a mathematical equality check</figcaption></figure>
-<aside><span class="tag">Note</span>If you haven’t installed the dependencies from chapter 2, you can manually install SymPy with uv pip install sympy (or uv add sympy).</aside>
+<aside class="sidenote"><span class="tag">Note</span> If you haven’t installed the dependencies from chapter 2, you can manually install SymPy with uv pip install sympy (or uv add sympy).</aside>
 <p>This <code>sympy_parser</code> function takes an input expression, such as the normalized answers we extract from the LLM response, and converts it into a SymPy object that can be reliably compared for mathematical equivalence. To do so, it applies SymPy’s standard parsing rules, supports implicit multiplication (for example, 2<em>y</em> instead of 2 * <em>y</em>), and simplifies basic arithmetic (so 2 + 3 becomes 5).</p>
-<aside><span class="tag">Note</span>The sympy_parser accounts for what may seem like an excessive number of error cases, but these are all errors I’ve encountered when evaluating the model on the 500 MATH-500 problems. The model does not always generate perfectly formatted outputs.</aside>
+<aside class="sidenote"><span class="tag">Note</span> The sympy_parser accounts for what may seem like an excessive number of error cases, but these are all errors I’ve encountered when evaluating the model on the 500 MATH-500 problems. The model does not always generate perfectly formatted outputs.</aside>
 <p>Let’s see <code>sympy_parser</code> in action and apply it to a normalized answer candidate:</p>
 <pre><code class="language-python">print<span class="tok-kw">(</span>sympy_parser<span class="tok-kw">(</span>normalize_text<span class="tok-kw">(</span>
     extract_final_candidate<span class="tok-kw">(</span>model_answer<span class="tok-kw">)</span>
@@ -828,7 +806,7 @@ local_path = <span class="tok-kw">f</span><span class="tok-st">"math500_</span>{
 <p>10-sample subset and 50.8% on the complete 500-sample dataset, as shown in table 3.1.</p>
 <div class="tablewrap"><table><caption><span class="lbl">Table 3.1</span>MATH-500 task accuracy on different devices</caption><thead><tr><th>Mode</th><th>Device</th><th>Accuracy</th><th>MATH-500 size</th></tr></thead><tbody><tr><td>Base</td><td>CPU</td><td>30%</td><td>10</td></tr><tr><td>Base</td><td>CUDA</td><td>30%</td><td>10</td></tr><tr><td>Base</td><td>MPS</td><td>30%</td><td>10</td></tr><tr><td>Reasoning</td><td>CPU</td><td>90%</td><td>10</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>90%</td><td>10</td></tr><tr><td>Reasoning</td><td>MPS</td><td>80%</td><td>10</td></tr><tr><td>Base</td><td>CUDA</td><td>15.3%</td><td>500</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>50.8%</td><td>500</td></tr></tbody></table></div>
 <p>As shown in table 3.1, the reasoning variant, with its longer responses, has drastically improved accuracy, but it also increases compute intensity and answer generation time substantially (from 0.4 minutes for the base model to 7 minutes for the reasoning model on a Mac Mini with an M4 chip on the 10-sample subset, and from 13.3 minutes to 185.4 minutes on an NVIDIA H100 GPU on the 500-sample dataset), which highlights one of the tradeoffs of using reasoning models. Note that these numbers were obtained in PyTorch 2.8 and can differ across PyTorch versions.</p>
-<aside><span class="tag">Tip</span>The book’s code repository contains a bonus script that runs the code in this chapter in batched mode (https://github.com/rasbt/reasoning-from-scratch/blob/main/ch03/02_math500-verifier-scripts/evaluate_ math500_batched.py). This means it processes multiple examples per forward pass to speed up evaluation, but it requires more RAM. Using a batch size of </aside>
+<aside class="sidenote"><span class="tag">Tip</span> The book’s code repository contains a bonus script that runs the code in this chapter in batched mode (https://github.com/rasbt/reasoning-from-scratch/blob/main/ch03/02_math500-verifier-scripts/evaluate_ math500_batched.py). This means it processes multiple examples per forward pass to speed up evaluation, but it requires more RAM. Using a batch size of </aside>
 <p>128 to evaluate all 500 samples reduces the running time of the base model from 13.3 minutes to 3.3 minutes on an H100 GPU. Similarly, it reduces the running time of the reasoning model from 185.4 minutes to 14.6 minutes.</p>
 <p>Note that the H100 is used as an example here; the script is compatible with other GPUs as well.</p>
 <h3 id="h3-exercise-3-2-calculating-the-average-response-length">Exercise 3.2: Calculating the average response length</h3>

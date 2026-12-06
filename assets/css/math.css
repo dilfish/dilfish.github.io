@@ -286,6 +286,8 @@ aside.sidenote{display:block;margin:.8em 0;padding:.55rem .75rem;border-left:3px
   font:13.5px/1.65 var(--sans);color:var(--ink-soft)}
 aside.sidenote-multi ul{margin:0;padding-left:1.1em}
 aside.sidenote-multi li{margin:.15em 0}
+aside.sidenote>.tag{display:block;font:700 .7rem/1 var(--sans);letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.2rem}
 
 /* 指向数学详解的提示条 */
 aside.detail-link{display:block;margin:1.1em 0;padding:.7rem .85rem;background:var(--accent-soft);

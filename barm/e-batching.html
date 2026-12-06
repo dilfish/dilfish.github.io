@@ -47,9 +47,7 @@ Simplify 12/3 + 4</code></pre>
 <p>The main technical obstacle in batching is that prompts usually have different lengths. One math problem may tokenize to 40 tokens while another may tokenize to 120 tokens, but PyTorch tensors still have to be rectangular. So if we want to run several prompts together, we need a way to pad shorter rows and keep track of which positions are real tokens and which are just padding tokens.</p>
 <p>Padding tokens are placeholder tokens that are added to a prompt to make it a certain length. For example, to extend a three-token prompt <code>"3 + 3"</code> to a five-token prompt, we may add two additional padding tokens to the right or the left: <code>"&lt;pad&gt;&lt;pad&gt; 3 + 3"</code>. (In practice, it doesn’t matter which token we use as a padding token; it’s common to use an end-of-sequence token like <code>&lt;eos&gt;</code> or <code>&lt;|endoftext|&gt;</code>.)</p>
 <p>Conceptually, padding and keeping track of padded positions make batched generation more complicated than single-prompt generation. In the book, we used the <code>Qwen3Model</code> class from <code>reasoning_from_scratch.qwen3</code>, which is the plain single-example implementation explained in appendix C.</p>
-<p>For batched generation, the book’s supplementary materials therefore include a</p>
-<pre><code class="language-python">separate Qwen3Model class in reasoning_from_scratch.qwen3_batched. It can be used as</code></pre>
-<p>a drop-in replacement, and it adds the bookkeeping needed for padding-aware execution in batching.</p>
+<p>For batched generation, the book’s supplementary materials therefore include a separate <code>Qwen3Model</code> class in <code>reasoning_from_scratch.qwen3_batched</code>. It can be used as a drop-in replacement, and it adds the bookkeeping needed for padding-aware execution in batching.</p>
 <p>Let’s look at a single-sequence example that looks very similar to the code we used earlier in book. In the following listing, we apply it to two very small prompts, but we still run them one after the other.</p>
 <figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> torch
 <span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
@@ -149,7 +147,6 @@ generated = generate_text_basic_batched_cache<span class="tok-kw">(</span>
 &lt;eos&gt;
 &lt;eos&gt;
 "Simplify 12/3 + 4"</code></pre>
-<pre><code class="language-python">In batched generation via generate_text_basic_batched_cache_stop, we</code></pre>
 <pre><code class="language-python"><span class="tok-nu">4</span>
 <span class="tok-nu">&lt;eos&gt;</span>
 <span class="tok-nu">"Solve 2x + 3 = 11"</span>
@@ -248,9 +245,7 @@ download_from_github<span class="tok-kw">(</span>
 <p>We will return to a comparison of single-example and batched generation performance at the end of this appendix.</p>
 <h2 id="h2-chapter-4-batched-self-consistency-sampling"><span class="num">E.5</span>Chapter 4: Batched self-consistency sampling</h2>
 <p>The optional <code>self_consistency_math500_batched.py</code> script for chapter 4 does not mix different prompts into one padded tensor. Instead, it repeats the same prompt <code>num_ samples</code> times and samples several continuations in parallel for self-consistency voting, because parallelizing over the different numbers of samples for each prompt is a natural angle we can take advantage of.</p>
-<p>Because every row starts from the same prompt length, this script can use the regu</p>
-<pre><code class="language-python">lar Qwen3Model from reasoning_from_scratch.qwen3 instead of reasoning_from_scratch</code></pre>
-<p><code>.qwen3_batched</code>. In other words, the batch dimension here is used for multiple sampled rollouts of the same prompt, not for padding together unrelated prompts of different lengths.</p>
+<p>Because every row starts from the same prompt length, this script can use the regular <code>Qwen3Model</code> from <code>reasoning_from_scratch.qwen3</code> instead of <code>reasoning_from_scratch.qwen3_batched</code>. In other words, the batch dimension here is used for multiple sampled rollouts of the same prompt, not for padding together unrelated prompts of different lengths.</p>
 <p>You can download the script as shown next.</p>
 <figure class="listing"><pre><code class="language-python">download_from_github<span class="tok-kw">(</span>
     "ch04/02_math500-inference-scaling-scripts/"
@@ -278,8 +273,7 @@ download_from_github<span class="tok-kw">(</span>
   --num_rollouts 8 \
   --batch_size 4 \
   --max_new_tokens 512</code></pre>
-<p>Here, <code>--batch_size</code> controls how many rollouts are generated in parallel within one training step. This improves throughput, but it also increases memory pressure, so you</p>
-<pre><code class="language-python">may need to reduce --num_rollouts or --max_new_tokens.</code></pre>
+<p>Here, <code>--batch_size</code> controls how many rollouts are generated in parallel within one training step. This improves throughput, but it also increases memory pressure, so you may need to reduce <code>--num_rollouts</code> or <code>--max_new_tokens</code>.</p>
 <h2 id="h2-chapter-8-batched-distillation"><span class="num">E.7</span>Chapter 8: Batched distillation</h2>
 <p>Chapter 8 returns to the padding-aware style from chapter 3 because the distillation examples have different prompt and answer lengths. In other words, we are again batching unrelated examples of different lengths into a single rectangular tensor, which means that masking and padding matter again. You can download the batched training script and fetch a sample training dataset as follows.</p>
 <figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch08 <span class="tok-kw">import</span> load_distill_data

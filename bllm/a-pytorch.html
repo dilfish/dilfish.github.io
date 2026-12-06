@@ -80,7 +80,7 @@
 <p>This returns</p>
 <div class="codeblock"><pre><code><span class="t-kw">True</span></code></pre></div>
 <p>If the command returns <code>True</code>, you are all set. If the command returns <code>False</code>, your computer may not have a compatible GPU, or PyTorch does not recognize it. While GPUs are not required for the initial chapters in this book, which are focused on implementing LLMs for educational purposes, they can significantly speed up deep learning–related computations.</p>
-<div class="tablewrap"><table><tr><td>notebook–like environment is Google Colab (<a href="https://colab.research.google.com" rel="noopener">https://colab.research.google.com</a>),which provides time-limited access to GPUs as of this writing. Using the Runtimemenu, it is possible to select a GPU, as shown in the screenshot in figure A.5.</td><td>&nbsp;</td></tr><tr><td><strong>Access this menu by clicking Changeruntime type in the Runtime tab.</strong></td><td>&nbsp;</td></tr><tr><td><strong>Select GPU instead of TPU or CPU</strong></td><td>&nbsp;</td></tr><tr><td><strong>If an A100 GPU is not available,it’s ok to choose a different GPU.</strong></td><td>&nbsp;</td></tr></table></div>
+<div class="tablewrap"><table><tr><td>notebook–like environment is Google Colab (<a href="https://colab.research.google.com" rel="noopener">https://colab.research.google.com</a>),which provides time-limited access to GPUs as of this writing. Using the Runtime menu, it is possible to select a GPU, as shown in the screenshot in figure A.5.</td><td>&nbsp;</td></tr><tr><td><strong>Access this menu by clicking Change runtime type in the Runtime tab.</strong></td><td>&nbsp;</td></tr><tr><td><strong>Select GPU instead of TPU or CPU</strong></td><td>&nbsp;</td></tr><tr><td><strong>If an A100 GPU is not available,it’s ok to choose a different GPU.</strong></td><td>&nbsp;</td></tr></table></div>
 <p>If you don’t have access to a GPU, there are several cloud computing providers</p>
 <p class="caption">Figure A.5 Select a GPU device for Google Colab under the Runtime/Change Runtime Type menu.</p>
 <h3 id="pytorch-on-apple-silicon">PyTorch on Apple Silicon </h3>
@@ -106,7 +106,7 @@
 <h3 id="pytorch-with-a-numpy-like-api">PyTorch with a NumPy-like API </h3>
 <div class="plainbox"><p>PyTorch adopts most of the NumPy array API and syntax for its tensor operations. If you are new to NumPy, you can get a brief overview of the most relevant concepts via my article “Scientific Computing in Python: Introduction to NumPy and Matplotlib” at <a href="https://sebastianraschka.com/blog/2020/numpy-intro.html" rel="noopener">https://sebastianraschka.com/blog/2020/numpy-intro.html</a>.</p></div>
 <h3 id="a-2-1-scalars-vectors-matrices-and-tensors">A.2.1 Scalars, vectors, matrices, and tensors</h3>
-<p>As mentioned earlier, PyTorch tensors are data containers for array-like structures. A scalar is a zero-dimensional tensor (for instance, just a number), a vector is a onedimensional tensor, and a matrix is a two-dimensional tensor. There is no specific term for higher-dimensional tensors, so we typically refer to a three-dimensional tensor as just a 3D tensor, and so forth. We can create objects of PyTorch’s <code>Tensor</code> class using the <code>torch.tensor</code> function as shown in the following listing.</p>
+<p>As mentioned earlier, PyTorch tensors are data containers for array-like structures. A scalar is a zero-dimensional tensor (for instance, just a number), a vector is a one-dimensional tensor, and a matrix is a two-dimensional tensor. There is no specific term for higher-dimensional tensors, so we typically refer to a three-dimensional tensor as just a 3D tensor, and so forth. We can create objects of PyTorch’s <code>Tensor</code> class using the <code>torch.tensor</code> function as shown in the following listing.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0188.png" alt="" loading="lazy" width="555" height="288"></figure>
 <p class="listing-title"><span class="no">Listing A.1</span><span class="tl">Creating PyTorch tensors</span></p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> <span class="t-bi">torch</span></code></pre></div>
@@ -244,7 +244,7 @@ grad_L_b <span class="t-op">=</span> <span class="t-fn">grad</span>(loss, b, ret
  <span class="t-kw">self</span>.layers <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.<span class="t-fn">Sequential</span>(
  <span class="t-com"># 1st hidden layer
  torch.nn.Linear(num_inputs, 30),</span></code></pre></div>
-<div class="codeblock"><details class="cnotes"><summary>代码旁注 5 条</summary><ul><li>The Linear layer takes the number of input and output</li><li>nodes as arguments.</li><li>Nonlinear activation functions are placed between the hidden layers.</li><li>The number of output nodes of one hidden layer has to match the number of inputs of the next layer.</li><li>The outputs of the last layer are called logits.</li></ul></details><pre><code> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.<span class="t-fn">ReLU</span>(),
+<div class="codeblock"><details class="cnotes"><summary>代码旁注 4 条</summary><ul><li>The Linear layer takes the number of input and output nodes as arguments.</li><li>Nonlinear activation functions are placed between the hidden layers.</li><li>The number of output nodes of one hidden layer has to match the number of inputs of the next layer.</li><li>The outputs of the last layer are called logits.</li></ul></details><pre><code> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.<span class="t-fn">ReLU</span>(),
  <span class="t-com"># 2nd hidden layer
  torch.nn.Linear(30, 20),
  torch.nn.ReLU(),
@@ -431,7 +431,7 @@ Batch <span class="t-num">2</span>: <span class="t-fn">tensor</span>([[ <span cl
 <h2 id="a-7-a-typical-training-loop">A.7 A typical training loop</h2>
 <p>Let’s now train a neural network on the toy dataset. The following listing shows the training code.</p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.functional <span class="t-kw">as</span> F</code></pre></div>
-<div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>The dataset has two features and two classes.</li><li>The optimizer needs to know which parameters</li></ul></details><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)model <span class="t-op">=</span> <span class="t-fn">NeuralNetwork</span>(num_inputs<span class="t-op">=</span><span class="t-num">2</span>, num_outputs<span class="t-op">=</span><span class="t-num">2</span>)
+<div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>The dataset has two features and two classes.</li><li>The optimizer needs to know which parameters to optimize.</li></ul></details><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)model <span class="t-op">=</span> <span class="t-fn">NeuralNetwork</span>(num_inputs<span class="t-op">=</span><span class="t-num">2</span>, num_outputs<span class="t-op">=</span><span class="t-num">2</span>)
 optimizer <span class="t-op">=</span> <span class="t-bi">torch</span>.optim.<span class="t-fn">SGD</span>(
  model.<span class="t-fn">parameters</span>(), lr<span class="t-op">=</span><span class="t-num">0.5</span>
 )
@@ -442,7 +442,7 @@ num_epochs <span class="t-op">=</span> <span class="t-num">3for</span> epoch <sp
 <div class="codeblock"><pre><code> <span class="t-kw">for</span> batch_idx, (features, labels) <span class="t-kw">in</span> <span class="t-bi">enumerate</span>(train_loader):
  logits <span class="t-op">=</span> <span class="t-fn">model</span>(features)
 </code></pre></div>
-<div class="codeblock"><details class="cnotes"><summary>代码旁注 4 条</summary><ul><li>Sets the gradients from the previous round to 0 to prevent unintended gradient accumulation</li><li>Computes the gradients</li><li>The optimizer uses the gradients of the loss</li><li>to update the model parameters. given the model parameters</li></ul></details><pre><code> loss <span class="t-op">=</span> F.<span class="t-fn">cross_entropy</span>(logits, labels)
+<div class="codeblock"><details class="cnotes"><summary>代码旁注 3 条</summary><ul><li>Sets the gradients from the previous round to 0 to prevent unintended gradient accumulation</li><li>Computes the gradients</li><li>The optimizer uses the gradients of the loss to update the model parameters given the model parameters</li></ul></details><pre><code> loss <span class="t-op">=</span> F.<span class="t-fn">cross_entropy</span>(logits, labels)
 
  optimizer.<span class="t-fn">zero_grad</span>()
  loss.<span class="t-fn">backward</span>()

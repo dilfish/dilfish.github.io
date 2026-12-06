@@ -173,9 +173,7 @@ print<span class="tok-kw">(f</span><span class="tok-st">"Average length: </span>
 <span class="tok-kw">)</span></code></pre>
 <p>Table B.2 shows the accuracy values for different dataset sizes. (Since the MATH-500 test set is already shuffled, no additional shuffling was applied.) As you can see, the first 10 examples are not very representative of MATH-500 performance on the full set of 500 examples.</p>
 <div class="tablewrap"><table><caption><span class="lbl">Table B.2</span>Accuracies for different MATH-500 dataset sizes</caption><thead><tr><th>Model</th><th>Device</th><th>Accuracy</th><th>MATH-500 size</th></tr></thead><tbody><tr><td>Base</td><td>CUDA</td><td>30.0%</td><td>10</td></tr><tr><td>Base</td><td>CUDA</td><td>34.0%</td><td>50</td></tr><tr><td>Base</td><td>CUDA</td><td>27.0%</td><td>100</td></tr><tr><td>Base</td><td>CUDA</td><td>15.3%</td><td>500</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>90.0%</td><td>10</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>58.0%</td><td>50</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>56.0%</td><td>100</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>48.2%</td><td>500</td></tr></tbody></table></div>
-<p>We can also create an entirely new dataset in a style similar to MATH-500. For example, this book’s repository includes a dataset in MATH-500 style; we can use it by changing</p>
-<pre><code class="language-python">the filename from math500_test.json to math_new50_exercise.json in the chapter’s</code></pre>
-<p>code (this dataset is included in the book’s GitHub repository at <a href="https://github.com/rasbt/reasoning-from-scratch/tree/main/ch03/01_main-chapter-code">https://github.com/rasbt/reasoning-from-scratch/tree/main/ch03/01_main-chapter-code</a>).</p>
+<p>We can also create an entirely new dataset in a style similar to MATH-500. For example, this book’s repository includes a dataset in MATH-500 style; we can use it by changing the filename from <code>math500_test.json</code> to <code>math_new50_exercise.json</code> in the chapter’s code (this dataset is included in the book’s GitHub repository at <a href="https://github.com/rasbt/reasoning-from-scratch/tree/main/ch03/01_main-chapter-code">https://github.com/rasbt/reasoning-from-scratch/tree/main/ch03/01_main-chapter-code</a>).</p>
 <p>The performance of the models is as follows:</p>
 <ul><li>Base: 36.0% (18/50)</li></ul>
 <ul><li>Reasoning: 80.0% (40/50)</li></ul>
@@ -209,9 +207,7 @@ print<span class="tok-kw">(f</span><span class="tok-st">"Average length: </span>
      <span class="tok-cm"># ...</span></code></pre>
 <p>The improvements are shown in row 3 of table 4.1.</p>
 <h3 id="h3-exercise-4-2-using-temperature-scaling-and-top-p-filtering-o-2">Exercise 4.2: Using temperature scaling and top-p filtering on MATH-500</h3>
-<pre><code class="language-python">Here, we replace the generate_text_stream_concat function with generate_text_
-stream_concat_flex and pass in generate_text_top_p_stream_cache as its generation</code></pre>
-<p>function. The updated MATH-500 evaluation function from chapter 3 follows, and the changes are marked with comments labeled # NEW:</p>
+<p>Here, we replace the <code>generate_text_stream_concat</code> function with <code>generate_text_stream_concat_flex</code> and pass in <code>generate_text_top_p_stream_cache</code> as its generation function. The updated MATH-500 evaluation function from chapter 3 follows, and the changes are marked with comments labeled # NEW:</p>
 <pre><code class="language-python"><span class="tok-kw">def</span> evaluate_math500_stream(
     model,
     tokenizer,

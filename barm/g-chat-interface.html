@@ -144,7 +144,7 @@ input_ids = TOKENIZER.encode<span class="tok-kw">(</span>message.content<span cl
 <p>If you saved the code under another filename, such as <code>app.py</code>, you can simply replace the path accordingly:</p>
 <pre><code class="language-python">uv run chainlit run app.py</code></pre>
 <p>After launching the server, Chainlit usually opens a browser tab automatically. If it doesn’t, you can copy the local address shown in the terminal to the browser manually.</p>
-<pre><code class="language-python">Typically this is http: //localhost: 8000.</code></pre>
+<p>Typically this is <code>http://localhost:8000</code>.</p>
 <p>Figure G.2 shows some example output in the Chainlit interface.</p>
 <figure class="fig"><img src="../assets/img/barm-figure-G.2.webp" alt="Figure G.2Example response in the Chainlit interface" loading="lazy" decoding="async" width="1143" height="786"><figcaption><span class="lbl">Figure G.2</span>Example response in the Chainlit interface</figcaption></figure>
 <p>By default, the script initializes the Qwen3 reasoning variant I briefly introduced in chapter 3, which produced the response shown in figure G.2. To run the same script with a custom checkpoint, you can pass the path via the <code>CHECKPOINT_PATH</code> environment variable. Here’s an example:</p>
@@ -161,11 +161,8 @@ uv run chainlit run chG/01_main-chapter-code/qwen3_chat_interface.py</code></pre
 <pre><code class="language-python">User: What is 1 + 1?
 Assistant: 2
 User: What did I just ask?</code></pre>
-<p>In the regular single-turn script, when the model receives the second message, <code>"What </code></p>
-<pre><code class="language-python">did I just ask?", it might respond with "I don't know what you are asking". The earlier</code></pre>
-<p>question and answer are visible in the browser, but they are not included in the model input, so the model does not truly have conversational memory.</p>
-<p>In a multi-turn setup (<code>qwen3_chat_interface_multiturn.py</code>), we explicitly include, or more specifically <em>prepend</em>, the earlier messages in the prompt, similar to what ChatGPT and other chat assistants do. In this case, the model might answer the ques</p>
-<pre><code class="language-python">tion "What did I just ask?" with "You asked me what 1+1 is".</code></pre>
+<p>In the regular single-turn script, when the model receives the second message, <code>"What did I just ask?"</code>, it might respond with <code>"I don't know what you are asking"</code>. The earlier question and answer are visible in the browser, but they are not included in the model input, so the model does not truly have conversational memory.</p>
+<p>In a multi-turn setup (<code>qwen3_chat_interface_multiturn.py</code>), we explicitly include, or more specifically <em>prepend</em>, the earlier messages in the prompt, similar to what ChatGPT and other chat assistants do. In this case, the model might answer the question <code>"What did I just ask?"</code> with <code>"You asked me what 1+1 is"</code>.</p>
 <h3 id="h3-the-multi-turn-variant"><span class="num">G.6.2</span>The multi-turn variant</h3>
 <p>The multi-turn script begins in the same way as the regular version, but it adds two helper functions and uses the stored session history during generation.</p>
 <p>The first helper, in the following listing, turns the stored message history into the Qwen chat format we require.</p>

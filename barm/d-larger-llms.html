@@ -112,7 +112,7 @@ such as translation, summarization, and question answering.</code></pre>
 <p>The same idea also works for larger reasoning-style Qwen3 models. The architecture for a given model size stays the same. Compared to the previous section, only the checkpoint and tokenizer settings change.</p>
 <p>For example, to load the 4B reasoning variant instead of the 4B base variant, we would</p>
 <ul><li>Switch the repository ID from <code>Qwen/Qwen3-4B-Base</code> to <code>Qwen/Qwen3-4B</code></li></ul>
-<pre><code class="language-python">Copy or rename the tokenizer.json file to tokenizer-reasoning.json</code></pre>
+<ul><li>Copy or rename the <code>tokenizer.json</code> file to <code>tokenizer-reasoning.json</code></li></ul>
 <ul><li>Initialize the tokenizer using the code in listing D.5</li></ul>
 <figure class="listing"><pre><code class="language-python">tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>
     tokenizer_file_path=tokenizer_path,
