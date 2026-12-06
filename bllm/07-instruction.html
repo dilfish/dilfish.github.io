@@ -20,20 +20,17 @@
 <p class="orig">Fine-tuning to follow instructions</p>
 <h2 id="this-chapter-covers-7">This chapter covers</h2>
 <p>Previously, we implemented the LLM architecture, carried out pretraining, and imported pretrained weights from external sources into our model. Then, we focused on fine-tuning our LLM for a specific classification task: distinguishing between spam and non-spam text messages. Now we’ll implement the process for fine-tuning an LLM to follow human instructions, as illustrated in figure 7.1. Instruction fine-tuning is one of the main techniques behind developing LLMs for chatbot applications, personal assistants, and other conversational tasks.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0149.png" alt="Figure 7.1 The three main stages of coding an LLM. This chapter focuses on step 9 of stage 3: fine-tuning a pretrained L" loading="lazy" width="1078" height="667"><figcaption>Figure 7.1 The three main stages of coding an LLM. This chapter focuses on step 9 of stage 3: fine-tuning a  pretrained LLM to follow human instructions.</figcaption></figure>
 <p>Figure 7.1 shows two main ways of fine-tuning an LLM: fine-tuning for classification (step 8) and fine-tuning an LLM to follow instructions (step 9). We implemented step 8 in chapter 6. Now we will fine-tune an LLM using an <em>instruction dataset</em>.</p>
 <h2 id="introduction-to-instruction-fine-tuning">7.1 Introduction to instruction fine-tuning</h2>
 <p>We now know that pretraining an LLM involves a training procedure where it learns to generate one word at a time. The resulting pretrained LLM is capable of <em>text comple</em><em>tion</em>, meaning it can finish sentences or write text paragraphs given a fragment as input. However, pretrained LLMs often struggle with specific instructions, such as “Fix the grammar in this text” or “Convert this text into passive voice.” Later, we will examine a concrete example where we load the pretrained LLM as the basis for <em>instruction</em> <em>fine-tuning</em>, also known as <em>supervised instruction fine-tuning</em>.</p>
-<p> Here, we focus on improving the LLM’s ability to follow such instructions and generate a desired response, as illustrated in figure 7.2. Preparing the dataset is a key aspect of instruction fine-tuning. Then we’ll complete all the steps in the three stages of the instruction fine-tuning process, beginning with the dataset preparation, as shown in figure 7.3.</p>
-
+<p>Here, we focus on improving the LLM’s ability to follow such instructions and generate a desired response, as illustrated in figure 7.2. Preparing the dataset is a key aspect of instruction fine-tuning. Then we’ll complete all the steps in the three stages of the instruction fine-tuning process, beginning with the dataset preparation, as shown in figure 7.3.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0151.png" alt="" loading="lazy" width="832" height="1323"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0150.png" alt="Figure 7.3 The three-stage process for instruction fine-tuning an LLM. Stage 1 involves dataset preparation, stage 2 foc" loading="lazy" width="794" height="530"><figcaption>Figure 7.3 The three-stage process for instruction fine-tuning an LLM. Stage 1 involves  dataset preparation, stage 2 focuses on model setup and fine-tuning, and stage 3 covers  the evaluation of the model. We will begin with step 1 of stage 1: downloading and  formatting the dataset.</figcaption></figure>
-
 <p class="listing-title"><span class="no">Listing 7.1</span><span class="tl">Downloading the dataset</span></p>
 <h2 id="preparing-a-dataset-for-supervised-instruction-fine-tuning">7.2 Preparing a dataset for supervised instruction  fine-tuning</h2>
 <p>Let’s download and format the instruction dataset for instruction fine-tuning a pretrained LLM. The dataset consists of 1,100 <em>instruction–response pairs</em> similar to those in figure 7.2. This dataset was created specifically for this book, but interested readers can find alternative, publicly available instruction datasets in appendix B.</p>
-<p> The following code implements and executes a function to download this dataset, which is a relatively small file (only 204 KB) in JSON format. JSON, or JavaScript Object Notation, mirrors the structure of Python dictionaries, providing a simple structure for data interchange that is both human readable and machine friendly.</p>
+<p>The following code implements and executes a function to download this dataset, which is a relatively small file (only 204 KB) in JSON format. JSON, or JavaScript Object Notation, mirrors the structure of Python dictionaries, providing a simple structure for data interchange that is both human readable and machine friendly.</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>Skips download if file was already downloaded</li></ul></details><pre><code><span class="t-kw">import</span> json
 <span class="t-kw">import</span> os
 <span class="t-kw">import</span> urllib
@@ -60,9 +57,8 @@ url <span class="t-op">=</span> (
 <div class="codeblock"><pre><code>Number of entries: <span class="t-num">1100</span></code></pre></div>
 <p>The <code>data</code> list that we loaded from the JSON file contains the 1,100 entries of the instruction dataset. Let’s print one of the entries to see how each entry is structured:</p>
 <div class="codeblock"><pre><code><span class="t-bi">print</span>(<span class="t-str">"Example entry:\n"</span>, data[<span class="t-num">50</span>])</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0152.png" alt="Figure 7.4 Comparison of prompt styles for instruction fine-tuning in LLMs. The Alpaca style (left) uses a structured fo" loading="lazy" width="1077" height="756"><figcaption>Figure 7.4 Comparison of prompt styles for instruction fine-tuning in LLMs. The Alpaca style (left) uses a  structured format with defined sections for instruction, input, and response, while the Phi-3 style (right) employs  a simpler format with designated &lt;|user|&gt; and &lt;|assistant|&gt; tokens.</figcaption></figure>
-<p>The content of the example entry is </p>
+<p>The content of the example entry is</p>
 <div class="codeblock"><pre><code>Example entry:
  {<span class="t-str">'instruction'</span>: <span class="t-str">'Identify the correct spelling of the following word.'</span>,
  <span class="t-str">'input'</span>: <span class="t-str">'Ocassion'</span>, <span class="t-str">'output'</span>: <span class="t-str">"The correct spelling is 'Occasion.'"</span>}</code></pre></div>
@@ -73,14 +69,12 @@ url <span class="t-op">=</span> (
  {<span class="t-str">'instruction'</span>: <span class="t-str">"What is an antonym of 'complicated'?"</span>,
  <span class="t-str">'input'</span>: <span class="t-str">''</span>,
  <span class="t-str">'output'</span>: <span class="t-str">"An antonym of 'complicated' is 'simple'."</span>}</code></pre></div>
-<p>Instruction fine-tuning involves training a model on a dataset where the input-output pairs, like those we extracted from the JSON file, are explicitly provided. There are various methods to format these entries for LLMs. Figure 7.4 illustrates two different</p>
-
+<p>Instruction fine-tuning involves training a model on a dataset where the input-output pairs, like those we extracted from the JSON file, are explicitly provided. There are various methods to format these entries for LLMs. Figure 7.4 illustrates two different example formats, often referred to as <em>prompt styles</em>, used in the training of notable LLMs such as Alpaca and Phi-3.</p>
 <p class="listing-title"><span class="no">Listing 7.2</span><span class="tl">Implementing the prompt formatting function</span></p>
-<p>example formats, often referred to as <em>prompt styles</em>, used in the training of notable LLMs such as Alpaca and Phi-3. </p>
-<p> Alpaca was one of the early LLMs to publicly detail its instruction fine-tuning process. Phi-3, developed by Microsoft, is included to demonstrate the diversity in prompt styles. The rest of this chapter uses the Alpaca prompt style since it is one of the most popular ones, largely because it helped define the original approach to fine-tuning.</p>
+<p>Alpaca was one of the early LLMs to publicly detail its instruction fine-tuning process. Phi-3, developed by Microsoft, is included to demonstrate the diversity in prompt styles. The rest of this chapter uses the Alpaca prompt style since it is one of the most popular ones, largely because it helped define the original approach to fine-tuning.</p>
 <h3 id="exercise-7-1-changing-prompt-styles">Exercise 7.1 Changing prompt styles </h3>
-<div class="plainbox"><p>After fine-tuning the model with the Alpaca prompt style, try the Phi-3 prompt style</p><p>shown in figure 7.4 and observe whether it affects the response quality of the model.</p></div>
-<p>Let’s define a <code>format_input</code> function that we can use to convert the entries in the <code>data</code> list into the Alpaca-style input format. </p>
+<div class="plainbox"><p>After fine-tuning the model with the Alpaca prompt style, try the Phi-3 prompt style shown in figure 7.4 and observe whether it affects the response quality of the model.</p></div>
+<p>Let’s define a <code>format_input</code> function that we can use to convert the entries in the <code>data</code> list into the Alpaca-style input format.</p>
 <div class="codeblock"><pre><code><span class="t-kw">def</span> <span class="t-fn">format_input</span>(entry):
  instruction_text <span class="t-op">=</span> (
  f<span class="t-str">"Below is an instruction that describes a task. "</span>
@@ -105,7 +99,6 @@ Identify the correct spelling of the following word.
 Ocassion
 ### Response:
 The correct spelling is 'Occasion.'</span></code></pre></div>
-
 <p class="listing-title">Listing 7.3</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0153.png" alt="" loading="lazy" width="805" height="213"></figure>
 <p class="listing-title">Partitioning the dataset</p>
@@ -133,20 +126,16 @@ val_data <span class="t-op">=</span> data[train_portion <span class="t-op">+</sp
 <div class="codeblock"><pre><code>Training <span class="t-bi">set</span> length: <span class="t-num">935</span>
 Validation <span class="t-bi">set</span> length: <span class="t-num">55</span>
 Test <span class="t-bi">set</span> length: <span class="t-num">110</span></code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0154.png" alt="Figure 7.5 The three-stage process for instruction fine-tuning an LLM. Next, we look at step 2 of stage 1: assembling th" loading="lazy" width="981" height="736"><figcaption>Figure 7.5 The three-stage process for instruction fine-tuning an LLM. Next, we look at step 2 of stage  1: assembling the training batches.</figcaption></figure>
 <p>Having successfully downloaded and partitioned the dataset and gained a clear understanding of the dataset prompt formatting, we are now ready for the core implementation of the instruction fine-tuning process. Next, we focus on developing the method for constructing the training batches for fine-tuning the LLM.</p>
 <h2 id="organizing-data-into-training-batches">7.3 Organizing data into training batches</h2>
 <aside class="detail-link"><span class="tag">数学推导详解</span><code>-100</code> 为何是<b>分子分母同时变</b>，以及 token-level 平均的副作用，见 <a href="07a-instruction-math.html"><b>7.3 <code>-100</code> 掩码与损失聚合</b></a>。全部推导页的索引见 <a href="b-math-detail.html">数学推导详解</a>。</aside>
 <p>As we progress into the implementation phase of our instruction fine-tuning process, the next step, illustrated in figure 7.5, focuses on constructing the training batches effectively. This involves defining a method that will ensure our model receives the formatted training data during the fine-tuning process.</p>
-<p>In the previous chapter, the training batches were created automatically by the PyTorch <code>DataLoader</code> class, which employs a default <em>collate</em> function to combine lists of samples into batches. A collate function is responsible for taking a list of individual data samples and merging them into a single batch that can be processed efficiently by the model during training. </p>
-<p> However, the batching process for instruction fine-tuning is a bit more involved and requires us to create our own custom collate function that we will later plug into</p>
-
+<p>In the previous chapter, the training batches were created automatically by the PyTorch <code>DataLoader</code> class, which employs a default <em>collate</em> function to combine lists of samples into batches. A collate function is responsible for taking a list of individual data samples and merging them into a single batch that can be processed efficiently by the model during training.</p>
+<p>However, the batching process for instruction fine-tuning is a bit more involved and requires us to create our own custom collate function that we will later plug into the <code>DataLoader</code>. We implement this custom collate function to handle the specific requirements and formatting of our instruction fine-tuning dataset.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0155.png" alt="Figure 7.6 The five substeps involved in implementing the batching process: (2.1) applying the prompt template, (2.2) us" loading="lazy" width="933" height="931"><figcaption>Figure 7.6 The five substeps involved in implementing the batching process: (2.1) applying the  prompt template, (2.2) using tokenization from previous chapters, (2.3) adding padding tokens,  (2.4) creating target token IDs, and (2.5) replacing -100 placeholder tokens to mask padding  tokens in the loss function.</figcaption></figure>
-<p>the <code>DataLoader</code>. We implement this custom collate function to handle the specific requirements and formatting of our instruction fine-tuning dataset. </p>
-<p> Let’s tackle the <em>batching process</em> in several steps, including coding the custom collate function, as illustrated in figure 7.6. First, to implement steps 2.1 and 2.2, we code an <code>InstructionDataset</code> class that applies <code>format_input</code> and <em>pretokenizes</em> all inputs in the dataset, similar to the <code>SpamDataset</code> in chapter 6. This two-step process, detailed in figure 7.7, is implemented in the <code>__init__</code> constructor method of the</p>
+<p>Let’s tackle the <em>batching process</em> in several steps, including coding the custom collate function, as illustrated in figure 7.6. First, to implement steps 2.1 and 2.2, we code an <code>InstructionDataset</code> class that applies <code>format_input</code> and <em>pretokenizes</em> all inputs in the dataset, similar to the <code>SpamDataset</code> in chapter 6. This two-step process, detailed in figure 7.7, is implemented in the <code>__init__</code> constructor method of the</p>
 <div class="codeblock"><pre><code>InstructionDataset.</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0156.png" alt="Figure 7.7 The first two steps involved in implementing the batching process. Entries are first formatted using a specif" loading="lazy" width="1078" height="737"><figcaption>Figure 7.7 The first two steps involved in implementing the batching process. Entries are first formatted using  a specific prompt template (2.1) and then tokenized (2.2), resulting in a sequence of token IDs that the model  can process.</figcaption></figure>
 <p class="listing-title"><span class="no">Listing 7.4</span><span class="tl">Implementing an instruction dataset class</span></p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>Pretokenizes texts</li></ul></details><pre><code><span class="t-kw">import</span> <span class="t-bi">torch</span>
@@ -166,16 +155,14 @@ Test <span class="t-bi">set</span> length: <span class="t-num">110</span></code>
  <span class="t-kw">return</span> <span class="t-kw">self</span>.encoded_texts[index]
  <span class="t-kw">def</span> <span class="t-fn">__len__</span>(<span class="t-kw">self</span>):
  <span class="t-kw">return</span> <span class="t-bi">len</span>(<span class="t-kw">self</span>.data)</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0157.png" alt="Figure 7.8 The padding of training examples in batches using token ID 50256 to ensure uniform length within each batch. " loading="lazy" width="1078" height="751"><figcaption>Figure 7.8 The padding of training examples in batches using token ID 50256 to ensure uniform length within  each batch. Each batch may have different lengths, as shown by the first and second.</figcaption></figure>
-<p>Similar to the approach used for classification fine-tuning, we want to accelerate training by collecting multiple training examples in a batch, which necessitates padding all inputs to a similar length. As with classification fine-tuning, we use the <code>&lt;|endoftext|&gt;</code> token as a padding token. </p>
-<p> Instead of appending the <code>&lt;|endoftext|&gt;</code> tokens to the text inputs, we can append the token ID corresponding to <code>&lt;|endoftext|&gt;</code> to the pretokenized inputs directly. We can use the tokenizer’s <code>.encode</code> method on an <code>&lt;|endoftext|&gt;</code> token to remind us which token ID we should use:</p>
+<p>Similar to the approach used for classification fine-tuning, we want to accelerate training by collecting multiple training examples in a batch, which necessitates padding all inputs to a similar length. As with classification fine-tuning, we use the <code>&lt;|endoftext|&gt;</code> token as a padding token.</p>
+<p>Instead of appending the <code>&lt;|endoftext|&gt;</code> tokens to the text inputs, we can append the token ID corresponding to <code>&lt;|endoftext|&gt;</code> to the pretokenized inputs directly. We can use the tokenizer’s <code>.encode</code> method on an <code>&lt;|endoftext|&gt;</code> token to remind us which token ID we should use:</p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> <span class="t-bi">tiktoken</span>
 tokenizer <span class="t-op">=</span> <span class="t-bi">tiktoken</span>.<span class="t-fn">get_encoding</span>(<span class="t-str">"gpt2"</span>)
 <span class="t-bi">print</span>(tokenizer.<span class="t-fn">encode</span>(<span class="t-str">"&lt;|endoftext|&gt;"</span>, allowed_special<span class="t-op">=</span>{<span class="t-str">"&lt;|endoftext|&gt;"</span>}))</code></pre></div>
-<p>The resulting token ID is <code>50256</code>. </p>
-<p> Moving on to step 2.3 of the process (see figure 7.6), we adopt a more sophisticated approach by developing a custom collate function that we can pass to the data loader. This custom collate function pads the training examples in each batch to the same length while allowing different batches to have different lengths, as demonstrated in figure 7.8. This approach minimizes unnecessary padding by only extending sequences to match the longest one in each batch, not the whole dataset.</p>
-
+<p>The resulting token ID is <code>50256</code>.</p>
+<p>Moving on to step 2.3 of the process (see figure 7.6), we adopt a more sophisticated approach by developing a custom collate function that we can pass to the data loader. This custom collate function pads the training examples in each batch to the same length while allowing different batches to have different lengths, as demonstrated in figure 7.8. This approach minimizes unnecessary padding by only extending sequences to match the longest one in each batch, not the whole dataset.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0158.png" alt="" loading="lazy" width="554" height="133"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0159.png" alt="" loading="lazy" width="350" height="197"></figure>
 <p>We can implement the padding process with a custom collate function:</p>
@@ -212,11 +199,9 @@ batch <span class="t-op">=</span> (
  [ <span class="t-num">5</span>, <span class="t-num">6</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>],
  [ <span class="t-num">7</span>, <span class="t-num">8</span>, <span class="t-num">9</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>]])</code></pre></div>
 <p>This output shows all inputs have been padded to the length of the longest input list, <code>inputs_1</code>, containing five token IDs.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0160.png" alt="Figure 7.9 The five substeps involved in implementing the batching process. We are now focusing on step 2.4, the creatio" loading="lazy" width="981" height="908"><figcaption>Figure 7.9 The five substeps involved in implementing the batching process. We are now focusing on  step 2.4, the creation of target token IDs. This step is essential as it enables the model to learn and  predict the tokens it needs to generate.</figcaption></figure>
-<p> We have just implemented our first custom collate function to create batches from lists of inputs. However, as we previously learned, we also need to create batches with the target token IDs corresponding to the batch of input IDs. These target IDs, as shown in figure 7.9, are crucial because they represent what we want the model to generate and what we need during training to calculate the loss for the weight updates. That is, we modify our custom collate function to return the target token IDs in addition to the input token IDs.</p>
+<p>We have just implemented our first custom collate function to create batches from lists of inputs. However, as we previously learned, we also need to create batches with the target token IDs corresponding to the batch of input IDs. These target IDs, as shown in figure 7.9, are crucial because they represent what we want the model to generate and what we need during training to calculate the loss for the weight updates. That is, we modify our custom collate function to return the target token IDs in addition to the input token IDs.</p>
 <p>Similar to the process we used to pretrain an LLM, the target token IDs match the input token IDs but are shifted one position to the right. This setup, as shown in figure 7.10, allows the LLM to learn how to predict the next token in a sequence.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0162.png" alt="" loading="lazy" width="627" height="441"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0161.png" alt="Figure 7.10 The input and target token alignment used in the instruction fine-tuning process of an LLM. For each input s" loading="lazy" width="644" height="183"><figcaption>Figure 7.10 The input and target token alignment used in the instruction  fine-tuning process of an LLM. For each input sequence, the corresponding  target sequence is created by shifting the token IDs one position to the right,  omitting the first token of the input, and appending an end-of-text token. </figcaption></figure>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>The target vector does not contain the first input ID.</li></ul></details><pre><code>[ <span class="t-num">0</span>, <span class="t-num">1</span>, <span class="t-num">2</span>, <span class="t-num">3</span>, <span class="t-num">4</span> ]</code></pre></div>
@@ -234,7 +219,6 @@ batch <span class="t-op">=</span> (
  <span class="t-kw">for</span> item <span class="t-kw">in</span> batch:
  new_item <span class="t-op">=</span> item.<span class="t-fn">copy</span>()
  new_item <span class="t-op">+=</span> [pad_token_id]</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0163.png" alt="" loading="lazy" width="306" height="132"></figure>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>Truncates the last token for inputs</li><li>Shifts +1 to the right for targets</li></ul></details><pre><code> padded <span class="t-op">=</span> (
  new_item <span class="t-op">+</span> [pad_token_id] <span class="t-op">*</span>
@@ -258,13 +242,11 @@ inputs, targets <span class="t-op">=</span> <span class="t-fn">custom_collate_dr
  [ <span class="t-num">6</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>],
  [ <span class="t-num">8</span>, <span class="t-num">9</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>, <span class="t-num">50256</span>]])</code></pre></div>
 <p>In the next step, we assign a <code>-100</code> placeholder value to all padding tokens, as highlighted in figure 7.11. This special value allows us to exclude these padding tokens from contributing to the training loss calculation, ensuring that only meaningful data influences model learning. We will discuss this process in more detail after we implement this modification. (When fine-tuning for classification, we did not have to worry about this since we only trained the model based on the last output token.)</p>
-<p> However, note that we retain one end-of-text token, ID <code>50256</code>, in the target list, as depicted in figure 7.12. Retaining it allows the LLM to learn when to generate an endof-text token in response to instructions, which we use as an indicator that the generated response is complete.</p>
-<p> In the following listing, we modify our custom collate function to replace tokens with ID <code>50256</code> with <code>-100</code> in the target lists. Additionally, we introduce an <code>allowed_</code> <code>max_length</code> parameter to optionally limit the length of the samples. This adjustment will be useful if you plan to work with your own datasets that exceed the 1,024-token context size supported by the GPT-2 model. </p>
-
+<p>However, note that we retain one end-of-text token, ID <code>50256</code>, in the target list, as depicted in figure 7.12. Retaining it allows the LLM to learn when to generate an endof-text token in response to instructions, which we use as an indicator that the generated response is complete.</p>
+<p>In the following listing, we modify our custom collate function to replace tokens with ID <code>50256</code> with <code>-100</code> in the target lists. Additionally, we introduce an <code>allowed_</code> <code>max_length</code> parameter to optionally limit the length of the samples. This adjustment will be useful if you plan to work with your own datasets that exceed the 1,024-token context size supported by the GPT-2 model.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0165.png" alt="" loading="lazy" width="1078" height="1425"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0164.png" alt="Figure 7.12 Step 2.4 in the token replacement process in the target batch for the training data preparation. We replace " loading="lazy" width="979" height="894"><figcaption>Figure 7.12 Step 2.4 in the token replacement process in the target batch for the training data preparation. We  replace all but the first instance of the end-of-text token, which we use as padding, with the placeholder value </figcaption></figure>
 <p><code>-100</code><strong>, while keeping the initial end-of-text token in each target sequence.</strong></p>
-
 <p class="listing-title"><span class="no">Listing 7.5</span><span class="tl">Implementing a custom batch collate function</span></p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 5 条</summary><ul><li>Pads sequences to max_length</li><li>Truncates the last token for inputs</li><li>Shifts +1 to the right for targets</li><li>Replaces all but the first padding tokens in targets by ignore_index</li><li>Optionally truncates to the maximum sequence length</li></ul></details><pre><code><span class="t-kw">def</span> <span class="t-fn">custom_collate_fn</span>(
  batch,
@@ -308,9 +290,8 @@ inputs, targets <span class="t-op">=</span> <span class="t-fn">custom_collate_dr
 <span class="t-fn">tensor</span>([[ <span class="t-num">1</span>, <span class="t-num">2</span>, <span class="t-num">3</span>, <span class="t-num">4</span>, <span class="t-num">50256</span>],
  [ <span class="t-num">6</span>, <span class="t-num">50256</span>, <span class="t-op">-</span><span class="t-num">100</span>, <span class="t-op">-</span><span class="t-num">100</span>, <span class="t-op">-</span><span class="t-num">100</span>],
  [ <span class="t-num">8</span>, <span class="t-num">9</span>, <span class="t-num">50256</span>, <span class="t-op">-</span><span class="t-num">100</span>, <span class="t-op">-</span><span class="t-num">100</span>]])</code></pre></div>
-
 <p>The modified collate function works as expected, altering the target list by inserting the token ID <code>-100</code>. What is the logic behind this adjustment? Let’s explore the underlying purpose of this modification.</p>
-<p> For demonstration purposes, consider the following simple and self-contained example where each output logit corresponds to a potential token from the model’s vocabulary. Here’s how we might calculate the cross entropy loss<em> </em>(introduced in chapter 5) during training when the model predicts a sequence of tokens, which is similar to what we did when we pretrained the model and fine-tuned it for classification:</p>
+<p>For demonstration purposes, consider the following simple and self-contained example where each output logit corresponds to a potential token from the model’s vocabulary. Here’s how we might calculate the cross entropy loss<em> </em>(introduced in chapter 5) during training when the model predicts a sequence of tokens, which is similar to what we did when we pretrained the model and fine-tuned it for classification:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>predictions for 1st token</li><li>predictions for 2nd token</li></ul></details><pre><code>logits_1 <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>(
  [[<span class="t-op">-</span><span class="t-num">1.0</span>, <span class="t-num">1.0</span>],
  [<span class="t-op">-</span><span class="t-num">0.5</span>, <span class="t-num">1.5</span>]]
@@ -329,40 +310,35 @@ print(loss_1)</span></code></pre></div>
 targets_2 <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>([<span class="t-num">0</span>, <span class="t-num">1</span>, <span class="t-num">1</span>])
 loss_2 <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.functional.<span class="t-fn">cross_entropy</span>(logits_2, targets_2)
 <span class="t-bi">print</span>(loss_2)</code></pre></div>
-<p>After adding the third token, the loss value is <code>0.7936</code>. </p>
-<p> So far, we have carried out some more or less obvious example calculations using the cross entropy loss function in PyTorch, the same loss function we used in the training functions for pretraining and fine-tuning for classification. Now let’s get to the interesting part and see what happens if we replace the third target token ID with <code>-100</code>:</p>
+<p>After adding the third token, the loss value is <code>0.7936</code>.</p>
+<p>So far, we have carried out some more or less obvious example calculations using the cross entropy loss function in PyTorch, the same loss function we used in the training functions for pretraining and fine-tuning for classification. Now let’s get to the interesting part and see what happens if we replace the third target token ID with <code>-100</code>:</p>
 <div class="codeblock"><pre><code>targets_3 <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>([<span class="t-num">0</span>, <span class="t-num">1</span>, <span class="t-op">-</span><span class="t-num">100</span>])
 loss_3 <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.functional.<span class="t-fn">cross_entropy</span>(logits_2, targets_3)
 <span class="t-bi">print</span>(loss_3)
 <span class="t-bi">print</span>(<span class="t-str">"loss_1 == loss_3:"</span>, loss_1 <span class="t-op">==</span> loss_3)</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0166.png" alt="Figure 7.13 Left: The formatted input text we tokenize and then feed to the LLM during training. Right: The target text " loading="lazy" width="1072" height="582"><figcaption>Figure 7.13 Left: The formatted input text we tokenize and then feed to the LLM during training. Right: The  target text we prepare for the LLM where we can optionally mask out the instruction section, which means  replacing the corresponding token IDs with the -100 ignore_index value.</figcaption></figure>
-<p>The resulting output is </p>
+<p>The resulting output is</p>
 <div class="codeblock"><pre><code><span class="t-fn">tensor</span>(<span class="t-num">1.1269</span>)
 loss_1 <span class="t-op">==</span> loss_3: <span class="t-fn">tensor</span>(<span class="t-kw">True</span>)</code></pre></div>
 <p>The resulting loss on these three training examples is identical to the loss we calculated from the two training examples earlier. In other words, the cross entropy loss function ignored the third entry in the <code>targets_3</code> vector, the token ID corresponding to <code>-100</code>. (Interested readers can try to replace the <code>-100</code> value with another token ID that is not <code>0</code> or <code>1</code>; it will result in an error.)</p>
-<p> So what’s so special about <code>-100</code> that it’s ignored by the cross entropy loss? The default setting of the cross entropy function in PyTorch is <code>cross_entropy(...,</code> <code>ignore_index=-100)</code>. This means that it ignores targets labeled with <code>-100</code>. We take advantage of this <code>ignore_index</code> to ignore the additional end-of-text (padding) tokens that we used to pad the training examples to have the same length in each batch. However, we want to keep one <code>50256</code> (end-of-text) token ID in the targets because it helps the LLM to learn to generate end-of-text tokens, which we can use as an indicator that a response is complete.</p>
-<p> In addition to masking out padding tokens, it is also common to mask out the target token IDs that correspond to the instruction, as illustrated in figure 7.13. By masking out the LLM’s target token IDs corresponding to the instruction, the cross entropy loss is only computed for the generated response target IDs. Thus, the model is trained to focus on generating accurate responses rather than memorizing instructions, which can help reduce overfitting.</p>
-
+<p>So what’s so special about <code>-100</code> that it’s ignored by the cross entropy loss? The default setting of the cross entropy function in PyTorch is <code>cross_entropy(...,</code> <code>ignore_index=-100)</code>. This means that it ignores targets labeled with <code>-100</code>. We take advantage of this <code>ignore_index</code> to ignore the additional end-of-text (padding) tokens that we used to pad the training examples to have the same length in each batch. However, we want to keep one <code>50256</code> (end-of-text) token ID in the targets because it helps the LLM to learn to generate end-of-text tokens, which we can use as an indicator that a response is complete.</p>
+<p>In addition to masking out padding tokens, it is also common to mask out the target token IDs that correspond to the instruction, as illustrated in figure 7.13. By masking out the LLM’s target token IDs corresponding to the instruction, the cross entropy loss is only computed for the generated response target IDs. Thus, the model is trained to focus on generating accurate responses rather than memorizing instructions, which can help reduce overfitting.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0167.png" alt="Figure 7.14 The three-stage process for instruction fine-tuning an LLM. Thus far, we have prepared the dataset and imple" loading="lazy" width="975" height="686"><figcaption>Figure 7.14 The three-stage process for instruction fine-tuning an LLM. Thus far, we have prepared the  dataset and implemented a custom collate function to batch the instruction dataset. Now, we can  create and apply the data loaders to the training, validation, and test sets needed for the LLM  instruction fine-tuning and evaluation.</figcaption></figure>
 <p>As of this writing, researchers are divided on whether masking the instructions is universally beneficial during instruction fine-tuning. For instance, the 2024 paper by Shi et al., “Instruction Tuning With Loss Over Instructions” (<a href="https://arxiv.org/abs/" rel="noopener">https://arxiv.org/abs/</a> 2405.14394), demonstrated that not masking the instructions benefits the LLM performance (see appendix B for more details). Here, we will not apply masking and leave it as an optional exercise for interested readers.</p>
 <h3 id="exercise-7-2-instruction-and-input-masking">Exercise 7.2 Instruction and input masking</h3>
-<div class="plainbox"><p>After completing the chapter and fine-tuning the model with <code>InstructionDataset</code>,</p><p>replace the instruction and input tokens with the <code>-100</code> mask to use the instruction</p><p>masking method illustrated in figure 7.13. Then evaluate whether this has a positive</p><p>effect on model performance.</p></div>
+<div class="plainbox"><p>After completing the chapter and fine-tuning the model with <code>InstructionDataset</code>, replace the instruction and input tokens with the <code>-100</code> mask to use the instruction masking method illustrated in figure 7.13. Then evaluate whether this has a positive effect on model performance.</p></div>
 <h2 id="creating-data-loaders-for-an-instruction-dataset">7.4 Creating data loaders for an instruction dataset</h2>
-<p>We have completed several stages to implement an <code>InstructionDataset</code> class and a <code>custom_collate_fn</code> function for the instruction dataset. As shown in figure 7.14, we are ready to reap the fruits of our labor by simply plugging both <code>InstructionDataset</code> objects and the <code>custom_collate_fn</code> function into PyTorch data loaders. These loaders</p>
-
-<p>will automatically shuffle and organize the batches for the LLM instruction fine-tuning process.</p>
-<p> Before we implement the data loader creation step, we have to briefly talk about</p>
-<p>the <code>device</code> setting of the <code>custom_collate_fn</code>. The <code>custom_collate_fn</code> includes code to move the input and target tensors (for example, <code>torch.stack(inputs_lst).to</code> <code>(device)</code>) to a specified device, which can be either <code>"cpu"</code> or <code>"cuda"</code> (for NVIDIA GPUs) or, optionally, <code>"mps"</code> for Macs with Apple Silicon chips. </p>
+<p>We have completed several stages to implement an <code>InstructionDataset</code> class and a <code>custom_collate_fn</code> function for the instruction dataset. As shown in figure 7.14, we are ready to reap the fruits of our labor by simply plugging both <code>InstructionDataset</code> objects and the <code>custom_collate_fn</code> function into PyTorch data loaders. These loaders will automatically shuffle and organize the batches for the LLM instruction fine-tuning process.</p>
+<p>Before we implement the data loader creation step, we have to briefly talk about the <code>device</code> setting of the <code>custom_collate_fn</code>. The <code>custom_collate_fn</code> includes code to move the input and target tensors (for example, <code>torch.stack(inputs_lst).to</code> <code>(device)</code>) to a specified device, which can be either <code>"cpu"</code> or <code>"cuda"</code> (for NVIDIA GPUs) or, optionally, <code>"mps"</code> for Macs with Apple Silicon chips.</p>
 <aside class="callout note"><p class="lab">NOTE</p><p>Using an <code>"mps"</code> device may result in numerical differences compared to the contents of this chapter, as Apple Silicon support in PyTorch is still experimental.</p></aside>
 <p>Previously, we moved the data onto the target device (for example, the GPU memory when <code>device="cuda"</code>) in the main training loop. Having this as part of the collate function offers the advantage of performing this device transfer process as a background process outside the training loop, preventing it from blocking the GPU during model training.</p>
-<p> The following code initializes the <code>device</code> variable:</p>
+<p>The following code initializes the <code>device</code> variable:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>Uncomments these two lines to use the GPU on an Apple Silicon chip</li></ul></details><pre><code>device <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">device</span>(<span class="t-str">"cuda"</span> <span class="t-kw">if</span> <span class="t-bi">torch</span>.cuda.<span class="t-fn">is_available</span>() <span class="t-kw">else</span> <span class="t-str">"cpu"</span>)
 <span class="t-com"># if torch.backends.mps.is_available():
 # device = torch.device("mps")"
 print("Device:", device)</span></code></pre></div>
 <p>This will either print <code>"Device:</code> <code>cpu"</code> or <code>"Device:</code> <code>cuda"</code>, depending on your machine.</p>
-<p> Next, to reuse the chosen device setting in <code>custom_collate_fn</code> when we plug it into the PyTorch <code>DataLoader</code> class, we use the <code>partial</code> function from Python’s <code>functools</code> standard library to create a new version of the function with the device argument prefilled. Additionally, we set the <code>allowed_max_length</code> to <code>1024</code>, which truncates the data to the maximum context length supported by the GPT-2 model, which we will fine-tune later:</p>
+<p>Next, to reuse the chosen device setting in <code>custom_collate_fn</code> when we plug it into the PyTorch <code>DataLoader</code> class, we use the <code>partial</code> function from Python’s <code>functools</code> standard library to create a new version of the function with the device argument prefilled. Additionally, we set the <code>allowed_max_length</code> to <code>1024</code>, which truncates the data to the maximum context length supported by the GPT-2 model, which we will fine-tune later:</p>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> functools <span class="t-kw">import</span> partial
 customized_collate_fn <span class="t-op">=</span> <span class="t-fn">partial</span>(
  custom_collate_fn,
@@ -370,7 +346,6 @@ customized_collate_fn <span class="t-op">=</span> <span class="t-fn">partial</sp
  allowed_max_length<span class="t-op">=</span><span class="t-num">1024</span>
 )</code></pre></div>
 <p>Next, we can set up the data loaders as we did previously, but this time, we will use our custom collate function for the batching process.</p>
-
 <p class="listing-title"><span class="no">Listing 7.6</span><span class="tl">Initializing the data loaders</span></p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>You can try to increase this number if parallel Python processes are supported</li><li>by your operating system.</li></ul></details><pre><code><span class="t-kw">from</span> <span class="t-bi">torch</span>.utils.data <span class="t-kw">import</span> DataLoader
 num_workers <span class="t-op">=</span> <span class="t-num">0</span>
@@ -413,19 +388,15 @@ test_loader <span class="t-op">=</span> <span class="t-fn">DataLoader</span>(
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">76</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">76</span>])
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">73</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">73</span>])
 ...</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0168.png" alt="Figure 7.15 The three-stage process for instruction fine-tuning an LLM. After the dataset preparation, the process of fi" loading="lazy" width="866" height="704"><figcaption>Figure 7.15 The three-stage process for instruction fine-tuning an LLM. After the dataset  preparation, the process of fine-tuning an LLM for instruction-following begins with loading  a pretrained LLM, which serves as the foundation for subsequent training. </figcaption></figure>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">74</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">74</span>])
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">69</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">8</span>, <span class="t-num">69</span>])</code></pre></div>
 <p>This output shows that the first input and target batch have dimensions 8 × 61, where 8 represents the batch size and 61 is the number of tokens in each training example in this batch. The second input and target batch have a different number of tokens—for instance, 76. Thanks to our custom collate function, the data loader is able to create batches of different lengths. In the next section, we load a pretrained LLM that we can then fine-tune with this data loader.</p>
 <h2 id="loading-a-pretrained-llm">7.5 Loading a pretrained LLM</h2>
 <p>We have spent a lot of time preparing the dataset for instruction fine-tuning, which is a key aspect of the supervised fine-tuning process. Many other aspects are the same as in pretraining, allowing us to reuse much of the code from earlier chapters.</p>
-<p> Before beginning instruction fine-tuning, we must first load a pretrained GPT model that we want to fine-tune (see figure 7.15), a process we have undertaken previously. However, instead of using the smallest 124-million-parameter model as before, we load the medium-sized model with 355 million parameters. The reason for this choice is that the 124-million-parameter model is too limited in capacity to achieve</p>
-
+<p>Before beginning instruction fine-tuning, we must first load a pretrained GPT model that we want to fine-tune (see figure 7.15), a process we have undertaken previously. However, instead of using the smallest 124-million-parameter model as before, we load the medium-sized model with 355 million parameters. The reason for this choice is that the 124-million-parameter model is too limited in capacity to achieve satisfactory results via instruction fine-tuning. Specifically, smaller models lack the necessary capacity to learn and retain the intricate patterns and nuanced behaviors required for high-quality instruction-following tasks.</p>
 <p class="listing-title"><span class="no">Listing 7.7</span><span class="tl">Loading the pretrained model</span></p>
-<p>satisfactory results via instruction fine-tuning. Specifically, smaller models lack the necessary capacity to learn and retain the intricate patterns and nuanced behaviors required for high-quality instruction-following tasks. </p>
-<p> Loading our pretrained models requires the same code as when we pretrained the data (section 5.5) and fine-tuned it for classification (section 6.4), except that we now</p>
-<p>specify <code>"gpt2-medium</code> <code>(355M)"</code> instead of <code>"gpt2-small</code> <code>(124M)"</code>. </p>
+<p>Loading our pretrained models requires the same code as when we pretrained the data (section 5.5) and fine-tuned it for classification (section 6.4), except that we now specify <code>"gpt2-medium</code> <code>(355M)"</code> instead of <code>"gpt2-small</code> <code>(124M)"</code>.</p>
 <aside class="callout note"><p class="lab">NOTE</p><p>Executing this code will initiate the download of the medium-sized GPT model, which has a storage requirement of approximately 1.42 gigabytes. This is roughly three times larger than the storage space needed for the small model.</p></aside>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> gpt_download <span class="t-kw">import</span> download_and_load_gpt2
 <span class="t-kw">from</span> chapter04 <span class="t-kw">import</span> GPTModel
@@ -461,7 +432,6 @@ model.ckpt.data<span class="t-op">-</span><span class="t-num">00000</span><span 
 model.ckpt.index: <span class="t-num">100</span><span class="t-op">%|</span>██████████<span class="t-op">|</span> <span class="t-num">10.4k</span><span class="t-op">/</span><span class="t-num">10.4k</span> [<span class="t-num">00</span>:<span class="t-num">00</span><span class="t-op">&lt;</span><span class="t-num">00</span>:<span class="t-num">00</span>, <span class="t-num">18.1MiB</span><span class="t-op">/</span>s]
 model.ckpt.meta: <span class="t-num">100</span><span class="t-op">%|</span>██████████<span class="t-op">|</span> <span class="t-num">927k</span><span class="t-op">/</span><span class="t-num">927k</span> [<span class="t-num">00</span>:<span class="t-num">02</span><span class="t-op">&lt;</span><span class="t-num">00</span>:<span class="t-num">00</span>, <span class="t-num">454kiB</span><span class="t-op">/</span>s]
 vocab.bpe: <span class="t-num">100</span><span class="t-op">%|</span>██████████<span class="t-op">|</span> <span class="t-num">456k</span><span class="t-op">/</span><span class="t-num">456k</span> [<span class="t-num">00</span>:<span class="t-num">01</span><span class="t-op">&lt;</span><span class="t-num">00</span>:<span class="t-num">00</span>, <span class="t-num">283kiB</span><span class="t-op">/</span>s]</code></pre></div>
-
 <p>Now, let’s take a moment to assess the pretrained LLM’s performance on one of the validation tasks by comparing its output to the expected response. This will give us a baseline understanding of how well the model performs on an instruction-following task right out of the box, prior to fine-tuning, and will help us appreciate the effect of fine-tuning later on. We will use the first example from the validation set for this assessment:</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)
 input_text <span class="t-op">=</span> <span class="t-fn">format_input</span>(val_data[<span class="t-num">0</span>])
@@ -482,21 +452,18 @@ token_ids <span class="t-op">=</span> <span class="t-fn">generate</span>(
 )
 generated_text <span class="t-op">=</span> <span class="t-fn">token_ids_to_text</span>(token_ids, tokenizer)</code></pre></div>
 <p>The <code>generate</code> function returns the combined input and output text. This behavior was previously convenient since pretrained LLMs are primarily designed as text-completion models, where the input and output are concatenated to create coherent and legible text. However, when evaluating the model’s performance on a specific task, we often want to focus solely on the model’s generated response.</p>
-<p> To isolate the model’s response text, we need to subtract the length of the input instruction from the start of the <code>generated_text</code>:</p>
+<p>To isolate the model’s response text, we need to subtract the length of the input instruction from the start of the <code>generated_text</code>:</p>
 <div class="codeblock"><pre><code>response_text <span class="t-op">=</span> generated_text[<span class="t-bi">len</span>(input_text):].<span class="t-fn">strip</span>()
 <span class="t-bi">print</span>(response_text)</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0169.png" alt="Figure 7.16 The three-stage process for instruction fine-tuning an LLM. In step 5, we train the pretrained model we prev" loading="lazy" width="1077" height="573"><figcaption>Figure 7.16 The three-stage process for instruction fine-tuning an LLM. In step 5, we train the pretrained model  we previously loaded on the instruction dataset we prepared earlier.</figcaption></figure>
-<p>This code removes the input text from the beginning of the <code>generated_text</code>, leaving us with only the model’s generated response. The <code>strip()</code> function is then applied to remove any leading or trailing whitespace characters. The output is </p>
+<p>This code removes the input text from the beginning of the <code>generated_text</code>, leaving us with only the model’s generated response. The <code>strip()</code> function is then applied to remove any leading or trailing whitespace characters. The output is</p>
 <div class="codeblock"><pre><code><span class="t-com">### Response:
 The chef cooks the meal every day.
 ### Instruction:
 Convert the active sentence to passive: 'The chef cooks the</span></code></pre></div>
 <p>This output shows that the pretrained model is not yet capable of correctly following the given instruction. While it does create a Response section, it simply repeats the original input sentence and part of the instruction, failing to convert the active sentence to passive voice as requested. So, let’s now implement the fine-tuning process to improve the model’s ability to comprehend and appropriately respond to such requests.</p>
 <h2 id="fine-tuning-the-llm-on-instruction-data">7.6 Fine-tuning the LLM on instruction data</h2>
-<p>It’s time to fine-tune the LLM for instructions (figure 7.16). We will take the loaded pretrained model in the previous section and further train it using the previously prepared instruction dataset prepared earlier in this chapter. We already did all the hard work when we implemented the instruction dataset processing at the beginning of</p>
-
-<p>this chapter. For the fine-tuning process itself, we can reuse the loss calculation and training functions implemented in chapter 5:</p>
+<p>It’s time to fine-tune the LLM for instructions (figure 7.16). We will take the loaded pretrained model in the previous section and further train it using the previously prepared instruction dataset prepared earlier in this chapter. We already did all the hard work when we implemented the instruction dataset processing at the beginning of this chapter. For the fine-tuning process itself, we can reuse the loss calculation and training functions implemented in chapter 5:</p>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> chapter05 <span class="t-kw">import</span> (
  calc_loss_loader,
  train_model_simple
@@ -517,11 +484,12 @@ Convert the active sentence to passive: 'The chef cooks the</span></code></pre><
 <div class="codeblock"><pre><code>Training loss: <span class="t-num">3.825908660888672</span>
 Validation loss: <span class="t-num">3.7619335651397705</span></code></pre></div>
 <h3 id="dealing-with-hardware-limitations">Dealing with hardware limitations</h3>
-<div class="plainbox"><p>Using and training a larger model like GPT-2 medium (355 million parameters) is more</p><p>computationally intensive than the smaller GPT-2 model (124 million parameters). If</p><p>you encounter problems due to hardware limitations, you can switch to the smaller</p></div>
+<div class="plainbox"><p>Using and training a larger model like GPT-2 medium (355 million parameters) is more computationally intensive than the smaller GPT-2 model (124 million parameters). If you encounter problems due to hardware limitations, you can switch to the smaller</p></div>
 <p>model by changing <code>CHOOSE_MODEL</code> <code>=</code> <code>"gpt2-medium</code> <code>(355M)"</code> to <code>CHOOSE_MODEL</code> <code>=</code></p>
 <p><code>"gpt2-small</code> <code>(124M)"</code> (see section 7.5). Alternatively, to speed up the model training,</p>
-<div class="plainbox"><p>consider using a GPU. The following supplementary section in this book’s code repos-</p><p>itory lists several options for using cloud GPUs: <a href="https://mng.bz/EOEq" rel="noopener">https://mng.bz/EOEq</a>.</p><p>The following table provides reference run times for training each model on various</p><p>devices, including CPUs and GPUs, for GPT-2. Running this code on a compatible GPU</p><p>requires no code changes and can significantly speed up training. For the results</p><p>shown in this chapter, I used the GPT-2 medium model and trained it on an A100</p><p>GPU.</p></div>
-
+<div class="plainbox"><p>consider using a GPU. The following supplementary section in this book’s code repository lists several options for using cloud GPUs: <a href="https://mng.bz/EOEq" rel="noopener">https://mng.bz/EOEq</a>.</p>
+<p>The following table provides reference run times for training each model on various devices, including CPUs and GPUs, for GPT-2. Running this code on a compatible GPU requires no code changes and can significantly speed up training. For the results shown in this chapter, I used the GPT-2 medium model and trained it on an A100</p>
+<p>GPU.</p></div>
 <figure class="fig"><img src="../assets/img/bllm-fig-0170.png" alt="" loading="lazy" width="983" height="411"></figure>
 <p class="listing-title">Model name Device Run time for two epochs</p>
 <p class="listing-title"><span class="no">Listing 7.8</span><span class="tl">Instruction fine-tuning the pretrained LLM</span></p>
@@ -570,25 +538,21 @@ chef.&lt;|endoftext|&gt;The following is an instruction that describes
 a task. Write a response that appropriately completes the request.
 ### Instruction: What is the capital of the United Kingdom
 Training completed in 0.87 minutes.</span></code></pre></div>
-
-<p>The training output shows that the model is learning effectively, as we can tell based on the consistently decreasing training and validation loss values over the two epochs. This result suggests that the model is gradually improving its ability to understand and follow the provided instructions. (Since the model demonstrated effective learning within these two epochs, extending the training to a third epoch or more is not essential and may even be counterproductive as it could lead to increased overfitting.)</p>
-<p> Moreover, the generated responses at the end of each epoch let us inspect the model’s progress in correctly executing the given task in the validation set example. In this case, the model successfully converts the active sentence <code>"The</code> <code>chef</code> <code>cooks</code> <code>the</code></p>
-<p><code>meal</code> <code>every</code> <code>day."</code> into its passive voice counterpart: <code>"The</code> <code>meal</code> <code>is</code> <code>cooked</code> <code>every</code> <code>day</code> <code>by</code></p>
-<p><code>the</code> <code>chef."</code></p>
-<p> We will revisit and evaluate the response quality of the model in more detail later. For now, let’s examine the training and validation loss curves to gain additional insights into the model’s learning process. For this, we use the same <code>plot_losses</code> function we used for pretraining:</p>
+<p>The training output shows that the model is learning effectively, as we can tell based on the consistently decreasing training and validation loss values over the two epochs. This result suggests that the model is gradually improving its ability to understand and follow the provided instructions. (Since the model demonstrated effective learning within these two epochs, extending the training to a third epoch or more is not essential and may even be counter productive as it could lead to increased overfitting.)</p>
+<p>Moreover, the generated responses at the end of each epoch let us inspect the model’s progress in correctly executing the given task in the validation set example. In this case, the model successfully converts the active sentence <code>"The</code> <code>chef</code> <code>cooks</code> <code>the</code> <code>meal</code> <code>every</code> <code>day."</code> into its passive voice counterpart: <code>"The</code> <code>meal</code> <code>is</code> <code>cooked</code> <code>every</code> <code>day</code> <code>by</code> <code>the</code> <code>chef."</code></p>
+<p>We will revisit and evaluate the response quality of the model in more detail later. For now, let’s examine the training and validation loss curves to gain additional insights into the model’s learning process. For this, we use the same <code>plot_losses</code> function we used for pretraining:</p>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> chapter05 <span class="t-kw">import</span> plot_losses
 epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">linspace</span>(<span class="t-num">0</span>, num_epochs, <span class="t-bi">len</span>(train_losses))
 <span class="t-fn">plot_losses</span>(epochs_tensor, tokens_seen, train_losses, val_losses)</code></pre></div>
-<p>From the loss plot shown in figure 7.17, we can see that the model’s performance on both the training and validation sets improves substantially over the course of training. The rapid decrease in losses during the initial phase indicates that the model quickly learns meaningful patterns and representations from the data. Then, as training progresses to the second epoch, the losses continue to decrease but at a slower</p>
-
+<p>From the loss plot shown in figure 7.17, we can see that the model’s performance on both the training and validation sets improves substantially over the course of training. The rapid decrease in losses during the initial phase indicates that the model quickly learns meaningful patterns and representations from the data. Then, as training progresses to the second epoch, the losses continue to decrease but at a slower rate, suggesting that the model is fine-tuning its learned representations and converging to a stable solution.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0171.png" alt="Figure 7.17 The training and validation loss trends over two epochs. The solid line represents the training loss, showin" loading="lazy" width="580" height="409"><figcaption>Figure 7.17 The training and validation loss trends over two  epochs. The solid line represents the training loss, showing a  sharp decrease before stabilizing, while the dotted line  represents the validation loss, which follows a similar pattern. </figcaption></figure>
-<p>rate, suggesting that the model is fine-tuning its learned representations and converging to a stable solution. </p>
 <p>While the loss plot in figure 7.17 indicates that the model is training effectively, the most crucial aspect is its performance in terms of response quality and correctness. So, next, let’s extract the responses and store them in a format that allows us to evaluate and quantify the response quality.</p>
 <h3 id="exercise-7-3-fine-tuning-on-the-original-alpaca-dataset">Exercise 7.3 Fine-tuning on the original Alpaca dataset </h3>
-<div class="plainbox"><p>The Alpaca dataset, by researchers at Stanford, is one of the earliest and most pop-</p><p>ular openly shared instruction datasets, consisting of 52,002 entries. As an alterna-</p><p>tive to the <code>instruction-data.json</code> file we use here, consider fine-tuning an LLM on</p><p>this dataset. The dataset is available at <a href="https://mng.bz/NBnE" rel="noopener">https://mng.bz/NBnE</a>.</p><p>This dataset contains 52,002 entries, which is approximately 50 times more than</p><p>those we used here, and most entries are longer. Thus, I highly recommend using a</p><p>GPU to conduct the training, which will accelerate the fine-tuning process. If you</p><p>encounter out-of-memory errors, consider reducing the <code>batch_size</code> from 8 to 4, 2,</p><p>or even 1. Lowering the <code>allowed_max_length</code> from 1,024 to 512 or 256 can also</p><p>help manage memory problems.</p></div>
+<div class="plainbox"><p>The Alpaca dataset, by researchers at Stanford, is one of the earliest and most popular openly shared instruction datasets, consisting of 52,002 entries. As an alternative to the <code>instruction-data.json</code> file we use here, consider fine-tuning an LLM on this dataset. The dataset is available at <a href="https://mng.bz/NBnE" rel="noopener">https://mng.bz/NBnE</a>.</p>
+<p>This dataset contains 52,002 entries, which is approximately 50 times more than those we used here, and most entries are longer. Thus, I highly recommend using a</p>
+<p>GPU to conduct the training, which will accelerate the fine-tuning process. If you encounter out-of-memory errors, consider reducing the <code>batch_size</code> from 8 to 4, 2, or even 1. Lowering the <code>allowed_max_length</code> from 1,024 to 512 or 256 can also help manage memory problems.</p></div>
 <h2 id="extracting-and-saving-responses">7.7 Extracting and saving responses</h2>
 <p>Having fine-tuned the LLM on the training portion of the instruction dataset, we are now ready to evaluate its performance on the held-out test set. First, we extract the model-generated responses for each input in the test dataset and collect them for manual analysis, and then we evaluate the LLM to quantify the quality of the responses, as highlighted in figure 7.18.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0172.png" alt="Figure 7.18 The three-stage process for instruction fine-tuning the LLM. In the first two steps of stage 3, we extract a" loading="lazy" width="830" height="726"><figcaption>Figure 7.18 The three-stage process for instruction fine-tuning the LLM. In the first  two steps of stage 3, we extract and collect the model responses on the held-out test  dataset for further analysis and then evaluate the model to quantify the performance of  the instruction-fine-tuned LLM.</figcaption></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0173.png" alt="" loading="lazy" width="338" height="153"></figure>
 <p>To complete the response instruction step, we use the <code>generate</code> function. We then print the model responses alongside the expected test set answers for the first three test set entries, presenting them side by side for comparison:</p>
@@ -613,9 +577,8 @@ epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span 
  <span class="t-bi">print</span>(f<span class="t-str">"\nCorrect response:\n&gt;&gt; {entry['output']}"</span>)
  <span class="t-bi">print</span>(f<span class="t-str">"\nModel response:\n&gt;&gt; {response_text.strip()}"</span>)
  <span class="t-bi">print</span>(<span class="t-str">"-------------------------------------"</span>)</code></pre></div>
-
 <p>As mentioned earlier, the <code>generate</code> function returns the combined input and output text, so we use slicing and the <code>.replace()</code> method on the <code>generated_text</code> contents to extract the model’s response. The instructions, followed by the given test set response and model response, are shown next.</p>
-<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately</p><p>completes the request.</p></div>
+<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately completes the request.</p></div>
 <h2 id="instruction">### Instruction:</h2>
 <div class="plainbox"><p>Rewrite the sentence using a simile.</p></div>
 <h2 id="input">### Input:</h2>
@@ -624,16 +587,15 @@ epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span 
 <div class="plainbox"><p>&gt;&gt; The car is as fast as lightning.</p></div>
 <h2 id="model-response">Model response:</h2>
 <div class="plainbox"><p>&gt;&gt; The car is as fast as a bullet.</p></div>
-<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately</p><p>completes the request.</p></div>
+<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately completes the request.</p></div>
 <h2 id="instruction-2">### Instruction:</h2>
 <div class="plainbox"><p>What type of cloud is typically associated with thunderstorms?</p></div>
 <h2 id="correct-response-2">Correct response:</h2>
 <div class="plainbox"><p>&gt;&gt; The type of cloud typically associated with thunderstorms is cumulonimbus.</p></div>
 <h2 id="model-response-2">Model response:</h2>
 <div class="plainbox"><p>&gt;&gt; The type of cloud associated with thunderstorms is a cumulus cloud.</p></div>
-<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately</p><p>completes the request.</p></div>
-
-<ul><li>  Short-answer and multiple-choice benchmarks, such as Measuring Massive Multitask Language Understanding (MMLU; <a href="https://arxiv.org/abs/2009.03300" rel="noopener">https://arxiv.org/abs/2009.03300</a>), which test the general knowledge of a model.</li><li>  Human preference comparison to other LLMs, such as LMSYS chatbot arena (<a href="https://arena.lmsys.org" rel="noopener">https://arena.lmsys.org</a>).</li><li>  Automated conversational benchmarks, where another LLM like GPT-4 is used to evaluate the responses, such as AlpacaEval (<a href="https://tatsu-lab.github.io/" rel="noopener">https://tatsu-lab.github.io/</a> alpaca_eval/). In practice, it can be useful to consider all three types of evaluation methods: multiplechoice question answering, human evaluation, and automated metrics that measure conversational performance. However, since we are primarily interested in assessing conversational performance rather than just the ability to answer multiple-choice questions, human evaluation and automated metrics may be more relevant.</li></ul>
+<div class="plainbox"><p>Below is an instruction that describes a task. Write a response that appropriately completes the request.</p></div>
+<ul><li>  Short-answer and multiple-choice benchmarks, such as Measuring Massive Multitask Language Understanding (MMLU; <a href="https://arxiv.org/abs/2009.03300" rel="noopener">https://arxiv.org/abs/2009.03300</a>), which test the general knowledge of a model.</li><li>  Human preference comparison to other LLMs, such as LMSYS chatbot arena (<a href="https://arena.lmsys.org" rel="noopener">https://arena.lmsys.org</a>).</li><li>  Automated conversational benchmarks, where another LLM like GPT-4 is used to evaluate the responses, such as AlpacaEval (<a href="https://tatsu-lab.github.io/" rel="noopener">https://tatsu-lab.github.io/</a> alpaca_eval/). In practice, it can be useful to consider all three types of evaluation methods: multiple choice question answering, human evaluation, and automated metrics that measure conversational performance. However, since we are primarily interested in assessing conversational performance rather than just the ability to answer multiple-choice questions, human evaluation and automated metrics may be more relevant.</li></ul>
 <h2 id="instruction-3">### Instruction:</h2>
 <div class="plainbox"><p>Name the author of ‘Pride and Prejudice.’</p></div>
 <h2 id="correct-response-3">Correct response:</h2>
@@ -641,16 +603,15 @@ epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span 
 <h2 id="model-response-3">Model response:</h2>
 <div class="plainbox"><p>&gt;&gt; The author of ‘Pride and Prejudice’ is Jane Austen.</p></div>
 <p>As we can see based on the test set instructions, given responses, and the model’s responses, the model performs relatively well. The answers to the first and last instructions are clearly correct, while the second answer is close but not entirely accurate. The model answers with “cumulus cloud” instead of “cumulonimbus,” although it’s worth noting that cumulus clouds can develop into cumulonimbus clouds, which are capable of producing thunderstorms.</p>
-<p> Most importantly, model evaluation is not as straightforward as it is for completion fine-tuning, where we simply calculate the percentage of correct spam/non-spam class labels to obtain the classification’s accuracy. In practice, instruction-fine-tuned LLMs such as chatbots are evaluated via multiple approaches:</p>
+<p>Most importantly, model evaluation is not as straightforward as it is for completion fine-tuning, where we simply calculate the percentage of correct spam/non-spam class labels to obtain the classification’s accuracy. In practice, instruction-fine-tuned LLMs such as chatbots are evaluated via multiple approaches:</p>
 <h3 id="conversational-performance">Conversational performance</h3>
-<div class="plainbox"><p>Conversational performance of LLMs refers to their ability to engage in human-like</p><p>communication by understanding context, nuance, and intent. It encompasses skills</p><p>such as providing relevant and coherent responses, maintaining consistency, and</p><p>adapting to different topics and styles of interaction.</p></div>
-
+<div class="plainbox"><p>Conversational performance of LLMs refers to their ability to engage in human-like communication by understanding context, nuance, and intent. It encompasses skills such as providing relevant and coherent responses, maintaining consistency, and adapting to different topics and styles of interaction.</p></div>
 <p class="listing-title"><span class="no">Listing 7.9</span><span class="tl">Generating test set responses</span></p>
 <p>Human evaluation, while providing valuable insights, can be relatively laborious and time-consuming, especially when dealing with a large number of responses. For instance, reading and assigning ratings to all 1,100 responses would require a significant amount of effort.</p>
-<p> So, considering the scale of the task at hand, we will implement an approach similar to automated conversational benchmarks, which involves evaluating the responses automatically using another LLM. This method will allow us to efficiently assess the quality of the generated responses without the need for extensive human involvement, thereby saving time and resources while still obtaining meaningful performance indicators.</p>
-<p> Let’s employ an approach inspired by AlpacaEval, using another LLM to evaluate our fine-tuned model’s responses. However, instead of relying on a publicly available benchmark dataset, we use our own custom test set. This customization allows for a more targeted and relevant assessment of the model’s performance within the context of our intended use cases, represented in our instruction dataset.</p>
-<p> To prepare the responses for this evaluation process, we append the generated model responses to the <code>test_set</code> dictionary and save the updated data as an <code>"instruction-data-with-response.json"</code> file for record keeping. Additionally, by saving this file, we can easily load and analyze the responses in separate Python sessions later on if needed.</p>
-<p> The following code listing uses the <code>generate</code> method in the same manner as before; however, we now iterate over the entire <code>test_set</code>. Also, instead of printing the model responses, we add them to the <code>test_set</code> dictionary.</p>
+<p>So, considering the scale of the task at hand, we will implement an approach similar to automated conversational benchmarks, which involves evaluating the responses automatically using another LLM. This method will allow us to efficiently assess the quality of the generated responses without the need for extensive human involvement, thereby saving time and resources while still obtaining meaningful performance indicators.</p>
+<p>Let’s employ an approach inspired by AlpacaEval, using another LLM to evaluate our fine-tuned model’s responses. However, instead of relying on a publicly available benchmark dataset, we use our own custom test set. This customization allows for a more targeted and relevant assessment of the model’s performance within the context of our intended use cases, represented in our instruction dataset.</p>
+<p>To prepare the responses for this evaluation process, we append the generated model responses to the <code>test_set</code> dictionary and save the updated data as an <code>"instruction-data-with-response.json"</code> file for record keeping. Additionally, by saving this file, we can easily load and analyze the responses in separate Python sessions later on if needed.</p>
+<p>The following code listing uses the <code>generate</code> method in the same manner as before; however, we now iterate over the entire <code>test_set</code>. Also, instead of printing the model responses, we add them to the <code>test_set</code> dictionary.</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>indent for</li></ul></details><pre><code><span class="t-kw">from</span> tqdm <span class="t-kw">import</span> tqdm
 <span class="t-kw">for</span> i, entry <span class="t-kw">in</span> <span class="t-fn">tqdm</span>(<span class="t-bi">enumerate</span>(test_data), total<span class="t-op">=</span><span class="t-bi">len</span>(test_data)):
  input_text <span class="t-op">=</span> <span class="t-fn">format_input</span>(entry)
@@ -669,8 +630,7 @@ epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span 
  )
  test_data[i][<span class="t-str">"model_response"</span>] <span class="t-op">=</span> response_text
 <span class="t-kw">with</span> <span class="t-bi">open</span>(<span class="t-str">"instruction-data-with-response.json"</span>, <span class="t-str">"w"</span>) <span class="t-kw">as</span> file: json.<span class="t-fn">dump</span>(test_data, file, indent<span class="t-op">=</span><span class="t-num">4</span>) pretty<span class="t-op">-</span>printing</code></pre></div>
-
-<p>Processing the dataset takes about 1 minute on an A100 GPU and 6 minutes on an M3 MacBook Air: </p>
+<p>Processing the dataset takes about 1 minute on an A100 GPU and 6 minutes on an M3 MacBook Air:</p>
 <div class="codeblock"><pre><code><span class="t-num">100</span><span class="t-op">%|</span>██████████<span class="t-op">|</span> <span class="t-num">110</span><span class="t-op">/</span><span class="t-num">110</span> [<span class="t-num">01</span>:<span class="t-num">05</span><span class="t-op">&lt;</span><span class="t-num">00</span>:<span class="t-num">00</span>, <span class="t-num">1.68it</span><span class="t-op">/</span>s]</code></pre></div>
 <p>Let’s verify that the responses have been correctly added to the <code>test_set</code> dictionary by examining one of the entries:</p>
 <div class="codeblock"><pre><code><span class="t-bi">print</span>(test_data[<span class="t-num">0</span>])</code></pre></div>
@@ -688,19 +648,19 @@ file_name <span class="t-op">=</span> f<span class="t-str">"{re.sub(r'[ ()]', ''
 <div class="codeblock"><pre><code><span class="t-op">-</span>medium355M<span class="t-op">-</span>sft.pth<span class="t-str">")).</span></code></pre></div>
 <h2 id="evaluating-the-fine-tuned-llm">7.8 Evaluating the fine-tuned LLM</h2>
 <p>Previously, we judged the performance of an instruction-fine-tuned model by looking at its responses on three examples of the test set. While this gives us a rough idea of how well the model performs, this method does not scale well to larger amounts of responses. So, we implement a method to automate the response evaluation of the fine-tuned LLM using another, larger LLM, as highlighted in figure 7.19.</p>
-<p> To evaluate test set responses in an automated fashion, we utilize an existing instruction-fine-tuned 8-billion-parameter Llama 3 model developed by Meta AI. This model can be run locally using the open source Ollama application (<a href="https://ollama" rel="noopener">https://ollama</a> .com).</p>
-<aside class="callout note"><p class="lab">NOTE</p><p>Ollama is an efficient application for running LLMs on a laptop. It serves as a wrapper around the open source llama.cpp library (<a href="https://github" rel="noopener">https://github</a> .com/ggerganov/llama.cpp), which implements LLMs in pure C/C++ to maximize efficiency. However, Ollama is only a tool for generating text using LLMs (inference) and does not support training or fine-tuning LLMs.</p></aside>
-
+<p>To evaluate test set responses in an automated fashion, we utilize an existing instruction-fine-tuned 8-billion-parameter Llama 3 model developed by Meta AI. This model can be run locally using the open source Ollama application (<a href="https://ollama" rel="noopener">https://ollama</a> .com).</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0174.png" alt="Figure 7.19 The three-stage process for instruction fine-tuning the LLM. In this last step of the instruction-fine-tunin" loading="lazy" width="831" height="717"><figcaption>Figure 7.19 The three-stage process for instruction fine-tuning the LLM. In this last  step of the instruction-fine-tuning pipeline, we implement a method to quantify the  performance of the fine-tuned model by scoring the responses it generated for the test.</figcaption></figure>
+<aside class="callout note"><p class="lab">NOTE</p><p>Ollama is an efficient application for running LLMs on a laptop. It serves as a wrapper around the open source llama.cpp library (<a href="https://github" rel="noopener">https://github</a> .com/ggerganov/llama.cpp), which implements LLMs in pure C/C++ to maximize efficiency. However, Ollama is only a tool for generating text using LLMs (inference) and does not support training or fine-tuning LLMs.</p></aside>
 <ul><li> <em> For macOS and Windows users</em>—Open the downloaded Ollama application. If prompted to install command-line usage, select Yes.</li><li> <em> For Linux users</em>—Use the installation command available on the Ollama website. Before implementing the model evaluation code, let’s first download the Llama 3 model and verify that Ollama is functioning correctly by using it from the commandline terminal. To use Ollama from the command line, you must either start the Ollama application or run <code>ollama</code> <code>serve</code> in a separate terminal, as shown in figure 7.20.</li></ul>
 <h3 id="using-larger-llms-via-web-apis">Using larger LLMs via web APIs </h3>
-<div class="plainbox"><p>The 8-billion-parameter Llama 3 model is a very capable LLM that runs locally. How-</p><p>ever, it’s not as capable as large proprietary LLMs such as GPT-4 offered by OpenAI.</p><p>For readers interested in exploring how to utilize GPT-4 through the OpenAI API to</p><p>assess generated model responses, an optional code notebook is available within</p><p>the supplementary materials accompanying this book at <a href="https://mng.bz/BgEv" rel="noopener">https://mng.bz/BgEv</a>.</p></div>
+<div class="plainbox"><p>The 8-billion-parameter Llama 3 model is a very capable LLM that runs locally. However, it’s not as capable as large proprietary LLMs such as GPT-4 offered by OpenAI.</p>
+<p>For readers interested in exploring how to utilize GPT-4 through the OpenAI API to assess generated model responses, an optional code notebook is available within the supplementary materials accompanying this book at <a href="https://mng.bz/BgEv" rel="noopener">https://mng.bz/BgEv</a>.</p></div>
 <p>To execute the following code, install Ollama by visiting <a href="https://ollama.com" rel="noopener">https://ollama.com</a> and follow the provided instructions for your operating system:</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0175.png" alt="" loading="lazy" width="883" height="682"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0176.png" alt="" loading="lazy" width="786" height="556"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0177.png" alt="Figure 7.20 Two options for running Ollama. The left panel illustrates starting Ollama using ollama serve. The right pan" loading="lazy" width="780" height="151"><figcaption>Figure 7.20 Two options for running Ollama. The left panel illustrates starting Ollama using ollama serve.  The right panel shows a second option in macOS, running the Ollama application in the background instead of  using the ollama serve command to start the application.</figcaption></figure>
-<aside class="sidenote sidenote-multi"><ul><li>Second option: if you are using macOS, you</li><li>First option: make sure to start ollama in a separate can also start the ollama application and</li><li>terminal via theollama serve command. make sure it is running in the background instead of runningollama serve.</li></ul></aside><p>With the Ollama application or <code>ollama</code> <code>serve</code> running in a different terminal, execute the following command on the command line (not in a Python session) to try out the 8-billion-parameter Llama 3 model:</p>
+<aside class="sidenote sidenote-multi"><ul><li>Second option: if you are using macOS, you</li><li>First option: make sure to start ollama in a separate can also start the ollama application and</li><li>terminal via theollama serve command. make sure it is running in the background instead of runningollama serve.</li></ul></aside>
+<p>With the Ollama application or <code>ollama</code> <code>serve</code> running in a different terminal, execute the following command on the command line (not in a Python session) to try out the 8-billion-parameter Llama 3 model:</p>
 <div class="codeblock"><pre><code>ollama run llama3</code></pre></div>
 <p>The first time you execute this command, this model, which takes up 4.7 GB of storage space, will be automatically downloaded. The output looks like the following:</p>
 <div class="codeblock"><pre><code>pulling manifest
@@ -713,11 +673,12 @@ verifying sha256 digest
 writing manifest
 removing <span class="t-bi">any</span> unused layers
 success</code></pre></div>
-
 <h3 id="alternative-ollama-models">Alternative Ollama models </h3>
-<div class="plainbox"><p>The <code>llama3</code> in the <code>ollama</code> <code>run</code> <code>llama3</code> command refers to the instruction-fine-tuned</p><p>8-billion-parameter Llama 3 model. Using Ollama with the <code>llama3</code> model requires</p><p>approximately 16 GB of RAM. If your machine does not have sufficient RAM, you can</p><p>try using a smaller model, such as the 3.8-billion-parameter <code>phi3</code> model via <code>ollama</code></p></div>
+<div class="plainbox"><p>The <code>llama3</code> in the <code>ollama</code> <code>run</code> <code>llama3</code> command refers to the instruction-fine-tuned</p>
+<p>8-billion-parameter Llama 3 model. Using Ollama with the <code>llama3</code> model requires approximately 16 GB of RAM. If your machine does not have sufficient RAM, you can try using a smaller model, such as the 3.8-billion-parameter <code>phi3</code> model via <code>ollama</code></p></div>
 <p><code>run</code> <code>llama3</code>, which only requires around 8 GB of RAM.</p>
-<div class="plainbox"><p>For more powerful computers, you can also use the larger 70-billion-parameter Llama</p><p>3 model by replacing <code>llama3</code> with <code>llama3:70b</code>. However, this model requires signifi-</p><p>cantly more computational resources.</p></div>
+<div class="plainbox"><p>For more powerful computers, you can also use the larger 70-billion-parameter Llama</p>
+<p>3 model by replacing <code>llama3</code> with <code>llama3:70b</code>. However, this model requires significantly more computational resources.</p></div>
 <p>Once the model download is complete, we are presented with a command-line interface that allows us to interact with the model. For example, try asking the model, “What do llamas eat?”</p>
 <div class="codeblock"><pre><code><span class="t-op">&gt;&gt;&gt;</span> What do llamas eat?
 Llamas are ruminant animals, which means they have a four<span class="t-op">-</span>chambered
@@ -726,8 +687,8 @@ llamas typically feed on:
 <span class="t-num">1.</span> Grasses: They love to graze on various types of grasses, including tall
 grasses, wheat, oats, <span class="t-kw">and</span> barley.</code></pre></div>
 <p>Note that the response you see might differ since Ollama is not deterministic as of this writing.</p>
-<p> You can end this <code>ollama</code> <code>run</code> <code>llama3</code> session using the input <code>/bye</code>. However, make sure to keep the <code>ollama</code> <code>serve</code> command or the Ollama application running for the remainder of this chapter.</p>
-<p> The following code verifies that the Ollama session is running properly before we use Ollama to evaluate the test set responses:</p>
+<p>You can end this <code>ollama</code> <code>run</code> <code>llama3</code> session using the input <code>/bye</code>. However, make sure to keep the <code>ollama</code> <code>serve</code> command or the Ollama application running for the remainder of this chapter.</p>
+<p>The following code verifies that the Ollama session is running properly before we use Ollama to evaluate the test set responses:</p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> psutil
 <span class="t-kw">def</span> <span class="t-fn">check_if_running</span>(process_name):
  running <span class="t-op">=</span> <span class="t-kw">False</span>
@@ -742,11 +703,10 @@ ollama_running <span class="t-op">=</span> <span class="t-fn">check_if_running</
  <span class="t-str">"Ollama not running. Launch ollama before proceeding."</span>
 )
 <span class="t-bi">print</span>(<span class="t-str">"Ollama running:"</span>, <span class="t-fn">check_if_running</span>(<span class="t-str">"ollama"</span>))</code></pre></div>
-
 <p class="listing-title"><span class="no">Listing 7.10</span><span class="tl">Querying a local Ollama model</span></p>
 <p>Ensure that the output from executing the previous code displays <code>Ollama</code> <code>running:</code> <code>True</code>. If it shows <code>False</code>, verify that the <code>ollama</code> <code>serve</code> command or the Ollama application is actively running.</p>
 <h3 id="running-the-code-in-a-new-python-session">Running the code in a new Python session </h3>
-<div class="plainbox"><p>If you already closed your Python session or if you prefer to execute the remaining</p><p>code in a different Python session, use the following code, which loads the instruction</p><p>and response data file we previously created and redefines the <code>format_input</code> func-</p><p>tion we used earlier (the <code>tqdm</code> progress bar utility is used later): </p></div>
+<div class="plainbox"><p>If you already closed your Python session or if you prefer to execute the remaining code in a different Python session, use the following code, which loads the instruction and response data file we previously created and redefines the <code>format_input</code> function we used earlier (the <code>tqdm</code> progress bar utility is used later):</p></div>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> json
 <span class="t-kw">from</span> tqdm <span class="t-kw">import</span> tqdm
 file_path <span class="t-op">=</span> <span class="t-str">"instruction-data-with-response.json"</span>
@@ -780,7 +740,6 @@ file_path <span class="t-op">=</span> <span class="t-str">"instruction-data-with
  <span class="t-str">"num_ctx"</span>: <span class="t-num">2048</span>
  }
  }</code></pre></div>
-
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>Creates a request object, setting the method to POST and adding necessary headers</li><li>Sends the request and captures the response</li></ul></details><pre><code> payload <span class="t-op">=</span> json.<span class="t-fn">dumps</span>(data).<span class="t-fn">encode</span>(<span class="t-str">"utf-8"</span>)
  request <span class="t-op">=</span> urllib.request.<span class="t-fn">Request</span>(
  url,
@@ -799,7 +758,7 @@ file_path <span class="t-op">=</span> <span class="t-str">"instruction-data-with
  response_data <span class="t-op">+=</span> response_json[<span class="t-str">"message"</span>][<span class="t-str">"content"</span>]
  <span class="t-kw">return</span> response_data</code></pre></div>
 <p>Before running the subsequent code cells in this notebook, ensure that Ollama is still running. The previous code cells should print <code>"Ollama</code> <code>running:</code> <code>True"</code> to confirm that the model is active and ready to receive requests.</p>
-<p> The following is an example of how to use the <code>query_model</code> function we just implemented:</p>
+<p>The following is an example of how to use the <code>query_model</code> function we just implemented:</p>
 <div class="codeblock"><pre><code>model <span class="t-op">=</span> <span class="t-str">"llama3"</span>
 result <span class="t-op">=</span> <span class="t-fn">query_model</span>(<span class="t-str">"What do Llamas eat?"</span>, model)
 <span class="t-bi">print</span>(result)</code></pre></div>
@@ -810,9 +769,8 @@ typically consists of:
 <span class="t-num">1.</span> Grasses: Llamas love to graze on grasses, including tall grasses,
 short grasses, <span class="t-kw">and</span> even weeds.
 ...</code></pre></div>
-<p>Using the <code>query_model</code> function defined earlier, we can evaluate the responses generated by our fine-tuned model that prompts the Llama 3 model to rate our finetuned model’s responses on a scale from 0 to 100 based on the given test set response as reference. </p>
-
-<p> First, we apply this approach to the first three examples from the test set that we previously examined:</p>
+<p>Using the <code>query_model</code> function defined earlier, we can evaluate the responses generated by our fine-tuned model that prompts the Llama 3 model to rate our finetuned model’s responses on a scale from 0 to 100 based on the given test set response as reference.</p>
+<p>First, we apply this approach to the first three examples from the test set that we previously examined:</p>
 <div class="codeblock"><pre><code><span class="t-kw">for</span> entry <span class="t-kw">in</span> test_data[:<span class="t-num">3</span>]:
  prompt <span class="t-op">=</span> (
  f<span class="t-str">"Given the input `{format_input(entry)}` "</span>
@@ -835,12 +793,11 @@ short grasses, <span class="t-kw">and</span> even weeds.
 <h2 id="score">Score:</h2>
 <div class="plainbox"><p>&gt;&gt; I’d rate the model response “The car is as fast as a bullet.” an 85 out of 100.</p></div>
 <div class="plainbox"><p>Here’s why:</p></div>
-<div class="plainbox"><p>The response uses a simile correctly, comparing the speed of the car to something</p><p>else (in this case, a bullet).</p></div>
-<div class="plainbox"><p>The comparison is relevant and makes sense, as bullets are known for their high</p><p>velocity.</p></div>
+<div class="plainbox"><p>The response uses a simile correctly, comparing the speed of the car to something else (in this case, a bullet).</p></div>
+<div class="plainbox"><p>The comparison is relevant and makes sense, as bullets are known for their high velocity.</p></div>
 <div class="plainbox"><p>The phrase “as fast as” is used correctly to introduce the simile.</p></div>
-<div class="plainbox"><p>The only reason I wouldn’t give it a perfect score is that some people might find the</p><p>comparison slightly less vivid or evocative than others. For example, comparing</p><p>something to lightning (as in the original response) can be more dramatic and atten-</p><p>tion grabbing. However, “as fast as a bullet” is still a strong and effective simile that</p><p>effectively conveys the idea of the car’s speed.</p></div>
+<div class="plainbox"><p>The only reason I wouldn’t give it a perfect score is that some people might find the comparison slightly less vivid or evocative than others. For example, comparing something to lightning (as in the original response) can be more dramatic and attention grabbing. However, “as fast as a bullet” is still a strong and effective simile that effectively conveys the idea of the car’s speed.</p></div>
 <div class="plainbox"><p>Overall, I think the model did a great job!</p></div>
-
 <h2 id="dataset-response-2">Dataset response:</h2>
 <div class="plainbox"><p>&gt;&gt; The type of cloud typically associated with thunderstorms is cumulonimbus.</p></div>
 <h2 id="model-response-5">Model response:</h2>
@@ -848,24 +805,24 @@ short grasses, <span class="t-kw">and</span> even weeds.
 <h2 id="score-2">Score:</h2>
 <div class="plainbox"><p>&gt;&gt; I’d score this model response as 40 out of 100.</p></div>
 <div class="plainbox"><p>Here’s why:</p></div>
-<div class="plainbox"><p>The model correctly identifies that thunderstorms are related to clouds (correctly</p><p>identifying the type of phenomenon).</p></div>
-<div class="plainbox"><p>However, it incorrectly specifies the type of cloud associated with thunderstorms.</p><p>Cumulus clouds are not typically associated with thunderstorms; cumulonimbus</p><p>clouds are.</p></div>
+<div class="plainbox"><p>The model correctly identifies that thunderstorms are related to clouds (correctly identifying the type of phenomenon).</p></div>
+<div class="plainbox"><p>However, it incorrectly specifies the type of cloud associated with thunderstorms.</p>
+<p>Cumulus clouds are not typically associated with thunderstorms; cumulonimbus clouds are.</p></div>
 <div class="plainbox"><p>The response lacks precision and accuracy in its description.</p></div>
-<div class="plainbox"><p>Overall, while the model attempts to address the instruction, it provides an incorrect</p><p>answer, which is a significant error.</p></div>
+<div class="plainbox"><p>Overall, while the model attempts to address the instruction, it provides an incorrect answer, which is a significant error.</p></div>
 <h2 id="dataset-response-3">Dataset response:</h2>
 <div class="plainbox"><p>&gt;&gt; Jane Austen.</p></div>
 <h2 id="model-response-6">Model response:</h2>
 <div class="plainbox"><p>&gt;&gt; The author of ‘Pride and Prejudice’ is Jane Austen.</p></div>
 <h2 id="score-3">Score:</h2>
 <div class="plainbox"><p>&gt;&gt; I’d rate my own response as 95 out of 100. Here’s why:</p></div>
-<div class="plainbox"><p>The response accurately answers the question by naming the author of <em>Pride and Prej-</em></p><p><em>udice</em> as Jane Austen.</p></div>
+<div class="plainbox"><p>The response accurately answers the question by naming the author of <em>Pride and Prej-</em> <em>udice</em> as Jane Austen.</p></div>
 <div class="plainbox"><p>The response is concise and clear, making it easy to understand.</p></div>
 <div class="plainbox"><p>There are no grammatical errors or ambiguities that could lead to confusion.</p></div>
-<div class="plainbox"><p>The only reason I wouldn’t give myself a perfect score is that the response is slightly</p><p>redundant—it’s not necessary to rephrase the question in the answer. A more con-</p><p>cise response would be simply “Jane Austen.”</p></div>
-
+<div class="plainbox"><p>The only reason I wouldn’t give myself a perfect score is that the response is slightly redundant—it’s not necessary to rephrase the question in the answer. A more concise response would be simply “Jane Austen.”</p></div>
 <p class="listing-title"><span class="no">Listing 7.11</span><span class="tl">Evaluating the instruction fine-tuning LLM</span></p>
 <p>The generated responses show that the Llama 3 model provides reasonable evaluations and is capable of assigning partial points when a model’s answer is not entirely correct. For instance, if we consider the evaluation of the “cumulus cloud” answer, the model acknowledges the partial correctness of the response.</p>
-<p> The previous prompt returns highly detailed evaluations in addition to the score. We can modify the prompt to just generate integer scores ranging from 0 to 100, where 100 represents the best possible score. This modification allows us to calculate an average score for our model, which serves as a more concise and quantitative assessment of its performance. The <code>generate_model_scores</code> function shown in the following listing uses a modified prompt telling the model to <code>"Respond</code> <code>with</code> <code>the</code></p>
+<p>The previous prompt returns highly detailed evaluations in addition to the score. We can modify the prompt to just generate integer scores ranging from 0 to 100, where 100 represents the best possible score. This modification allows us to calculate an average score for our model, which serves as a more concise and quantitative assessment of its performance. The <code>generate_model_scores</code> function shown in the following listing uses a modified prompt telling the model to <code>"Respond</code> <code>with</code> <code>the</code></p>
 <div class="codeblock"><pre><code>integer number only.<span class="t-str">"</span></code></pre></div>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>Modified instruction line to only return the score</li></ul></details><pre><code><span class="t-kw">def</span> <span class="t-fn">generate_model_scores</span>(json_data, json_key, model<span class="t-op">=</span><span class="t-str">"llama3"</span>):
  scores <span class="t-op">=</span> []
@@ -894,29 +851,26 @@ short grasses, <span class="t-kw">and</span> even weeds.
 Number of scores: <span class="t-num">110</span> of <span class="t-num">110</span>
 Average score: <span class="t-num">50.32</span></code></pre></div>
 <p>The evaluation output shows that our fine-tuned model achieves an average score above 50, which provides a useful benchmark for comparison against other models</p>
-
-<ul><li>  Adjusting the hyperparameters during fine-tuning, such as the learning rate, batch size, or number of epochs</li><li>  Increasing the size of the training dataset or diversifying the examples to cover a broader range of topics and styles</li><li>  Experimenting with different prompts or instruction formats to guide the model’s responses more effectively</li><li>  Using a larger pretrained model, which may have greater capacity to capture complex patterns and generate more accurate responses</li></ul>
+<ul><li>  Adjusting the hyper parameters during fine-tuning, such as the learning rate, batch size, or number of epochs</li><li>  Increasing the size of the training dataset or diversifying the examples to cover a broader range of topics and styles</li><li>  Experimenting with different prompts or instruction formats to guide the model’s responses more effectively</li><li>  Using a larger pretrained model, which may have greater capacity to capture complex patterns and generate more accurate responses</li></ul>
 <p>or for experimenting with different training configurations to improve the model’s performance.</p>
-<p> It’s worth noting that Ollama is not entirely deterministic across operating systems at the time of this writing, which means that the scores you obtain might vary slightly from the previous scores. To obtain more robust results, you can repeat the evaluation multiple times and average the resulting scores.</p>
-<p> To further improve our model’s performance, we can explore various strategies, such as</p>
+<p>It’s worth noting that Ollama is not entirely deterministic across operating systems at the time of this writing, which means that the scores you obtain might vary slightly from the previous scores. To obtain more robust results, you can repeat the evaluation multiple times and average the resulting scores.</p>
+<p>To further improve our model’s performance, we can explore various strategies, such as</p>
 <aside class="callout note"><p class="lab">NOTE</p><p>For reference, when using the methodology described herein, the Llama 3 8B base model, without any fine-tuning, achieves an average score of 58.51 on the test set. The Llama 3 8B instruct model, which has been finetuned on a general instruction-following dataset, achieves an impressive average score of 82.6.</p></aside>
 <h3 id="exercise-7-4-parameter-efficient-fine-tuning-with-lora">Exercise 7.4 Parameter-efficient fine-tuning with LoRA </h3>
-<div class="plainbox"><p>To instruction fine-tune an LLM more efficiently, modify the code in this chapter to</p><p>use the low-rank adaptation method (LoRA) from appendix E. Compare the training</p><p>run time and model performance before and after the modification.</p></div>
+<div class="plainbox"><p>To instruction fine-tune an LLM more efficiently, modify the code in this chapter to use the low-rank adaptation method (LoRA) from appendix E. Compare the training run time and model performance before and after the modification.</p></div>
 <h2 id="conclusions">7.9 Conclusions</h2>
 <p>This chapter marks the conclusion of our journey through the LLM development cycle. We have covered all the essential steps, including implementing an LLM architecture, pretraining an LLM, and fine-tuning it for specific tasks, as summarized in figure 7.21. Let’s discuss some ideas for what to look into next.</p>
 <h3 id="what-s-next">7.9.1 What’s next?</h3>
 <p>While we covered the most essential steps, there is an optional step that can be performed after instruction fine-tuning: preference fine-tuning. Preference fine-tuning is particularly useful for customizing a model to better align with specific user preferences. If you are interested in exploring this further, see the <code>04_preference-tuning</code><code>with-dpo</code> folder in this book’s supplementary GitHub repository at <a href="https://mng" rel="noopener">https://mng</a> .bz/dZwD.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0178.png" alt="Figure 7.21 The three main stages of coding an LLM." loading="lazy" width="1077" height="664"><figcaption>Figure 7.21 The three main stages of coding an LLM. </figcaption></figure>
 <p>In addition to the main content covered in this book, the GitHub repository also contains a large selection of bonus material that you may find valuable. To learn more about these additional resources, visit the Bonus Material section on the repository’s README page: <a href="https://mng.bz/r12g" rel="noopener">https://mng.bz/r12g</a>.</p>
 <h3 id="staying-up-to-date-in-a-fast-moving-field">7.9.2 Staying up to date in a fast-moving field</h3>
 <p>The fields of AI and LLM research are evolving at a rapid (and, depending on who you ask, exciting) pace. One way to keep up with the latest advancements is to explore recent research papers on arXiv at <a href="https://arxiv.org/list/cs.LG/recent" rel="noopener">https://arxiv.org/list/cs.LG/recent</a>. Additionally, many researchers and practitioners are very active in sharing and discussing the latest developments on social media platforms like X (formerly Twitter) and Reddit. The subreddit r/LocalLLaMA, in particular, is a good resource for connecting with the community and staying informed about the latest tools and trends. I also regularly share insights and write about the latest in LLM research on my blog, available at <a href="https://magazine.sebastianraschka.com" rel="noopener">https://magazine.sebastianraschka.com</a> and <a href="https://sebastianraschka.com/blog/" rel="noopener">https://sebastianraschka.com/blog/</a>.</p>
 <h3 id="final-words">7.9.3 Final words</h3>
 <p>I hope you have enjoyed this journey of implementing an LLM from the ground up and coding the pretraining and fine-tuning functions from scratch. In my opinion, building an LLM from scratch is the most effective way to gain a deep understanding of how LLMs work. I hope that this hands-on approach has provided you with valuable insights and a solid foundation in LLM development.</p>
-
 <ul><li>  The instruction-fine-tuning process adapts a pretrained LLM to follow human instructions and generate desired responses.</li><li>  Preparing the dataset involves downloading an instruction-response dataset, formatting the entries, and splitting it into train, validation, and test sets.</li><li>  Training batches are constructed using a custom collate function that pads sequences, creates target token IDs, and masks padding tokens.</li><li>  We load a pretrained GPT-2 medium model with 355 million parameters to serve as the starting point for instruction fine-tuning.</li><li>  The pretrained model is fine-tuned on the instruction dataset using a training loop similar to pretraining.</li><li>  Evaluation involves extracting model responses on a test set and scoring them (for example, using another LLM).</li><li>  The Ollama application with an 8-billion-parameter Llama model can be used to automatically score the fine-tuned model’s responses on the test set, providing an average score to quantify performance.</li></ul>
-<p> While the primary purpose of this book is educational, you may be interested in utilizing different and more powerful LLMs for real-world applications. For this, I recommend exploring popular tools such as Axolotl (<a href="https://github.com/OpenAccess" rel="noopener">https://github.com/OpenAccess</a> -AI-Collective/axolotl) or LitGPT (<a href="https://github.com/Lightning-AI/litgpt" rel="noopener">https://github.com/Lightning-AI/litgpt</a>), which I am actively involved in developing.</p>
-<p> Thank you for joining me on this learning journey, and I wish you all the best in your future endeavors in the exciting field of LLMs and AI!</p>
+<p>While the primary purpose of this book is educational, you may be interested in utilizing different and more powerful LLMs for real-world applications. For this, I recommend exploring popular tools such as Axolotl (<a href="https://github.com/OpenAccess" rel="noopener">https://github.com/OpenAccess</a> -AI-Collective/axolotl) or LitGPT (<a href="https://github.com/Lightning-AI/litgpt" rel="noopener">https://github.com/Lightning-AI/litgpt</a>), which I am actively involved in developing.</p>
+<p>Thank you for joining me on this learning journey, and I wish you all the best in your future endeavors in the exciting field of LLMs and AI!</p>
 <h2 id="summary-7">Summary</h2>
 </article>
 </main>

@@ -23,127 +23,86 @@
 <p>BUILD A</p>
 <p>Sebastian Raschka</p>
 <p>M A N N I N G</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0002.png" alt="STAGE 1 STAGE 2 STAGE 3" loading="lazy" width="1069" height="694"><figcaption>STAGE 1 STAGE 2 STAGE 3</figcaption></figure>
-<aside class="sidenote sidenote-multi"><ul><li>Fine-tunes the pretrained LLM to create a classification model</li><li>Implements the data sampling and</li><li>Pretrains the LLM on unlabeled</li><li>understand the basic mechanism</li><li>data to obtain a foundation model for further fine-tuning</li><li>Fine-tunes the pretrained LLM to create a personal assistant or chat model</li></ul></aside><p class="caption">The three main stages of coding a large language model (LLM) are implementing the LLM architecture and data  preparation process (stage 1), pretraining an LLM to create a foundation model (stage 2), and fine-tuning the  foundation model to become a personal assistant or text classifier (stage 3). Each of these stages is explored  and implemented in this book.</p>
-
+<aside class="sidenote sidenote-multi"><ul><li>Fine-tunes the pretrained LLM to create a classification model</li><li>Implements the data sampling and</li><li>Pretrains the LLM on unlabeled</li><li>understand the basic mechanism</li><li>data to obtain a foundation model for further fine-tuning</li><li>Fine-tunes the pretrained LLM to create a personal assistant or chat model</li></ul></aside>
+<p class="caption">The three main stages of coding a large language model (LLM) are implementing the LLM architecture and data preparation process (stage 1), pretraining an LLM to create a foundation model (stage 2), and fine-tuning the foundation model to become a personal assistant or text classifier (stage 3). Each of these stages is explored and implemented in this book.</p>
 <p><em>Build a Large Language Model (From Scratch)</em></p>
-
 <p><em>Build a Large</em></p>
 <p><em>Language Model</em></p>
 <p><em>(From Scratch)</em></p>
 <p>SEBASTIAN RASCHKA</p>
 <p>M A N N I N G</p>
 <p>SHELTER ISLAND</p>
-
-<p>For online information and ordering of this and other Manning books, please visit</p>
-<p>www.manning.com. The publisher offers discounts on this book when ordered in quantity. </p>
-<p>For more information, please contact</p>
-<p>Special Sales Department</p>
-<p>Manning Publications Co.</p>
+<p>For online information and ordering of this and other Manning books, please visit www.manning.com. The publisher offers discounts on this book when ordered in quantity.</p>
+<p>For more information, please contact Special Sales Department Manning Publications Co.</p>
 <p>20 Baldwin Road</p>
 <p>PO Box 761</p>
 <p>Shelter Island, NY 11964</p>
-<p>Email: orders@manning.com</p>
-<p>©2025 by Manning Publications Co. All rights reserved.</p>
-<p>No part of this publication may be reproduced, stored in a retrieval system, or transmitted, in </p>
-<p>any form or by means electronic, mechanical, photocopying, or otherwise, without prior written </p>
-<p>permission of the publisher.</p>
-<p>Many of the designations used by manufacturers and sellers to distinguish their products are </p>
-<p>claimed as trademarks. Where those designations appear in the book, and Manning Publications </p>
-<p>was aware of a trademark claim, the designations have been printed in initial caps or all caps.</p>
-<p>Recognizing the importance of preserving what has been written, it is Manning’s policy to have </p>
-<p>the books we publish printed on acid-free paper, and we exert our best efforts to that end. </p>
-<p>Recognizing also our responsibility to conserve the resources of our planet, Manning books</p>
-<p>are printed on paper that is at least 15 percent recycled and processed without the use of </p>
-<p>elemental chlorine.</p>
-<p>The authors and publisher have made every effort to ensure that the information in this book </p>
-<p>was correct at press time. The authors and publisher do not assume and hereby disclaim any </p>
-<p>liability to any party for any loss, damage, or disruption caused by errors or omissions, whether </p>
-<p>such errors or omissions result from negligence, accident, or any other cause, or from any usage </p>
-<p>of the information herein.</p>
+<p>Email: orders@manning.com ©2025 by Manning Publications Co. All rights reserved.</p>
+<p>No part of this publication may be reproduced, stored in a retrieval system, or transmitted, in any form or by means electronic, mechanical, photocopying, or otherwise, without prior written permission of the publisher.</p>
+<p>Many of the designations used by manufacturers and sellers to distinguish their products are claimed as trademarks. Where those designations appear in the book, and Manning Publications was aware of a trademark claim, the designations have been printed in initial caps or all caps.</p>
+<p>Recognizing the importance of preserving what has been written, it is Manning’s policy to have the books we publish printed on acid-free paper, and we exert our best efforts to that end.</p>
+<p>Recognizing also our responsibility to conserve the resources of our planet, Manning books are printed on paper that is at least 15 percent recycled and processed without the use of elemental chlorine.</p>
+<p>The authors and publisher have made every effort to ensure that the information in this book was correct at press time. The authors and publisher do not assume and hereby disclaim any liability to any party for any loss, damage, or disruption caused by errors or omissions, whether such errors or omissions result from negligence, accident, or any other cause, or from any usage of the information herein.</p>
 <p>Manning Publications Co.</p>
-<p>Development editor: Dustin Archibald</p>
-<p>20 Baldwin Road</p>
-<p>Technical editor: David Caswell</p>
-<p>PO Box 761</p>
-<p>Review editor: Kishor Rit</p>
-<p>Shelter Island, NY 11964</p>
-<p>Production editor: Aleksandar Dragosavljevic´</p>
-<p>Copy editors: Kari Lucke and Alisa Larson</p>
-<p>Proofreader: Mike Beady</p>
-<p>Technical proofreader: Jerry Kuch</p>
-<p>Typesetter: Dennis Dalinnik</p>
-<p>Cover designer: Marija Tudor</p>
-<p>ISBN: 9781633437166</p>
-<p>Printed in the United States of America</p>
+<p>Development editor: Dustin Archibald 20 Baldwin Road Technical editor: David Caswell PO Box 761 Review editor: Kishor Rit Shelter Island, NY 11964 Production editor: Aleksandar Dragosavljevic´ Copy editors: Kari Lucke and Alisa Larson Proofreader: Mike Beady Technical proofreader: Jerry Kuch Typesetter: Dennis Dalinnik Cover designer: Marija Tudor ISBN: 9781633437166 Printed in the United States of America</p>
 
 <h2 id="preface">序</h2>
 <p>I’ve always been fascinated with language models. More than a decade ago, my journey into AI began with a statistical pattern classification class, which led to my first independent project: developing a model and web application to detect the mood of a song based on its lyrics.</p>
-<p> Fast forward to 2022, with the release of ChatGPT, large language models (LLMs) have taken the world by storm and have revolutionized how many of us work. These models are incredibly versatile, aiding in tasks such as checking grammar, composing emails, summarizing lengthy documents, and much more. This is owed to their ability to parse and generate human-like text, which is important in various fields, from customer service to content creation, and even in more technical domains like coding and data analysis. </p>
-<p> As their name implies, a hallmark of LLMs is that they are “large”—very large— encompassing millions to billions of parameters. (For comparison, using more traditional machine learning or statistical methods, the Iris flower dataset can be classified with more than 90% accuracy using a small model with only two parameters.) However, despite the large size of LLMs compared to more traditional methods, LLMs don’t have to be a black box. </p>
-<p> In this book, you will learn how to build an LLM one step at a time. By the end, you will have a solid understanding of how an LLM, like the ones used in ChatGPT, works on a fundamental level. I believe that developing confidence with each part of the fundamental concepts and underlying code is crucial for success. This not only</p>
-
-<p>helps in fixing bugs and improving performance but also enables experimentation with new ideas.</p>
-<p> Several years ago, when I started working with LLMs, I had to learn how to implement them the hard way, sifting through many research papers and incomplete code repositories to develop a general understanding. With this book, I hope to make LLMs more accessible by developing and sharing a step-by-step implementation tutorial detailing all the major components and development phases of an LLM.</p>
-<p> I strongly believe that the best way to understand LLMs is to code one from scratch—and you’ll see that this can be fun too! </p>
-<p> Happy reading and coding!</p>
+<p>Fast forward to 2022, with the release of ChatGPT, large language models (LLMs) have taken the world by storm and have revolutionized how many of us work. These models are incredibly versatile, aiding in tasks such as checking grammar, composing emails, summarizing lengthy documents, and much more. This is owed to their ability to parse and generate human-like text, which is important in various fields, from customer service to content creation, and even in more technical domains like coding and data analysis.</p>
+<p>As their name implies, a hallmark of LLMs is that they are “large”—very large— encompassing millions to billions of parameters. (For comparison, using more traditional machine learning or statistical methods, the Iris flower dataset can be classified with more than 90% accuracy using a small model with only two parameters.) However, despite the large size of LLMs compared to more traditional methods, LLMs don’t have to be a black box.</p>
+<p>In this book, you will learn how to build an LLM one step at a time. By the end, you will have a solid understanding of how an LLM, like the ones used in ChatGPT, works on a fundamental level. I believe that developing confidence with each part of the fundamental concepts and underlying code is crucial for success. This not only helps in fixing bugs and improving performance but also enables experimentation with new ideas.</p>
+<p>Several years ago, when I started working with LLMs, I had to learn how to implement them the hard way, sifting through many research papers and incomplete code repositories to develop a general understanding. With this book, I hope to make LLMs more accessible by developing and sharing a step-by-step implementation tutorial detailing all the major components and development phases of an LLM.</p>
+<p>I strongly believe that the best way to understand LLMs is to code one from scratch—and you’ll see that this can be fun too!</p>
+<p>Happy reading and coding!</p>
 
 <h2 id="acknowledgments">致谢</h2>
 <p>Writing a book is a significant undertaking, and I would like to express my sincere gratitude to my wife, Liza, for her patience and support throughout this process. Her unconditional love and constant encouragement have been absolutely essential.</p>
-<p> I am incredibly grateful to Daniel Kleine, whose invaluable feedback on the inprogress chapters and code went above and beyond. With his keen eye for detail and insightful suggestions, Daniel’s contributions have undoubtedly made this book a smoother and more enjoyable reading experience.</p>
-<p> I would also like to thank the wonderful staff at Manning Publications, including Michael Stephens, for the many productive discussions that helped shape the direction of this book, and Dustin Archibald, whose constructive feedback and guidance in adhering to the Manning guidelines have been crucial. I also appreciate your flexibility in accommodating the unique requirements of this unconventional from-scratch approach. A special thanks to Aleksandar Dragosavljevic´, Kari Lucke, and Mike Beady for their work on the professional layouts and to Susan Honeywell and her team for refining and polishing the graphics.</p>
-<p> I want to express my heartfelt gratitude to Robin Campbell and her outstanding marketing team for their invaluable support throughout the writing process.</p>
-<p> Finally, I extend my thanks to the reviewers: Anandaganesh Balakrishnan, Anto Aravinth, Ayush Bihani, Bassam Ismail, Benjamin Muskalla, Bruno Sonnino, Christian Prokopp, Daniel Kleine, David Curran, Dibyendu Roy Chowdhury, Gary Pass, Georg Sommer, Giovanni Alzetta, Guillermo Alcántara, Jonathan Reeves, Kunal Ghosh, Nicolas Modrzyk, Paul Silisteanu, Raul Ciotescu, Scott Ling, Sriram Macharla, Sumit</p>
-
+<p>I am incredibly grateful to Daniel Kleine, whose invaluable feedback on the inprogress chapters and code went above and beyond. With his keen eye for detail and insightful suggestions, Daniel’s contributions have undoubtedly made this book a smoother and more enjoyable reading experience.</p>
+<p>I would also like to thank the wonderful staff at Manning Publications, including Michael Stephens, for the many productive discussions that helped shape the direction of this book, and Dustin Archibald, whose constructive feedback and guidance in adhering to the Manning guidelines have been crucial. I also appreciate your flexibility in accommodating the unique requirements of this unconventional from-scratch approach. A special thanks to Aleksandar Dragosavljevic´, Kari Lucke, and Mike Beady for their work on the professional layouts and to Susan Honeywell and her team for refining and polishing the graphics.</p>
+<p>I want to express my heartfelt gratitude to Robin Campbell and her outstanding marketing team for their invaluable support throughout the writing process.</p>
+<p>Finally, I extend my thanks to the reviewers: Anandaganesh Balakrishnan, Anto Aravinth, Ayush Bihani, Bassam Ismail, Benjamin Muskalla, Bruno Sonnino, Christian Prokopp, Daniel Kleine, David Curran, Dibyendu Roy Chowdhury, Gary Pass, Georg Sommer, Giovanni Alzetta, Guillermo Alcántara, Jonathan Reeves, Kunal Ghosh, Nicolas Modrzyk, Paul Silisteanu, Raul Ciotescu, Scott Ling, Sriram Macharla, Sumit</p>
 <p>Pal, Vahid Mirjalili, Vaijanath Rao, and Walter Reade for their thorough feedback on the drafts. Your keen eyes and insightful comments have been essential in improving the quality of this book.</p>
-<p> To everyone who has contributed to this journey, I am sincerely grateful. Your support, expertise, and dedication have been instrumental in bringing this book to fruition. Thank you!</p>
+<p>To everyone who has contributed to this journey, I am sincerely grateful. Your support, expertise, and dedication have been instrumental in bringing this book to fruition. Thank you!</p>
 
 <h2 id="about-this-book">关于本书</h2>
 <p><em>Build a Large Language Model (From Scratch)</em> was written to help you understand and create your own GPT-like large language models (LLMs) from the ground up. It begins by focusing on the fundamentals of working with text data and coding attention mechanisms and then guides you through implementing a complete GPT model from scratch. The book then covers the pretraining mechanism as well as fine-tuning for specific tasks such as text classification and following instructions. By the end of this book, you’ll have a deep understanding of how LLMs work and the skills to build your own models. While the models you’ll create are smaller in scale compared to the large foundational models, they use the same concepts and serve as powerful educational tools to grasp the core mechanisms and techniques used in building state-of-the-art LLMs.</p>
 <h3 id="who-should-read-this-book">Who should read this book</h3>
 <p><em>Build a Large Language Model (From Scratch)</em> is for machine learning enthusiasts, engineers, researchers, students, and practitioners who want to gain a deep understanding of how LLMs work and learn to build their own models from scratch. Both beginners and experienced developers will be able to use their existing skills and knowledge to grasp the concepts and techniques used in creating LLMs.</p>
-<p> What sets this book apart is its comprehensive coverage of the entire process of building LLMs, from working with datasets to implementing the model architecture, pretraining on unlabeled data, and fine-tuning for specific tasks. As of this writing, no</p>
-
-<p>other resource provides such a complete and hands-on approach to building LLMs from the ground up.</p>
-<p> To understand the code examples in this book, you should have a solid grasp of Python programming. While some familiarity with machine learning, deep learning, and artificial intelligence can be beneficial, an extensive background in these areas is not required. LLMs are a unique subset of AI, so even if you’re relatively new to the field, you’ll be able to follow along.</p>
-<p> If you have some experience with deep neural networks, you may find certain concepts more familiar, as LLMs are built upon these architectures. However, proficiency in PyTorch is not a prerequisite. Appendix A provides a concise introduction to PyTorch, equipping you with the necessary skills to comprehend the code examples throughout the book.</p>
-<p> A high school–level understanding of mathematics, particularly working with vectors and matrices, can be helpful as we explore the inner workings of LLMs. However, advanced mathematical knowledge is not necessary to grasp the key concepts and ideas presented in this book.</p>
-<p> The most important prerequisite is a strong foundation in Python programming. With this knowledge, you’ll be well prepared to explore the fascinating world of LLMs and understand the concepts and code examples presented in this book.</p>
+<p>What sets this book apart is its comprehensive coverage of the entire process of building LLMs, from working with datasets to implementing the model architecture, pretraining on unlabeled data, and fine-tuning for specific tasks. As of this writing, no other resource provides such a complete and hands-on approach to building LLMs from the ground up.</p>
+<p>To understand the code examples in this book, you should have a solid grasp of Python programming. While some familiarity with machine learning, deep learning, and artificial intelligence can be beneficial, an extensive background in these areas is not required. LLMs are a unique subset of AI, so even if you’re relatively new to the field, you’ll be able to follow along.</p>
+<p>If you have some experience with deep neural networks, you may find certain concepts more familiar, as LLMs are built upon these architectures. However, proficiency in PyTorch is not a prerequisite. Appendix A provides a concise introduction to PyTorch, equipping you with the necessary skills to comprehend the code examples throughout the book.</p>
+<p>A high school–level understanding of mathematics, particularly working with vectors and matrices, can be helpful as we explore the inner workings of LLMs. However, advanced mathematical knowledge is not necessary to grasp the key concepts and ideas presented in this book.</p>
+<p>The most important prerequisite is a strong foundation in Python programming. With this knowledge, you’ll be well prepared to explore the fascinating world of LLMs and understand the concepts and code examples presented in this book.</p>
 <h3 id="how-this-book-is-organized-a-roadmap">How this book is organized: A roadmap</h3>
 <p>This book is designed to be read sequentially, as each chapter builds upon the concepts and techniques introduced in the previous ones. The book is divided into seven chapters that cover the essential aspects of LLMs and their implementation.</p>
-<p> Chapter 1 provides a high-level introduction to the fundamental concepts behind LLMs. It explores the transformer architecture, which forms the basis for LLMs such as those used on the ChatGPT platform.</p>
-<p> Chapter 2 lays out a plan for building an LLM from scratch. It covers the process of preparing text for LLM training, including splitting text into word and subword tokens, using byte pair encoding for advanced tokenization, sampling training examples with a sliding window approach, and converting tokens into vectors that feed into the LLM.</p>
-<p> Chapter 3 focuses on the attention mechanisms used in LLMs. It introduces a basic self-attention framework and progresses to an enhanced self-attention mechanism. The chapter also covers the implementation of a causal attention module that enables LLMs to generate one token at a time, masking randomly selected attention weights with dropout to reduce overfitting and stacking multiple causal attention modules into a multihead attention module.</p>
-<p> Chapter 4 focuses on coding a GPT-like LLM that can be trained to generate human-like text. It covers techniques such as normalizing layer activations to stabilize neural network training, adding shortcut connections in deep neural networks to train models more effectively, implementing transformer blocks to create GPT models of various sizes, and computing the number of parameters and storage requirements of GPT models.</p>
-
-<p> Chapter 5 implements the pretraining process of LLMs. It covers computing the training and validation set losses to assess the quality of LLM-generated text, implementing a training function and pretraining the LLM, saving and loading model weights to continue training an LLM, and loading pretrained weights from OpenAI.  Chapter 6 introduces different LLM fine-tuning approaches. It covers preparing a dataset for text classification, modifying a pretrained LLM for fine-tuning, fine-tuning an LLM to identify spam messages, and evaluating the accuracy of a fine-tuned LLM classifier.</p>
-<p> Chapter 7 explores the instruction fine-tuning process of LLMs. It covers preparing a dataset for supervised instruction fine-tuning, organizing instruction data in training batches, loading a pretrained LLM and fine-tuning it to follow human instructions, extracting LLM-generated instruction responses for evaluation, and evaluating an instruction-fine-tuned LLM.</p>
+<p>Chapter 1 provides a high-level introduction to the fundamental concepts behind LLMs. It explores the transformer architecture, which forms the basis for LLMs such as those used on the ChatGPT platform.</p>
+<p>Chapter 2 lays out a plan for building an LLM from scratch. It covers the process of preparing text for LLM training, including splitting text into word and subword tokens, using byte pair encoding for advanced tokenization, sampling training examples with a sliding window approach, and converting tokens into vectors that feed into the LLM.</p>
+<p>Chapter 3 focuses on the attention mechanisms used in LLMs. It introduces a basic self-attention framework and progresses to an enhanced self-attention mechanism. The chapter also covers the implementation of a causal attention module that enables LLMs to generate one token at a time, masking randomly selected attention weights with dropout to reduce overfitting and stacking multiple causal attention modules into a multihead attention module.</p>
+<p>Chapter 4 focuses on coding a GPT-like LLM that can be trained to generate human-like text. It covers techniques such as normalizing layer activations to stabilize neural network training, adding shortcut connections in deep neural networks to train models more effectively, implementing transformer blocks to create GPT models of various sizes, and computing the number of parameters and storage requirements of GPT models.</p>
+<p>Chapter 5 implements the pretraining process of LLMs. It covers computing the training and validation set losses to assess the quality of LLM-generated text, implementing a training function and pretraining the LLM, saving and loading model weights to continue training an LLM, and loading pretrained weights from OpenAI. Chapter 6 introduces different LLM fine-tuning approaches. It covers preparing a dataset for text classification, modifying a pretrained LLM for fine-tuning, fine-tuning an LLM to identify spam messages, and evaluating the accuracy of a fine-tuned LLM classifier.</p>
+<p>Chapter 7 explores the instruction fine-tuning process of LLMs. It covers preparing a dataset for supervised instruction fine-tuning, organizing instruction data in training batches, loading a pretrained LLM and fine-tuning it to follow human instructions, extracting LLM-generated instruction responses for evaluation, and evaluating an instruction-fine-tuned LLM.</p>
 <h3 id="about-the-code">About the code</h3>
 <p>To make it as easy as possible to follow along, all code examples in this book are conveniently available on the Manning website at <a href="https://www.manning.com/books/" rel="noopener">https://www.manning.com/books/</a> build-a-large-language-model-from-scratch, as well as in Jupyter notebook format on GitHub at <a href="https://github.com/rasbt/LLMs-from-scratch" rel="noopener">https://github.com/rasbt/LLMs-from-scratch</a>. And don’t worry about getting stuck—solutions to all the code exercises can be found in appendix C.</p>
-<p> This book contains many examples of source code both in numbered listings and in line with normal text. In both cases, source code is formatted in a <code>fixed-width</code> <code>font</code> <code>like</code> <code>this</code> to separate it from ordinary text.</p>
-<p> In many cases, the original source code has been reformatted; we’ve added line breaks and reworked indentation to accommodate the available page space in the book. In rare cases, even this was not enough, and listings include line-continuation markers (➥). Additionally, comments in the source code have often been removed from the listings when the code is described in the text. Code annotations accompany many of the listings, highlighting important concepts.</p>
-<p> One of the key goals of this book is accessibility, so the code examples have been carefully designed to run efficiently on a regular laptop, without the need for any special hardware. But if you do have access to a GPU, certain sections provide helpful tips on scaling up the datasets and models to take advantage of that extra power.</p>
-<p> Throughout the book, we’ll be using PyTorch as our go-to tensor and a deep learning library to implement LLMs from the ground up. If PyTorch is new to you, I recommend you start with appendix A, which provides an in-depth introduction, complete with setup recommendations.</p>
-
+<p>This book contains many examples of source code both in numbered listings and in line with normal text. In both cases, source code is formatted in a <code>fixed-width</code> <code>font</code> <code>like</code> <code>this</code> to separate it from ordinary text.</p>
+<p>In many cases, the original source code has been reformatted; we’ve added line breaks and reworked indentation to accommodate the available page space in the book. In rare cases, even this was not enough, and listings include line-continuation markers (➥). Additionally, comments in the source code have often been removed from the listings when the code is described in the text. Code annotations accompany many of the listings, highlighting important concepts.</p>
+<p>One of the key goals of this book is accessibility, so the code examples have been carefully designed to run efficiently on a regular laptop, without the need for any special hardware. But if you do have access to a GPU, certain sections provide helpful tips on scaling up the datasets and models to take advantage of that extra power.</p>
+<p>Throughout the book, we’ll be using PyTorch as our go-to tensor and a deep learning library to implement LLMs from the ground up. If PyTorch is new to you, I recommend you start with appendix A, which provides an in-depth introduction, complete with setup recommendations.</p>
 <ul><li>  Check out my blog at <a href="https://magazine.sebastianraschka.com" rel="noopener">https://magazine.sebastianraschka.com</a>, where I regularly discusses the latest AI research with a focus on LLMs. Need help getting up to speed with deep learning and PyTorch?</li><li>  I offer several free courses on my website at <a href="https://sebastianraschka.com/" rel="noopener">https://sebastianraschka.com/</a> teaching. These resources can help you quickly get up to speed with the latest techniques. Looking for bonus materials related to the book?</li><li>  Visit the book’s GitHub repository at <a href="https://github.com/rasbt/LLMs-from" rel="noopener">https://github.com/rasbt/LLMs-from</a> -scratch to find additional resources and examples to supplement your learning.</li></ul>
 <h3 id="livebook-discussion-forum">liveBook discussion forum</h3>
 <p>Purchase of <em>Build a Large Language Model (From Scratch)</em> includes free access to live- Book, Manning’s online reading platform. Using liveBook’s exclusive discussion features, you can attach comments to the book globally or to specific sections or paragraphs. It’s a snap to make notes for yourself, ask and answer technical questions, and receive help from the author and other users. To access the forum, go to https:// livebook.manning.com/book/build-a-large-language-model-from-scratch/discussion. You can also learn more about Manning’s forums and the rules of conduct at https:// livebook.manning.com/discussion.</p>
-<p> Manning’s commitment to readers is to provide a venue where a meaningful dialogue between individual readers and between readers and the author can take place. It is not a commitment to any specific amount of participation on the part of the author, whose contribution to the forum remains voluntary (and unpaid). We suggest you try asking the author some challenging questions lest his interest stray! The forum and the archives of previous discussions will be accessible from the publisher’s website as long as the book is in print.</p>
+<p>Manning’s commitment to readers is to provide a venue where a meaningful dialogue between individual readers and between readers and the author can take place. It is not a commitment to any specific amount of participation on the part of the author, whose contribution to the forum remains voluntary (and unpaid). We suggest you try asking the author some challenging questions lest his interest stray! The forum and the archives of previous discussions will be accessible from the publisher’s website as long as the book is in print.</p>
 <h3 id="other-online-resources">Other online resources</h3>
 <p>Interested in the latest AI and LLM research trends?</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0003.png" alt="" loading="lazy" width="350" height="426"></figure>
 
 <h2 id="about-the-author">关于作者</h2>
-<p><strong>S</strong><strong>EBASTIAN</strong><strong> R</strong><strong>ASCHKA</strong>, PhD, has been working in machine learn-</p>
-<p>ing and AI for more than a decade. In addition to being a researcher, Sebastian has a strong passion for education. He is known for his bestselling books on machine learning with Python and his contributions to open source.</p>
-<p> Sebastian is a staff research engineer at Lightning AI, focusing on implementing and training LLMs. Before his industry experience, Sebastian was an assistant professor in the Department of Statistics at the University of Wisconsin-Madison, where he focused on deep learning research. You can learn more about Sebastian at https:// sebastianraschka.com.</p>
+<p><strong>SEBASTIAN RASCHKA</strong>, PhD, has been working in machine learning and AI for more than a decade. In addition to being a researcher, Sebastian has a strong passion for education. He is known for his bestselling books on machine learning with Python and his contributions to open source.</p>
+<p>Sebastian is a staff research engineer at Lightning AI, focusing on implementing and training LLMs. Before his industry experience, Sebastian was an assistant professor in the Department of Statistics at the University of Wisconsin-Madison, where he focused on deep learning research. You can learn more about Sebastian at https:// sebastianraschka.com.</p>
 
 <h2 id="about-the-cover-illustration">关于封面插图</h2>
-<p>The figure on the cover of <em>Build a Large Language Model (From Scratch)</em>, titled “Le duchesse,” or “The duchess,” is taken from a book by Louis Curmer published in 1841. Each illustration is finely drawn and colored by hand. </p>
-<p> In those days, it was easy to identify where people lived and what their trade or station in life was just by their dress. Manning celebrates the inventiveness and initiative of the computer business with book covers based on the rich diversity of regional culture centuries ago, brought back to life by pictures from collections such as this one.</p>
-
+<p>The figure on the cover of <em>Build a Large Language Model (From Scratch)</em>, titled “Le duchesse,” or “The duchess,” is taken from a book by Louis Curmer published in 1841. Each illustration is finely drawn and colored by hand.</p>
+<p>In those days, it was easy to identify where people lived and what their trade or station in life was just by their dress. Manning celebrates the inventiveness and initiative of the computer business with book covers based on the rich diversity of regional culture centuries ago, brought back to life by pictures from collections such as this one.</p>
 <ul><li>  High-level explanations of the fundamental  concepts behind large language models (LLMs)</li><li>  Insights into the transformer architecture from  which LLMs are derived</li><li>  A plan for building an LLM from scratch</li></ul>
 </article>
 </main>

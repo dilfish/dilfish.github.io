@@ -17,15 +17,10 @@
 <main>
 <article>
 <h1>A1. 附录 A 数学详解：链式法则与自动微分</h1>
-<div class="plainbox">
-<p>原书在 A.4 节明确说：<i>"a deep mathematical understanding of gradients is not required to follow the contents of this book."</i> 这个态度是对的——但它也意味着<b>全书唯一一次手算梯度的地方（−0.0898 和 −0.0817）没有推导</b>。</p>
-<p>这一页把那两个数字算出来。原书的 logistic regression 例子足够小，可以<b>逐项手算并完全对上</b>，这是理解 PyTorch 训练循环最好的入口。</p>
-</div>
-
+<div class="plainbox"><p>原书在 A.4 节明确说：<i>"a deep mathematical understanding of gradients is not required to follow the contents of this book."</i> 这个态度是对的——但它也意味着<b>全书唯一一次手算梯度的地方（−0.0898 和 −0.0817）没有推导</b>。</p>
+<p>这一页把那两个数字算出来。原书的 logistic regression 例子足够小，可以<b>逐项手算并完全对上</b>，这是理解 PyTorch 训练循环最好的入口。</p></div>
 <h2>一、计算图：把公式画成图</h2>
-
 <p>原书 A.3 节的例子是<b>逻辑回归</b>（单层神经网络）：</p>
-
 <pre><code>y  = torch.tensor([<span class="t-num">1.0</span>])     <span class="t-com"># 真实标签</span>
 x1 = torch.tensor([<span class="t-num">1.1</span>])     <span class="t-com"># 输入特征</span>
 w1 = torch.tensor([<span class="t-num">2.2</span>])     <span class="t-com"># 权重参数</span>
@@ -34,7 +29,6 @@ b  = torch.tensor([<span class="t-num">0.0</span>])     <span class="t-com"># �
 z = x1 * w1 + b       <span class="t-com"># 线性层</span>
 a = torch.sigmoid(z)  <span class="t-com"># 激活</span>
 loss = F.binary_cross_entropy(a, y)   <span class="t-com"># 损失</span></code></pre>
-
 <p>用公式写就是三层：</p>
 
 \[
@@ -42,19 +36,14 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]
 
 <p>其中 sigmoid 是 \(\sigma(z) = \dfrac{1}{1+e^{-z}}\)。</p>
-
 <div class="key">
 <span class="tag">为什么要引入计算图</span>
 <p>因为<b>求偏导数的手工过程是机械且易错的</b>：4 个节点要写 4 条局部导数链，还要处理重复路径（如 \(w_1\) 同时出现在 \(z\) 的乘法和链上）。层数一多，手算完全不现实。</p>
 <p>PyTorch 的做法：<b>前向时记录每一步操作，反向时按链式法则从 loss 往回走</b>。这就是 autograd 引擎的全部职责。原书把它称为 <i>"reverse-mode automatic differentiation"</i>——<b>反向模式</b>，指从输出往输入求导。</p>
 </div>
-
 <h2>二、链式法则：手算两个梯度</h2>
-
 <h3>2.1 逐步求局部导数</h3>
-
 <p>反向传播只需要三个局部导数：</p>
-
 <p><b>① 损失对 \(a\) 的导数。</b>二元交叉熵对预测值的导数：</p>
 
 \[
@@ -65,7 +54,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 <span class="tag">预备知识：两条求导法则</span>
 <p>① \((\log x)'=1/x\)（\(x>0\)）；② <b>链式法则</b>：复合函数 \(f(g(x))\) 的导数是 \(f'(g(x))\cdot g'(x)\)——「外层导数乘以内层导数」。下面两处推导只用这两条。</p>
 </div>
-
 <div class="derivation">
 <span class="tag">推导：二元交叉熵对 \(a\) 求导</span>
 <p>\(\mathcal{L}=-[y\log a+(1-y)\log(1-a)]\)，逐项求导。第一项：\((-y\log a)'=-y\cdot\frac1a\)。第二项是复合函数 \(\log(1-a)\)，用链式法则——外层 \((\log u)'=1/u\)（其中 \(u=1-a\)），内层 \((1-a)'=-1\)：</p>
@@ -74,7 +62,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]</p>
 <p>两项相加即得 \(\frac{\partial\mathcal{L}}{\partial a}=-\frac{y}{a}+\frac{1-y}{1-a}\)。<b>注意那个关键的负负得正</b>：内层导数 \(-1\) 与外面的负号相消。代入 \(y=1,\ a=0.91834\)：\(-1/0.91834+0=-1.08892\)，与正文 2.2 节第 4 步一致。</p>
 </div>
-
 <p><b>② sigmoid 的导数。</b>这是最值得记的一个：</p>
 
 \[
@@ -94,7 +81,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]</p>
 <p>第二项化简：\(\dfrac{e^{-z}}{1+e^{-z}}=\dfrac{(1+e^{-z})-1}{1+e^{-z}}=1-\dfrac{1}{1+e^{-z}}=1-\sigma(z)\)。于是 \(\sigma'(z)=\sigma(z)(1-\sigma(z))\)。<b>这个形式的价值</b>：求导不需要重新算指数——前向时已经算出 \(a=\sigma(z)\)，反向直接用 \(a(1-a)\)，一次乘法搞定。这也是 PyTorch 里 sigmoid backward 的实现方式。</p>
 </div>
-
 <p><b>③ 线性层的导数。</b>\(z = x_1w_1+b\)，所以</p>
 
 \[
@@ -102,7 +88,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]
 
 <h3>2.2 代入数字</h3>
-
 <ol class="steps">
 <li><b>前向：算 \(z\)</b>：\(z = 1.1 \times 2.2 + 0 = 2.42\)</li>
 <li><b>前向：算 \(a\)</b>：\(\sigma(2.42) = \dfrac{1}{1+e^{-2.42}} = \dfrac{1}{1+0.08892} = 0.91834\)</li>
@@ -113,11 +98,8 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 <li><b>∂𝓛/∂w₁</b>：\(-0.081660 \times 1.1 = -0.089826\)</li>
 <li><b>∂𝓛/∂b</b>：\(-0.081660 \times 1 = -0.081660\)</li>
 </ol>
-
 <p>原书打印的结果是 <code>grad_L_w1 = tensor([-0.0898])</code> 和 <code>grad_L_b = tensor([-0.0817])</code>。<b>完全吻合。</b> ✓</p>
-
 <h3>2.3 一个值得验证的恒等式</h3>
-
 <p>注意第 7、8 步的关系：</p>
 
 \[
@@ -125,7 +107,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]
 
 <p>代入：\(-0.081660 \times 1.1 = -0.089826\)。✓ <b>因为 \(\partial z/\partial w_1 = x_1\) 而 \(\partial z/\partial b = 1\)，两个梯度必然相差一个 \(x_1\) 的倍数。</b>这是个很好的自查手段——两个梯度比例对不上就说明算错了。</p>
-
 <div class="key">
 <span class="tag">符号的物理含义</span>
 <p>两个梯度都是<b>负数</b>，意味着<b>增大 \(w_1\) 或 \(b\) 会让 loss 下降</b>。梯度下降的更新是 \(\theta \leftarrow \theta - \eta\nabla_\theta\mathcal{L}\)，减去一个负数就是<b>增大参数</b>。</p>
@@ -133,9 +114,7 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 <p>但直觉上「过度自信」应该让 loss 变大才对。这里要小心：<b>二元交叉熵对「自信且正确」的惩罚是 <code>-log 0.918 = 0.085</code>，不是零</b>。模型可以更自信（趋近 1）来把 loss 降到 0。<b>减小 \(a\) 反而会让 loss 上升</b>，所以梯度为负，指向增大。</p>
 <p>这个例子的巧妙之处：<b>它说明「loss 小」不等于「概率对」，只说明「概率与标签的匹配程度好」。</b>模型答对了，但它对这个答案的置信度并不完美。</p>
 </div>
-
 <h2>三、sigmoid 导数的两种形式</h2>
-
 <p>直接对 \(\sigma(z) = \frac{1}{1+e^{-z}}\) 求导会得到一个看似复杂的结果：</p>
 
 \[
@@ -150,7 +129,6 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 \]
 
 <p>再验证它等于 \(\sigma(1-\sigma)\)：\(\sigma = \frac{1}{1+e^z}\)，\(1-\sigma = \frac{e^z}{1+e^z}\)，两者相乘 \(\frac{e^z}{(1+e^z)^2}\)。✓ <b>两者相同。</b></p>
-
 <div class="warn">
 <span class="tag">这个形式为什么重要：它是「饱和」的</span>
 <p>\(\sigma'(z) = \sigma(1-\sigma)\)，最大值在 \(\sigma=0.5\) 处为 0.25，且两端都趋于 0：</p>
@@ -168,11 +146,8 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 <p>原书这个例子里 \(z=2.42\)，梯度已经衰减到最大值的 30%。<b>这就是深度网络里 sigmoid 作为激活函数的致命弱点</b>——每过一层梯度就乘一次小于 0.25 的因子，十几层后彻底归零（梯度消失）。</p>
 <p><b>这正是第 4 章用 GELU 代替 ReLU/sigmoid 的原因之一。</b>GELU 的导数在负半轴也接近 1（不像 sigmoid 那样指数衰减），残差连接（第 4 章）再提供一条梯度旁路，两条措施一起让 12 层甚至 96 层的网络可训练。</p>
 </div>
-
 <h2>四、为什么 PyTorch 不让你手写 backward</h2>
-
 <p>原书说完手算梯度后转向 <code>loss.backward()</code>。差别在于<b>谁来组织那 8 步</b>：</p>
-
 <div class="tablewrap">
 <table>
 <thead><tr><th></th><th>手算（A.4 节）</th><th><code>loss.backward()</code>（A.5 节起）</th></tr></thead>
@@ -184,27 +159,20 @@ z = x_1 w_1 + b, \qquad a = \sigma(z), \qquad \mathcal{L} = -\left[y\log a + (1-
 </tbody>
 </table>
 </div>
-
 <p>原书在 <code>grad(loss, w1, retain_graph=True)</code> 里显式传了 <code>retain_graph=True</code>，注释说 <i>"By default, PyTorch destroys the computation graph after calculating the gradients to free memory."</i>——因为它紧接着还要调一次 <code>grad(loss, b)</code>。这个参数在实战中很少用到，但解释了为什么会有它。</p>
-
 <h3>4.1 训练循环的三行</h3>
-
 <p>把 A.7 节的训练循环拆开，<b>三行就是完整的手工流程</b>：</p>
-
 <pre><code>logits = model(features)              <span class="t-com"># 前向（含所有中间量的记录）</span>
 loss = F.cross_entropy(logits, labels) <span class="t-com"># 前向最后一步：算损失</span>
 optimizer.zero_grad()                   <span class="t-com"># 清空上一轮的梯度</span>
 loss.backward()                         <span class="t-com"># 反向：链式法则，一次算完所有参数</span>
 optimizer.step()                        <span class="t-com"># 更新：θ ← θ − η·∇</span></code></pre>
-
 <div class="key">
 <span class="tag"><code>zero_grad()</code> 为什么必须调用</span>
 <p>PyTorch 的梯度是<b>累加</b>（<code>+=</code>）而非覆盖。这是 <code>loss.backward()</code> 而非 <code>grad.zero()</code> 的设计带来的灵活性：可以在多个 loss 上分别 backward 然后一次性更新。</p>
 <p>但代价是——<b>忘了清零就会把历史梯度一起加进来</b>，训练直接发散。这是 PyTorch 新手最常见的 bug。</p>
 </div>
-
 <h3>4.2 学习率 0.5 的效果</h3>
-
 <p>原书 A.7 节用 <code>lr=0.5</code> 训练 3 个 epoch，loss 从 0.75 降到 0.00。观察更新量：</p>
 
 \[
@@ -215,7 +183,6 @@ optimizer.step()                        <span class="t-com"># 更新：θ ← θ
 <span class="tag">预备知识：一阶泰勒展开</span>
 <p>光滑函数在 \(x\) 附近可用切线近似：\(f(x+\Delta x)\approx f(x)+f'(x)\,\Delta x\)（\(\Delta x\) 很小时）。多元版本：\(\mathcal{L}(\theta+\Delta\theta)\approx\mathcal{L}(\theta)+\nabla\mathcal{L}\cdot\Delta\theta\)，其中 \(\nabla\mathcal{L}\cdot\Delta\theta\) 是梯度向量与位移向量的点积。</p>
 </div>
-
 <div class="derivation">
 <span class="tag">推导：为什么更新 \(\theta-\eta\nabla\mathcal{L}\) 能让 loss 下降</span>
 <p>把位移 \(\Delta\theta=-\eta\,\nabla\mathcal{L}\) 代入一阶泰勒展开：</p>
@@ -226,18 +193,14 @@ optimizer.step()                        <span class="t-com"># 更新：θ ← θ
 \]</p>
 <p>因为 \(\|\nabla\mathcal{L}\|^2\ge 0\) 且 \(\eta>0\)，只要 \(\eta\) 足够小（泰勒近似成立），<b>新 loss 一定比旧 loss 小</b>，下降量约为 \(\eta\|\nabla\mathcal{L}\|^2\)。这就是「沿负梯度方向走」的全部数学依据——<b>负梯度是局部下降最快的方向</b>（在所有单位位移中，它让点积 \(\nabla\mathcal{L}\cdot\Delta\theta\) 最小）。\(\eta\) 太大则泰勒近似失效，loss 反而可能上升——这就是学习率需要调参的原因。</p>
 </div>
-
 <p>在附录 A 的两个输入两个输出的小网络上，初始梯度量级约 0.1–0.5，乘以 \(\eta=0.5\) 后单步更新约 0.05–0.25。<b>这个学习率相对于参数量级是很大的</b>，所以收敛极快（3 个 epoch 就到 0）。</p>
-
 <div class="warn">
 <span class="tag">0.5 不能照搬到 LLM 上</span>
 <p>附录 A 的网络只有几十个参数，梯度稳定。LLM 用 <code>lr=4e-4</code>（预训练）或 <code>5e-5</code>（微调），<b>小了三个数量级</b>。</p>
 <p>原因是深层网络（96 层、768 维）的参数和梯度尺度完全不同，而且需要用 <b>AdamW</b> 而不是 <b>SGD</b>——AdamW 会按每个参数的历史梯度幅度做归一化，学习率的意义与 SGD 完全不同。</p>
-<p>原书 A.7 节的注释说得很准确：<i>"The learning rate is a hyperparameter, meaning it's a tunable setting that we must experiment with based on observing the loss."</i> <b>它不是有推导的物理量，是必须实测的超参数。</b></p>
+<p>原书 A.7 节的注释说得很准确：<i>"The learning rate is a hyper parameter, meaning it's a tunable setting that we must experiment with based on observing the loss."</i> <b>它不是有推导的物理量，是必须实测的超参数。</b></p>
 </div>
-
 <h2>五、把附录 A 和正文连起来</h2>
-
 <div class="tablewrap">
 <table>
 <thead><tr><th>附录 A 的概念</th><th>正文中的对应物</th><th>章节</th></tr></thead>
@@ -252,7 +215,6 @@ optimizer.step()                        <span class="t-com"># 更新：θ ← θ
 </tbody>
 </table>
 </div>
-
 <div class="key">
 <span class="tag">全书数学的一条暗线：梯度必须能流回去</span>
 <p>附录 A 说 sigmoid 导数会饱和；第 3 章说大 logits 让 softmax 梯度归零；第 4 章说残差连接提供梯度旁路。<b>这三处是同一个问题的三个侧面：如何让梯度在几十层内不消失。</b></p>

@@ -20,15 +20,13 @@
 <p class="orig">Pretraining on unlabeled data</p>
 <h2 id="this-chapter-covers-5">This chapter covers</h2>
 <p>Thus far, we have implemented the data sampling and attention mechanism and coded the LLM architecture. It is now time to implement a training function and pretrain the LLM. We will learn about basic model evaluation techniques to measure the quality of the generated text, which is a requirement for optimizing the LLM during the training process. Moreover, we will discuss how to load pretrained weights, giving our LLM a solid starting point for fine-tuning. Figure 5.1 lays out our overall plan, highlighting what we will discuss in this chapter.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0098.png" alt="Figure 5.1 The three main stages of coding an LLM. This chapter focuses on stage 2: pretraining the LLM (step 4), which " loading="lazy" width="1078" height="581"><figcaption>Figure 5.1 The three main stages of coding an LLM. This chapter focuses on stage 2: pretraining the LLM (step  4), which includes implementing the training code (step 5), evaluating the performance (step 6), and saving and  loading model weights (step 7).</figcaption></figure>
 <h3 id="weight-parameters">Weight parameters </h3>
-<div class="plainbox"><p>In the context of LLMs and other deep learning models, <em>weights</em> refer to the trainable</p><p>parameters that the learning process adjusts. These weights are also known as</p><p><em>weight parameters</em> or simply <em>parameters</em>. In frameworks like PyTorch, these weights</p><p>are stored in linear layers; we used these to implement the multi-head attention mod-</p><p>ule in chapter 3 and the <code>GPTModel</code> in chapter 4. After initializing a layer (<code>new_layer</code></p></div>
+<div class="plainbox"><p>In the context of LLMs and other deep learning models, <em>weights</em> refer to the trainable parameters that the learning process adjusts. These weights are also known as <em>weight parameters</em> or simply <em>parameters</em>. In frameworks like PyTorch, these weights are stored in linear layers; we used these to implement the multi-head attention module in chapter 3 and the <code>GPTModel</code> in chapter 4. After initializing a layer (<code>new_layer</code></p></div>
 <p><code>=</code> <code>torch.nn.Linear(...)</code>), we can access its weights through the <code>.weight</code> attri-</p>
-<div class="plainbox"><p>bute, <code>new_layer.weight</code>. Additionally, for convenience, PyTorch allows direct</p><p>access to all a model’s trainable parameters, including weights and biases, through</p><p>the method <code>model.parameters()</code>, which we will use later when implementing the</p><p>model training.</p></div>
+<div class="plainbox"><p>bute, <code>new_layer.weight</code>. Additionally, for convenience, PyTorch allows direct access to all a model’s trainable parameters, including weights and biases, through the method <code>model.parameters()</code>, which we will use later when implementing the model training.</p></div>
 <h2 id="evaluating-generative-text-models">5.1 Evaluating generative text models</h2>
 <p>After briefly recapping the text generation from chapter 4, we will set up our LLM for text generation and then discuss basic ways to evaluate the quality of the generated text. We will then calculate the training and validation losses. Figure 5.2 shows the topics covered in this chapter, with these first three steps highlighted.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0099.png" alt="Figure 5.2 An overview of the topics covered in this chapter. We begin by recapping text generation (step 1) before movi" loading="lazy" width="944" height="500"><figcaption>Figure 5.2 An overview of the topics covered in this chapter. We begin by recapping text generation  (step 1) before moving on to discuss basic model evaluation techniques (step 2) and training and  validation losses (step 3).</figcaption></figure>
 <h3 id="using-gpt-to-generate-text">5.1.1 Using GPT to generate text</h3>
 <p>Let’s set up the LLM and briefly recap the text generation process we implemented in chapter 4. We begin by initializing the GPT model that we will later evaluate and train using the <code>GPTModel</code> class and <code>GPT_CONFIG_124M</code> dictionary (see chapter 4):</p>
@@ -47,14 +45,12 @@ GPT_CONFIG_124M <span class="t-op">=</span> {
 model <span class="t-op">=</span> <span class="t-fn">GPTModel</span>(GPT_CONFIG_124M)
 model.<span class="t-fn">eval</span>()</code></pre></div>
 <p>Considering the <code>GPT_CONFIG_124M</code> dictionary, the only adjustment we have made compared to the previous chapter is that we have reduced the context length (<code>context_</code> <code>length</code>) to 256 tokens. This modification reduces the computational demands of training the model, making it possible to carry out the training on a standard laptop computer.</p>
-<p> Originally, the GPT-2 model with 124 million parameters was configured to handle up to 1,024 tokens. After the training process, we will update the context size setting</p>
-
+<p>Originally, the GPT-2 model with 124 million parameters was configured to handle up to 1,024 tokens. After the training process, we will update the context size setting and load pretrained weights to work with a model configured for a 1,024-token context length.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0100.png" alt="Figure 5.3 Generating text involves encoding text into token IDs that the LLM processes into logit vectors. The logit ve" loading="lazy" width="1078" height="593"><figcaption>Figure 5.3 Generating text involves encoding text into token IDs that the LLM processes into logit vectors. The  logit vectors are then converted back into token IDs, detokenized into a text representation.</figcaption></figure>
 <p class="listing-title"><span class="no">Listing 5.1</span><span class="tl">Utility functions for text to token ID conversion</span></p>
-<p>and load pretrained weights to work with a model configured for a 1,024-token context length.</p>
-<p> Using the <code>GPTModel</code> instance, we adopt the <code>generate_text_simple</code> function from chapter 4 and introduce two handy functions: <code>text_to_token_</code> <code>ids</code> and <code>token_ids_</code> <code>to_text</code>. These functions facilitate the conversion between text and token representations, a technique we will utilize throughout this chapter. </p>
+<p>Using the <code>GPTModel</code> instance, we adopt the <code>generate_text_simple</code> function from chapter 4 and introduce two handy functions: <code>text_to_token_</code> <code>ids</code> and <code>token_ids_</code> <code>to_text</code>. These functions facilitate the conversion between text and token representations, a technique we will utilize throughout this chapter.</p>
 <p>Figure 5.3 illustrates a three-step text generation process using a GPT model. First, the tokenizer converts input text into a series of token IDs (see chapter 2). Second, the model receives these token IDs and generates corresponding logits, which are vectors representing the probability distribution for each token in the vocabulary (see chapter 4). Third, these logits are converted back into token IDs, which the tokenizer decodes into human-readable text, completing the cycle from textual input to textual output.</p>
-<p> We can implement the text generation process, as shown in the following listing.</p>
+<p>We can implement the text generation process, as shown in the following listing.</p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> <span class="t-bi">tiktoken</span>
 <span class="t-kw">from</span> chapter04 <span class="t-kw">import</span> generate_text_simple
 <span class="t-kw">def</span> <span class="t-fn">text_to_token_ids</span>(text, tokenizer):
@@ -73,40 +69,36 @@ token_ids <span class="t-op">=</span> <span class="t-fn">generate_text_simple</s
  context_size<span class="t-op">=</span>GPT_CONFIG_124M[<span class="t-str">"context_length"</span>]
 )
 <span class="t-bi">print</span>(<span class="t-str">"Output text:\n"</span>, <span class="t-fn">token_ids_to_text</span>(token_ids, tokenizer))</code></pre></div>
-
 <p>Using this code, the <code>model</code> generates the following text:</p>
 <div class="codeblock"><pre><code>Output text:
  Every effort moves you rentingetic wasn? refres RexMeCHicular stren</code></pre></div>
 <p>Clearly, the model isn’t yet producing coherent text because it hasn’t undergone training. To define what makes text “coherent” or “high quality,” we have to implement a numerical method to evaluate the generated content. This approach will enable us to monitor and enhance the model’s performance throughout its training process.</p>
-<p> Next, we will calculate a <em>loss metric</em> for the generated outputs. This loss serves as a progress and success indicator of the training progress. Furthermore, in later chapters, when we fine-tune our LLM, we will review additional methodologies for assessing model quality.</p>
+<p>Next, we will calculate a <em>loss metric</em> for the generated outputs. This loss serves as a progress and success indicator of the training progress. Furthermore, in later chapters, when we fine-tune our LLM, we will review additional methodologies for assessing model quality.</p>
 <h3 id="calculating-the-text-generation-loss">5.1.2 Calculating the text generation loss</h3>
-<p>Next, let’s explore techniques for numerically assessing text quality generated during training by calculating a <em>text generation loss</em>. We will go over this topic step by step with a practical example to make the concepts clear and applicable, beginning with a short recap of how the data is loaded and how the text is generated via the</p>
-<p><code>generate_text_simple</code> function. </p>
-<p> Figure 5.4 illustrates the overall flow from input text to LLM-generated text using a five-step procedure. This text-generation process shows what the <code>generate_text_simple</code> function does internally. We need to perform these same initial steps before we can compute a loss that measures the generated text quality later in this section.</p>
-<p> Figure 5.4 outlines the text generation process with a small seven-token vocabulary to fit this image on a single page. However, our <code>GPTModel</code> works with a much larger</p>
-
+<p>Next, let’s explore techniques for numerically assessing text quality generated during training by calculating a <em>text generation loss</em>. We will go over this topic step by step with a practical example to make the concepts clear and applicable, beginning with a short recap of how the data is loaded and how the text is generated via the <code>generate_text_simple</code> function.</p>
+<p>Figure 5.4 illustrates the overall flow from input text to LLM-generated text using a five-step procedure. This text-generation process shows what the <code>generate_text_simple</code> function does internally. We need to perform these same initial steps before we can compute a loss that measures the generated text quality later in this section.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0101.png" alt="Figure 5.4 For each of the three input tokens, shown on the left, we compute a vector containing probability scores corr" loading="lazy" width="1070" height="638"><figcaption>Figure 5.4 For each of the three input tokens, shown on the left, we compute a vector containing probability  scores corresponding to each token in the vocabulary. The index position of the highest probability score in each  vector represents the most likely next token ID. These token IDs associated with the highest probability scores  are selected and mapped back into a text that represents the text generated by the model.</figcaption></figure>
-<p>vocabulary consisting of 50,257 words; hence, the token IDs in the following code will range from 0 to 50,256 rather than 0 to 6. </p>
-<p> Also, figure 5.4 only shows a single text example (<code>"every</code> <code>effort</code> <code>moves"</code>) for simplicity. In the following hands-on code example that implements the steps in the figure, we will work with two input examples for the GPT model (<code>"every</code> <code>effort</code> <code>moves"</code></p>
+<p>Figure 5.4 outlines the text generation process with a small seven-token vocabulary to fit this image on a single page. However, our <code>GPTModel</code> works with a much larger</p>
+<p>vocabulary consisting of 50,257 words; hence, the token IDs in the following code will range from 0 to 50,256 rather than 0 to 6.</p>
+<p>Also, figure 5.4 only shows a single text example (<code>"every</code> <code>effort</code> <code>moves"</code>) for simplicity. In the following hands-on code example that implements the steps in the figure, we will work with two input examples for the GPT model (<code>"every</code> <code>effort</code> <code>moves"</code></p>
 <p>and <code>"I</code> <code>really</code> <code>like"</code>).</p>
-<p> Consider these two input examples, which have already been mapped to token IDs (figure 5.4, step 1):</p>
+<p>Consider these two input examples, which have already been mapped to token IDs (figure 5.4, step 1):</p>
 <div class="codeblock"><pre><code>inputs <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>([[<span class="t-num">16833</span>, <span class="t-num">3626</span>, <span class="t-num">6100</span>], <span class="t-com"># ["every effort moves",
  [40, 1107, 588]]) # "I really like"]</span></code></pre></div>
 <p>Matching these inputs, the <code>targets</code> contain the token IDs we want the model to produce:</p>
 <div class="codeblock"><pre><code>targets <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>([[<span class="t-num">3626</span>, <span class="t-num">6100</span>, <span class="t-num">345</span> ], <span class="t-com"># [" effort moves you",
  [1107, 588, 11311]]) # " really like chocolate"]</span></code></pre></div>
 <p>Note that the targets are the inputs but shifted one position forward, a concept we covered in chapter 2 during the implementation of the data loader. This shifting strategy is crucial for teaching the model to predict the next token in a sequence.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0102.png" alt="" loading="lazy" width="390" height="124"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0103.png" alt="" loading="lazy" width="196" height="104"></figure>
-<p> Now we feed the inputs into the model to calculate logits vectors for the two input examples, each comprising three tokens. Then we apply the <code>softmax</code> function to transform these logits into probability scores (<code>probas</code>; figure 5.4, step 2):</p>
+<p>Now we feed the inputs into the model to calculate logits vectors for the two input examples, each comprising three tokens. Then we apply the <code>softmax</code> function to transform these logits into probability scores (<code>probas</code>; figure 5.4, step 2):</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>Disables gradient tracking since we are not training yet</li><li>Probability of each token in vocabulary</li></ul></details><pre><code><span class="t-kw">with</span> <span class="t-bi">torch</span>.<span class="t-fn">no_grad</span>():  logits <span class="t-op">=</span> <span class="t-fn">model</span>(inputs)
 probas <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">softmax</span>(logits, dim<span class="t-op">=-</span><span class="t-num">1</span>)
 <span class="t-bi">print</span>(probas.shape)</code></pre></div>
 <p>The resulting tensor dimension of the probability score (<code>probas</code>) tensor is</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">3</span>, <span class="t-num">50257</span>])</code></pre></div>
 <p>The first number, 2, corresponds to the two examples (rows) in the inputs, also known as batch size. The second number, 3, corresponds to the number of tokens in each input (row). Finally, the last number corresponds to the embedding dimensionality, which is determined by the vocabulary size. Following the conversion from logits to probabilities via the <code>softmax</code> function, the <code>generate_text_simple</code> function then converts the resulting probability scores back into text (figure 5.4, steps 3–5).</p>
-<p> We can complete steps 3 and 4 by applying the <code>argmax</code> function to the probability scores to obtain the corresponding token IDs:</p>
+<p>We can complete steps 3 and 4 by applying the <code>argmax</code> function to the probability scores to obtain the corresponding token IDs:</p>
 <div class="codeblock"><pre><code>token_ids <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">argmax</span>(probas, dim<span class="t-op">=-</span><span class="t-num">1</span>, keepdim<span class="t-op">=</span><span class="t-kw">True</span>)
 <span class="t-bi">print</span>(<span class="t-str">"Token IDs:\n"</span>, token_ids)</code></pre></div>
 <p>Given that we have two input batches, each containing three tokens, applying the <code>argmax</code> function to the probability scores (figure 5.4, step 3) yields two sets of outputs, each with three predicted token IDs:</p>
@@ -124,13 +116,11 @@ probas <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="
 <p>When we decode these tokens, we find that these output tokens are quite different from the target tokens we want the model to generate:</p>
 <div class="codeblock"><pre><code>Targets batch <span class="t-num">1</span>: effort moves you
 Outputs batch <span class="t-num">1</span>: Armed heNetflix</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0104.png" alt="Figure 5.5 An overview of the topics covered in this chapter. We have completed step 1. We are now ready to implement th" loading="lazy" width="1075" height="541"><figcaption>Figure 5.5 An overview of the topics covered in this chapter. We have completed step 1. We are now ready to  implement the text evaluation function (step 2).</figcaption></figure>
 <p>The model produces random text that is different from the target text because it has not been trained yet. We now want to evaluate the performance of the model’s generated text numerically via a loss (figure 5.5). Not only is this useful for measuring the quality of the generated text, but it’s also a building block for implementing the training function, which we will use to update the model’s weight to improve the generated text.</p>
 <p>Part of the text evaluation process that we implement, as shown in figure 5.5, is to measure “how far” the generated tokens are from the correct predictions (targets). The training function we implement later will use this information to adjust the model weights to generate text that is more similar to (or, ideally, matches) the target text.</p>
-<p> The model training aims to increase the softmax probability in the index positions corresponding to the correct target token IDs, as illustrated in figure 5.6. This softmax probability is also used in the evaluation metric we will implement next to numerically assess the model’s generated outputs: the higher the probability in the correct positions, the better.</p>
-<p> Remember that figure 5.6 displays the softmax probabilities for a compact seventoken vocabulary to fit everything into a single figure. This implies that the starting random values will hover around 1/7, which equals approximately 0.14. However, the vocabulary we are using for our GPT-2 model has 50,257 tokens, so most of the initial probabilities will hover around 0.00002 (1/50,257). </p>
-
+<p>The model training aims to increase the softmax probability in the index positions corresponding to the correct target token IDs, as illustrated in figure 5.6. This softmax probability is also used in the evaluation metric we will implement next to numerically assess the model’s generated outputs: the higher the probability in the correct positions, the better.</p>
+<p>Remember that figure 5.6 displays the softmax probabilities for a compact seventoken vocabulary to fit everything into a single figure. This implies that the starting random values will hover around 1/7, which equals approximately 0.14. However, the vocabulary we are using for our GPT-2 model has 50,257 tokens, so most of the initial probabilities will hover around 0.00002 (1/50,257).</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0105.png" alt="Figure 5.6 Before training, the model produces random next-token probability vectors. The goal of model training is to e" loading="lazy" width="1078" height="659"><figcaption>Figure 5.6 Before training, the model produces random next-token probability vectors. The goal of model  training is to ensure that the probability values corresponding to the highlighted target token IDs are maximized.</figcaption></figure>
 <p>For each of the two input texts, we can print the initial softmax probability scores corresponding to the target tokens using the following code:</p>
 <div class="codeblock"><pre><code>text_idx <span class="t-op">=</span> <span class="t-num">0</span>
@@ -143,10 +133,10 @@ target_probas_2 <span class="t-op">=</span> probas[text_idx, [<span class="t-num
 <div class="codeblock"><pre><code>Text <span class="t-num">1</span>: <span class="t-fn">tensor</span>([<span class="t-num">7.4541e</span><span class="t-op">-</span><span class="t-num">05</span>, <span class="t-num">3.1061e</span><span class="t-op">-</span><span class="t-num">05</span>, <span class="t-num">1.1563e</span><span class="t-op">-</span><span class="t-num">05</span>])
 Text <span class="t-num">2</span>: <span class="t-fn">tensor</span>([<span class="t-num">1.0337e</span><span class="t-op">-</span><span class="t-num">05</span>, <span class="t-num">5.6776e</span><span class="t-op">-</span><span class="t-num">05</span>, <span class="t-num">4.7559e</span><span class="t-op">-</span><span class="t-num">06</span>])</code></pre></div>
 <p>The goal of training an LLM is to maximize the likelihood of the correct token, which involves increasing its probability relative to other tokens. This way, we ensure the LLM consistently picks the target token—essentially the next word in the sentence— as the next token it generates.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0106.png" alt="Figure 5.7 Calculating the loss involves several steps. Steps 1 to 3, which we have already completed, calculate the tok" loading="lazy" width="601" height="204"><figcaption>Figure 5.7 Calculating the loss involves several steps. Steps 1 to 3, which we have already  completed, calculate the token probabilities corresponding to the target tensors. These  probabilities are then transformed via a logarithm and averaged in steps 4 to 6.</figcaption></figure>
 <h3 id="backpropagation">Backpropagation</h3>
-<div class="plainbox"><p>How do we maximize the softmax probability values corresponding to the target</p><p>tokens? The big picture is that we update the model weights so that the model outputs</p><p>higher values for the respective token IDs we want to generate. The weight update is</p><p>done via a process called <em>backpropagation</em>, a standard technique for training deep</p><p>neural networks (see sections A.3 to A.7 in appendix A for more details about back-</p><p>propagation and model training).</p><p>Backpropagation requires a loss function, which calculates the difference between</p><p>the model’s predicted output (here, the probabilities corresponding to the target</p><p>token IDs) and the actual desired output. This loss function measures how far off the</p><p>model’s predictions are from the target values.</p></div>
+<div class="plainbox"><p>How do we maximize the softmax probability values corresponding to the target tokens? The big picture is that we update the model weights so that the model outputs higher values for the respective token IDs we want to generate. The weight update is done via a process called <em>backpropagation</em>, a standard technique for training deep neural networks (see sections A.3 to A.7 in appendix A for more details about backpropagation and model training).</p>
+<p>Backpropagation requires a loss function, which calculates the difference between the model’s predicted output (here, the probabilities corresponding to the target token IDs) and the actual desired output. This loss function measures how far off the model’s predictions are from the target values.</p></div>
 <p>Next, we will calculate the loss for the probability scores of the two example batches, <code>target_probas_1</code> and <code>target_probas_2</code>. The main steps are illustrated in figure 5.7. Since we already applied steps 1 to 3 to obtain <code>target_probas_1</code> and <code>target_</code> <code>probas_2</code>, we proceed with step 4, applying the <em>logarithm</em> to the probability scores:</p>
 <div class="codeblock"><pre><code>log_probas <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">log</span>(<span class="t-bi">torch</span>.<span class="t-fn">cat</span>((target_probas_1, target_probas_2)))
 <span class="t-bi">print</span>(log_probas)</code></pre></div>
@@ -156,9 +146,8 @@ Text <span class="t-num">2</span>: <span class="t-fn">tensor</span>([<span class
 <div class="codeblock"><pre><code><span class="t-op">=</span> [<span class="t-op">-</span><span class="t-num">9.5042</span>, <span class="t-op">-</span><span class="t-num">10.3796</span>, <span class="t-op">-</span><span class="t-num">11.3677</span>, ..., ]</code></pre></div>
 <p>This results in the following values:</p>
 <div class="codeblock"><pre><code><span class="t-fn">tensor</span>([ <span class="t-op">-</span><span class="t-num">9.5042</span>, <span class="t-op">-</span><span class="t-num">10.3796</span>, <span class="t-op">-</span><span class="t-num">11.3677</span>, <span class="t-op">-</span><span class="t-num">11.4798</span>, <span class="t-op">-</span><span class="t-num">9.7764</span>, <span class="t-op">-</span><span class="t-num">12.2561</span>])</code></pre></div>
-
 <p>Working with logarithms of probability scores is more manageable in mathematical optimization than handling the scores directly. This topic is outside the scope of this book, but I’ve detailed it further in a lecture, which can be found in appendix B.</p>
-<p> Next, we combine these log probabilities into a single score by computing the average (step 5 in figure 5.7):</p>
+<p>Next, we combine these log probabilities into a single score by computing the average (step 5 in figure 5.7):</p>
 <div class="codeblock"><pre><code>avg_log_probas <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">mean</span>(log_probas)
 <span class="t-bi">print</span>(avg_log_probas)</code></pre></div>
 <p>The resulting average log probability score is</p>
@@ -169,18 +158,18 @@ Text <span class="t-num">2</span>: <span class="t-fn">tensor</span>([<span class
 <p>This prints <code>tensor(10.7940)</code>. In deep learning, the term for turning this negative value, –10.7940, into 10.7940, is known as the <em>cross entropy </em>loss. PyTorch comes in handy here, as it already has a built-in <code>cross_entropy</code> function that takes care of all these six steps in figure 5.7 for us.</p>
 <h3 id="cross-entropy-loss">Cross entropy loss</h3>
 <aside class="detail-link"><span class="tag">数学推导详解</span>把 figure 5.7 的六步还原成一个公式、<b>困惑度 = 有效词表大小</b>、温度如何缩放概率比值，见 <a href="05a-pretraining-math.html"><b>5.1–5.3 交叉熵、困惑度与采样</b></a>。全部推导页的索引见 <a href="b-math-detail.html">数学推导详解</a>。</aside>
-<div class="plainbox"><p>At its core, the cross entropy loss is a popular measure in machine learning and deep</p><p>learning that measures the difference between two probability distributions—typi-</p><p>cally, the true distribution of labels (here, tokens in a dataset) and the predicted dis-</p><p>tribution from a model (for instance, the token probabilities generated by an LLM). </p><p>In the context of machine learning and specifically in frameworks like PyTorch, the</p></div>
+<div class="plainbox"><p>At its core, the cross entropy loss is a popular measure in machine learning and deep learning that measures the difference between two probability distributions—typically, the true distribution of labels (here, tokens in a dataset) and the predicted distribution from a model (for instance, the token probabilities generated by an LLM).</p>
+<p>In the context of machine learning and specifically in frameworks like PyTorch, the</p></div>
 <p><code>cross_entropy</code> function computes this measure for discrete outcomes, which is</p>
-<div class="plainbox"><p>similar to the negative average log probability of the target tokens given the model’s</p><p>generated token probabilities, making the terms “cross entropy” and “negative aver-</p><p>age log probability” related and often used interchangeably in practice.</p></div>
+<div class="plainbox"><p>similar to the negative average log probability of the target tokens given the model’s generated token probabilities, making the terms “cross entropy” and “negative average log probability” related and often used interchangeably in practice.</p></div>
 <p>Before we apply the <code>cross_entropy</code> function, let’s briefly recall the shape of the logits and target tensors:</p>
 <div class="codeblock"><pre><code><span class="t-bi">print</span>(<span class="t-str">"Logits shape:"</span>, logits.shape)
 <span class="t-bi">print</span>(<span class="t-str">"Targets shape:"</span>, targets.shape)</code></pre></div>
-
 <p>The resulting shapes are</p>
 <div class="codeblock"><pre><code>Logits shape: <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">3</span>, <span class="t-num">50257</span>])
 Targets shape: <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">3</span>])</code></pre></div>
 <p>As we can see, the <code>logits</code> tensor has three dimensions: batch size, number of tokens, and vocabulary size. The <code>targets</code> tensor has two dimensions: batch size and number of tokens.</p>
-<p> For the <code>cross_entropy</code> loss function in PyTorch, we want to flatten these tensors by combining them over the batch dimension:</p>
+<p>For the <code>cross_entropy</code> loss function in PyTorch, we want to flatten these tensors by combining them over the batch dimension:</p>
 <div class="codeblock"><pre><code>logits_flat <span class="t-op">=</span> logits.<span class="t-fn">flatten</span>(<span class="t-num">0</span>, <span class="t-num">1</span>)
 targets_flat <span class="t-op">=</span> targets.<span class="t-fn">flatten</span>()
 <span class="t-bi">print</span>(<span class="t-str">"Flattened logits:"</span>, logits_flat.shape)
@@ -189,26 +178,29 @@ targets_flat <span class="t-op">=</span> targets.<span class="t-fn">flatten</spa
 <div class="codeblock"><pre><code>Flattened logits: <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">6</span>, <span class="t-num">50257</span>])
 Flattened targets: <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">6</span>])</code></pre></div>
 <p>Remember that the <code>targets</code> are the token IDs we want the LLM to generate, and the <code>logits</code> contain the unscaled model outputs before they enter the <code>softmax</code> function to obtain the probability scores.</p>
-<p> Previously, we applied the <code>softmax</code> function, selected the probability scores corresponding to the target IDs, and computed the negative average log probabilities. PyTorch’s <code>cross_entropy</code> function will take care of all these steps for us:</p>
+<p>Previously, we applied the <code>softmax</code> function, selected the probability scores corresponding to the target IDs, and computed the negative average log probabilities. PyTorch’s <code>cross_entropy</code> function will take care of all these steps for us:</p>
 <div class="codeblock"><pre><code>loss <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-bi">nn</span>.functional.<span class="t-fn">cross_entropy</span>(logits_flat, targets_flat)
 <span class="t-bi">print</span>(loss)</code></pre></div>
 <p>The resulting loss is the same that we obtained previously when applying the individual steps in figure 5.7 manually:</p>
 <div class="codeblock"><pre><code><span class="t-fn">tensor</span>(<span class="t-num">10.7940</span>)</code></pre></div>
 <h3 id="perplexity">Perplexity</h3>
-<div class="plainbox"><p><em>Perplexity</em> is a measure often used alongside cross entropy loss to evaluate the per-</p><p>formance of models in tasks like language modeling. It can provide a more interpre-</p><p>table way to understand the uncertainty of a model in predicting the next token in a</p><p>sequence. </p><p>Perplexity measures how well the probability distribution predicted by the model</p><p>matches the actual distribution of the words in the dataset. Similar to the loss, a lower</p><p>perplexity indicates that the model predictions are closer to the actual distribution.</p></div>
-
+<div class="plainbox"><p><em>Perplexity</em> is a measure often used alongside cross entropy loss to evaluate the performance of models in tasks like language modeling. It can provide a more interpretable way to understand the uncertainty of a model in predicting the next token in a sequence.</p>
+<p>Perplexity measures how well the probability distribution predicted by the model matches the actual distribution of the words in the dataset. Similar to the loss, a lower perplexity indicates that the model predictions are closer to the actual distribution.</p></div>
 <figure class="fig"><img src="../assets/img/bllm-fig-0107.png" alt="Figure 5.8 Having completed steps 1 and 2, including computing the cross entropy loss, we can now apply this loss comput" loading="lazy" width="1076" height="542"><figcaption>Figure 5.8 Having completed steps 1 and 2, including computing the cross entropy loss, we can now apply this  loss computation to the entire text dataset that we will use for model training.</figcaption></figure>
-<div class="plainbox"><p><strong><em>(continued)</em></strong></p><p>Perplexity can be calculated as <code>perplexity</code> <code>=</code> <code>torch.exp(loss)</code>, which returns</p></div>
-<p><code>tensor(48725.8203)</code> when applied to the previously calculated loss. </p>
-<div class="plainbox"><p>Perplexity is often considered more interpretable than the raw loss value because it sig-</p><p>nifies the effective vocabulary size about which the model is uncertain at each step. In</p><p>the given example, this would translate to the model being unsure about which among</p><p>48,725 tokens in the vocabulary to generate as the next token.</p></div>
+<div class="plainbox"><p><strong><em>(continued)</em></strong></p>
+<p>Perplexity can be calculated as <code>perplexity</code> <code>=</code> <code>torch.exp(loss)</code>, which returns</p></div>
+<p><code>tensor(48725.8203)</code> when applied to the previously calculated loss.</p>
+<div class="plainbox"><p>Perplexity is often considered more interpretable than the raw loss value because it signifies the effective vocabulary size about which the model is uncertain at each step. In the given example, this would translate to the model being unsure about which among</p>
+<p>48,725 tokens in the vocabulary to generate as the next token.</p></div>
 <p>We have now calculated the loss for two small text inputs for illustration purposes. Next, we will apply the loss computation to the entire training and validation sets.</p>
 <h3 id="calculating-the-training-and-validation-set-losses">5.1.3 Calculating the training and validation set losses</h3>
 <p>We must first prepare the training and validation datasets that we will use to train the LLM. Then, as highlighted in figure 5.8, we will calculate the cross entropy for the training and validation sets, which is an important component of the model training process.</p>
-<p>To compute the loss on the training and validation datasets, we use a very small text dataset, the “The Verdict” short story by Edith Wharton, which we have already worked with in chapter 2. By selecting a text from the public domain, we circumvent any concerns related to usage rights. Additionally, using such a small dataset allows for the execution of code examples on a standard laptop computer in a matter of minutes, even without a high-end GPU, which is particularly advantageous for educational purposes. </p>
-
+<p>To compute the loss on the training and validation datasets, we use a very small text dataset, the “The Verdict” short story by Edith Wharton, which we have already worked with in chapter 2. By selecting a text from the public domain, we circumvent any concerns related to usage rights. Additionally, using such a small dataset allows for the execution of code examples on a standard laptop computer in a matter of minutes, even without a high-end GPU, which is particularly advantageous for educational purposes.</p>
 <aside class="callout note"><p class="lab">NOTE</p><p>Interested readers can also use the supplementary code for this book to prepare a larger-scale dataset consisting of more than 60,000 public domain books from Project Gutenberg and train an LLM on these (see appendix D for details).</p></aside>
 <h3 id="the-cost-of-pretraining-llms">The cost of pretraining LLMs </h3>
-<div class="plainbox"><p>To put the scale of our project into perspective, consider the training of the 7 billion</p><p>parameter Llama 2 model, a relatively popular openly available LLM. This model</p><p>required 184,320 GPU hours on expensive A100 GPUs, processing 2 trillion tokens.</p><p>At the time of writing, running an 8 × A100 cloud server on AWS costs around $30</p><p>per hour. A rough estimate puts the total training cost of such an LLM at around</p><p>$690,000 (calculated as 184,320 hours divided by 8, then multiplied by $30).</p></div>
+<div class="plainbox"><p>To put the scale of our project into perspective, consider the training of the 7 billion parameter Llama 2 model, a relatively popular openly available LLM. This model required 184,320 GPU hours on expensive A100 GPUs, processing 2 trillion tokens.</p>
+<p>At the time of writing, running an 8 × A100 cloud server on AWS costs around $30 per hour. A rough estimate puts the total training cost of such an LLM at around</p>
+<p>$690,000 (calculated as 184,320 hours divided by 8, then multiplied by $30).</p></div>
 <p>The following code loads the “The Verdict” short story:</p>
 <div class="codeblock"><pre><code>file_path <span class="t-op">=</span> <span class="t-str">"the-verdict.txt"</span>
 <span class="t-kw">with</span> <span class="t-bi">open</span>(file_path, <span class="t-str">"r"</span>, encoding<span class="t-op">=</span><span class="t-str">"utf-8"</span>) <span class="t-kw">as</span> file:
@@ -221,10 +213,8 @@ total_tokens <span class="t-op">=</span> <span class="t-bi">len</span>(tokenizer
 <p>The output is</p>
 <div class="codeblock"><pre><code>Characters: <span class="t-num">20479</span>
 Tokens: <span class="t-num">5145</span></code></pre></div>
-<p>With just 5,145 tokens, the text might seem too small to train an LLM, but as mentioned earlier, it’s for educational purposes so that we can run the code in minutes instead of weeks. Plus, later we will load pretrained weights from OpenAI into our</p>
-<p><code>GPTModel</code> code.</p>
-<p> Next, we divide the dataset into a training and a validation set and use the data loaders from chapter 2 to prepare the batches for LLM training. This process is visualized in figure 5.9. Due to spatial constraints, we use a <code>max_length=6</code>. However, for the actual data loaders, we set the <code>max_length</code> equal to the 256-token context length that the LLM supports so that the LLM sees longer texts during training.</p>
-
+<p>With just 5,145 tokens, the text might seem too small to train an LLM, but as mentioned earlier, it’s for educational purposes so that we can run the code in minutes instead of weeks. Plus, later we will load pretrained weights from OpenAI into our <code>GPTModel</code> code.</p>
+<p>Next, we divide the dataset into a training and a validation set and use the data loaders from chapter 2 to prepare the batches for LLM training. This process is visualized in figure 5.9. Due to spatial constraints, we use a <code>max_length=6</code>. However, for the actual data loaders, we set the <code>max_length</code> equal to the 256-token context length that the LLM supports so that the LLM sees longer texts during training.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0108.png" alt="Figure 5.9 When preparing the data loaders, we split the input text into training and validation set portions. Then we t" loading="lazy" width="1076" height="884"><figcaption>Figure 5.9 When preparing the data loaders, we split the input text into training and validation set portions. Then  we tokenize the text (only shown for the training set portion for simplicity) and divide the tokenized text into  chunks of a user-specified length (here, 6). Finally, we shuffle the rows and organize the chunked text into batches  (here, batch size 2), which we can use for model training.</figcaption></figure>
 <aside class="callout note"><p class="lab">NOTE</p><p>We are training the model with training data presented in similarly sized chunks for simplicity and efficiency. However, in practice, it can also be beneficial to train an LLM with variable-length inputs to help the LLM to better generalize across different types of inputs when it is being used.</p></aside>
 <p>To implement the data splitting and loading, we first define a <code>train_ratio</code> to use 90% of the data for training and the remaining 10% as validation data for model evaluation during training:</p>
@@ -232,7 +222,6 @@ Tokens: <span class="t-num">5145</span></code></pre></div>
 split_idx <span class="t-op">=</span> <span class="t-bi">int</span>(train_ratio <span class="t-op">*</span> <span class="t-bi">len</span>(text_data))
 train_data <span class="t-op">=</span> text_data[:split_idx]
 val_data <span class="t-op">=</span> text_data[split_idx:]</code></pre></div>
-
 <p>Using the <code>train_data</code> and <code>val_data</code> subsets, we can now create the respective data loader reusing the <code>create_dataloader_v1</code> code from chapter 2:</p>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> chapter02 <span class="t-kw">import</span> create_dataloader_v1
 <span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)
@@ -255,7 +244,7 @@ val_loader <span class="t-op">=</span> <span class="t-fn">create_dataloader_v1</
  num_workers<span class="t-op">=</span><span class="t-num">0</span>
 )</code></pre></div>
 <p>We used a relatively small batch size to reduce the computational resource demand because we were working with a very small dataset. In practice, training LLMs with batch sizes of 1,024 or larger is not uncommon.</p>
-<p> As an optional check, we can iterate through the data loaders to ensure that they were created correctly:</p>
+<p>As an optional check, we can iterate through the data loaders to ensure that they were created correctly:</p>
 <div class="codeblock"><pre><code><span class="t-bi">print</span>(<span class="t-str">"Train loader:"</span>)
 <span class="t-kw">for</span> x, y <span class="t-kw">in</span> train_loader:
  <span class="t-bi">print</span>(x.shape, y.shape)
@@ -273,14 +262,13 @@ val_loader <span class="t-op">=</span> <span class="t-fn">create_dataloader_v1</
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>])
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>])
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>])</code></pre></div>
-
 <p class="listing-title"><span class="no">Listing 5.2</span><span class="tl">Function to compute the training and validation loss</span></p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0109.png" alt="" loading="lazy" width="295" height="132"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0110.png" alt="" loading="lazy" width="186" height="91"></figure>
 <div class="codeblock"><pre><code>Validation loader:
 <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>]) <span class="t-bi">torch</span>.<span class="t-fn">Size</span>([<span class="t-num">2</span>, <span class="t-num">256</span>])</code></pre></div>
 <p>Based on the preceding code output, we have nine training set batches with two samples and 256 tokens each. Since we allocated only 10% of the data for validation, there is only one validation batch consisting of two input examples. As expected, the input data (<code>x</code>) and target data (<code>y</code>) have the same shape (the batch size times the number of tokens in each batch) since the targets are the inputs shifted by one position, as discussed in chapter 2.</p>
-<p> Next, we implement a utility function to calculate the cross entropy loss of a given batch returned via the training and validation loader:</p>
+<p>Next, we implement a utility function to calculate the cross entropy loss of a given batch returned via the training and validation loader:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>The transfer to a given device allows us to transfer the data to a GPU.</li></ul></details><pre><code><span class="t-kw">def</span> <span class="t-fn">calc_loss_batch</span>(input_batch, target_batch, model, device):
  input_batch <span class="t-op">=</span> input_batch.<span class="t-fn">to</span>(device)
  target_batch <span class="t-op">=</span> target_batch.<span class="t-fn">to</span>(device)
@@ -307,11 +295,9 @@ val_loader <span class="t-op">=</span> <span class="t-fn">create_dataloader_v1</
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 4 条</summary><ul><li>Sums loss loader if num_batches</li><li>for each exceeds the number</li><li>batch of batches in the data loader</li><li>Averages the loss over all batches</li></ul></details><pre><code> <span class="t-kw">else</span>:
  <span class="t-kw">break</span>
  <span class="t-kw">return</span> total_loss <span class="t-op">/</span> num_batches</code></pre></div>
-<p>By default, the <code>calc_loss_loader</code> function iterates over all batches in a given data loader, accumulates the loss in the <code>total_loss</code> variable, and then computes and</p>
-
+<p>By default, the <code>calc_loss_loader</code> function iterates over all batches in a given data loader, accumulates the loss in the <code>total_loss</code> variable, and then computes and averages the loss over the total number of batches. Alternatively, we can specify a smaller number of batches via <code>num_batches</code> to speed up the evaluation during model training.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0111.png" alt="Figure 5.10 We have recapped the text generation process (step 1) and implemented basic model evaluation techniques (ste" loading="lazy" width="944" height="424"><figcaption>Figure 5.10 We have recapped the text generation process (step 1) and implemented basic model  evaluation techniques (step 2) to compute the training and validation set losses (step 3). Next, we  will go to the training functions and pretrain the LLM (step 4).</figcaption></figure>
-<p>averages the loss over the total number of batches. Alternatively, we can specify a smaller number of batches via <code>num_batches</code> to speed up the evaluation during model training.</p>
-<p> Let’s now see this <code>calc_loss_loader</code> function in action, applying it to the training and validation set loaders:</p>
+<p>Let’s now see this <code>calc_loss_loader</code> function in action, applying it to the training and validation set loaders:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 5 条</summary><ul><li>If you have a machine with a CUDA-supported GPU, the LLM Disables gradient tracking</li><li>will train on the GPU without for efficiency because we</li><li>making any changes to the code. are not training yet</li><li>we ensure the data is loaded ontoVia the “device” setting,</li><li>the same device as the LLM model.</li></ul></details><pre><code>device <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">device</span>(<span class="t-str">"cuda"</span> <span class="t-kw">if</span> <span class="t-bi">torch</span>.cuda.<span class="t-fn">is_available</span>() <span class="t-kw">else</span> <span class="t-str">"cpu"</span>)
 model.<span class="t-fn">to</span>(device)
 <span class="t-kw">with</span> <span class="t-bi">torch</span>.<span class="t-fn">no_grad</span>():
@@ -323,21 +309,18 @@ model.<span class="t-fn">to</span>(device)
 <div class="codeblock"><pre><code>Training loss: <span class="t-num">10.98758347829183</span>
 Validation loss: <span class="t-num">10.98110580444336</span></code></pre></div>
 <p>The loss values are relatively high because the model has not yet been trained. For comparison, the loss approaches 0 if the model learns to generate the next tokens as they appear in the training and validation sets.</p>
-<p> Now that we have a way to measure the quality of the generated text, we will train the LLM to reduce this loss so that it becomes better at generating text, as illustrated in figure 5.10.</p>
-
+<p>Now that we have a way to measure the quality of the generated text, we will train the LLM to reduce this loss so that it becomes better at generating text, as illustrated in figure 5.10.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0112.png" alt="" loading="lazy" width="720" height="877"></figure>
 <p>Next, we will focus on pretraining the LLM. After model training, we will implement alternative text generation strategies and save and load pretrained model weights.</p>
 <h2 id="training-an-llm">5.2 Training an LLM</h2>
-<p>It is finally time to implement the code for pretraining the LLM, our <code>GPTModel</code>. For this, we focus on a straightforward training loop to keep the code concise and readable. </p>
+<p>It is finally time to implement the code for pretraining the LLM, our <code>GPTModel</code>. For this, we focus on a straightforward training loop to keep the code concise and readable.</p>
 <aside class="callout note"><p class="lab">NOTE</p><p>Interested readers can learn about more advanced techniques, includ-</p></aside>
 <p>ing <em>learning rate warmup</em>, <em>cosine annealing</em>, and <em>gradient clipping</em>, in appendix D.</p>
-<p class="caption">Figure 5.11 A typical training loop for training deep neural networks in  PyTorch consists of numerous steps, iterating over the batches in the training  set for several epochs. In each loop, we calculate the loss for each training  set batch to determine loss gradients, which we use to update the model  weights so that the training set loss is minimized.</p>
-<p>The flowchart in figure 5.11 depicts a typical PyTorch neural network training workflow, which we use for training an LLM. It outlines eight steps, starting with iterating over each epoch, processing batches, resetting gradients, calculating the loss and new</p>
-
-<p class="listing-title"><span class="no">Listing 5.3</span><span class="tl">The main function for pretraining LLMs</span></p>
+<p class="caption">Figure 5.11 A typical training loop for training deep neural networks in PyTorch consists of numerous steps, iterating over the batches in the training set for several epochs. In each loop, we calculate the loss for each training set batch to determine loss gradients, which we use to update the model weights so that the training set loss is minimized.</p>
+<p>The flowchart in figure 5.11 depicts a typical PyTorch neural network training workflow, which we use for training an LLM. It outlines eight steps, starting with iterating over each epoch, processing batches, resetting gradients, calculating the loss and new gradients, and updating weights and concluding with monitoring steps like printing losses and generating text samples.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0113.png" alt="" loading="lazy" width="466" height="358"></figure>
 <figure class="fig"><img src="../assets/img/bllm-fig-0114.png" alt="" loading="lazy" width="54" height="38"></figure>
-<p>gradients, and updating weights and concluding with monitoring steps like printing losses and generating text samples. </p>
+<p class="listing-title"><span class="no">Listing 5.3</span><span class="tl">The main function for pretraining LLMs</span></p>
 <aside class="callout note"><p class="lab">NOTE</p><p>If you are relatively new to training deep neural networks with PyTorch and any of these steps are unfamiliar, consider reading sections A.5 to A.8 in appendix A.</p></aside>
 <p>We can implement this training flow via the <code>train_model_simple</code> function in code.</p>
 <div class="codeblock"><pre><code><span class="t-kw">def</span> <span class="t-fn">train_model_simple</span>(model, train_loader, val_loader,
@@ -369,11 +352,8 @@ Validation loss: <span class="t-num">10.98110580444336</span></code></pre></div>
  model, tokenizer, device, start_context
  )
  <span class="t-kw">return</span> train_losses, val_losses, track_tokens_seen</code></pre></div>
-<p>Note that the <code>train_model_simple</code> function we just created uses two functions we</p>
-<p>have not defined yet: <code>evaluate_model</code> and <code>generate_and_print_sample</code>. </p>
-<p> The <code>evaluate_model</code> function corresponds to step 7 in figure 5.11. It prints the training and validation set losses after each model update so we can evaluate whether the training improves the model. More specifically, the <code>evaluate_model</code> function calculates the loss over the training and validation set while ensuring the model is in eval-</p>
-
-<p>over the training and validation sets:</p>
+<p>Note that the <code>train_model_simple</code> function we just created uses two functions we have not defined yet: <code>evaluate_model</code> and <code>generate_and_print_sample</code>.</p>
+<p>The <code>evaluate_model</code> function corresponds to step 7 in figure 5.11. It prints the training and validation set losses after each model update so we can evaluate whether the training improves the model. More specifically, the <code>evaluate_model</code> function calculates the loss over the training and validation set while ensuring the model is in evalover the training and validation sets:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 4 条</summary><ul><li>Disables gradient tracking, which is not</li><li>Dropout is disabled during required during evaluation, to reduce</li><li>evaluation for stable, the computational overhead</li><li>reproducible results.</li></ul></details><pre><code><span class="t-kw">def</span> <span class="t-fn">evaluate_model</span>(model, train_loader, val_loader, device, eval_iter):
  model.<span class="t-fn">eval</span>()
  <span class="t-kw">with</span> <span class="t-bi">torch</span>.<span class="t-fn">no_grad</span>():
@@ -400,9 +380,8 @@ Validation loss: <span class="t-num">10.98110580444336</span></code></pre></div>
  model.<span class="t-fn">train</span>()</code></pre></div>
 <p>While the <code>evaluate_model</code> function gives us a numeric estimate of the model’s training progress, this <code>generate_and_print_sample</code> text function provides a concrete text example generated by the model to judge its capabilities during training.</p>
 <h3 id="adamw">AdamW </h3>
-<div class="plainbox"><p><em>Adam</em> optimizers are a popular choice for training deep neural networks. However, in</p><p>our training loop, we opt for the <em>AdamW</em> optimizer. AdamW is a variant of Adam that</p><p>improves the weight decay approach, which aims to minimize model complexity and</p><p>prevent overfitting by penalizing larger weights. This adjustment allows AdamW to</p><p>achieve more effective regularization and better generalization; thus, AdamW is fre-</p><p>quently used in the training of LLMs.</p></div>
-
-<p>Let’s see this all in action by training a <code>GPTModel</code> instance for 10 epochs using an <code>AdamW</code> optimizer and the <code>train_model_simple</code> function we defined earlier: </p>
+<div class="plainbox"><p><em>Adam</em> optimizers are a popular choice for training deep neural networks. However, in our training loop, we opt for the <em>AdamW</em> optimizer. AdamW is a variant of Adam that improves the weight decay approach, which aims to minimize model complexity and prevent overfitting by penalizing larger weights. This adjustment allows AdamW to achieve more effective regularization and better generalization; thus, AdamW is frequently used in the training of LLMs.</p></div>
+<p>Let’s see this all in action by training a <code>GPTModel</code> instance for 10 epochs using an <code>AdamW</code> optimizer and the <code>train_model_simple</code> function we defined earlier:</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 1 条</summary><ul><li>The .parameters() method returns all trainable weight parameters of the model.</li></ul></details><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)
 model <span class="t-op">=</span> <span class="t-fn">GPTModel</span>(GPT_CONFIG_124M)
 model.<span class="t-fn">to</span>(device)
@@ -433,10 +412,9 @@ Ep <span class="t-num">10</span> (Step <span class="t-num">000085</span>): Train
 Every effort moves you know,<span class="t-str">" was one of the axioms he laid down across the</span>
 Sevres <span class="t-kw">and</span> silver of an exquisitely appointed luncheon<span class="t-op">-</span>table, when, on a
 later day, I had again run over <span class="t-kw">from</span> Monte Carlo; <span class="t-kw">and</span> Mrs. Gis</code></pre></div>
-<p>As we can see, the training loss improves drastically, starting with a value of 9.781 and converging to 0.391. The language skills of the model have improved quite a lot. In the beginning, the model is only able to append commas to the start context (<code>Every</code> <code>effort</code> <code>moves</code> <code>you,,,,,,,,,,,,</code>) or repeat the word <code>and</code>. At the end of the training, it can generate grammatically correct text. </p>
-<p> Similar to the training set loss, we can see that the validation loss starts high (9.933) and decreases during the training. However, it never becomes as small as the training set loss and remains at 6.452 after the 10th epoch.</p>
-<p> Before discussing the validation loss in more detail, let’s create a simple plot that shows the training and validation set losses side by side:</p>
-
+<p>As we can see, the training loss improves drastically, starting with a value of 9.781 and converging to 0.391. The language skills of the model have improved quite a lot. In the beginning, the model is only able to append commas to the start context (<code>Every</code> <code>effort</code> <code>moves</code> <code>you,,,,,,,,,,,,</code>) or repeat the word <code>and</code>. At the end of the training, it can generate grammatically correct text.</p>
+<p>Similar to the training set loss, we can see that the validation loss starts high (9.933) and decreases during the training. However, it never becomes as small as the training set loss and remains at 6.452 after the 10th epoch.</p>
+<p>Before discussing the validation loss in more detail, let’s create a simple plot that shows the training and validation set losses side by side:</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0115.png" alt="Figure 5.12 At the beginning of the training, both the training and validation set losses sharply decrease, which is a s" loading="lazy" width="638" height="447"><figcaption>Figure 5.12 At the beginning of the training, both the training and validation  set losses sharply decrease, which is a sign that the model is learning. However,  the training set loss continues to decrease past the second epoch, whereas the  validation loss stagnates. This is a sign that the model is still learning, but it’s  overfitting to the training set past epoch 2.</figcaption></figure>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 2 条</summary><ul><li>Creates a second x-axis that shares the same y-axis</li><li>Invisible plot for aligning ticks</li></ul></details><pre><code><span class="t-kw">import</span> matplotlib.pyplot <span class="t-kw">as</span> plt
 <span class="t-kw">from</span> matplotlib.ticker <span class="t-kw">import</span> MaxNLocator
@@ -457,19 +435,17 @@ later day, I had again run over <span class="t-kw">from</span> Monte Carlo; <spa
  plt.<span class="t-fn">show</span>()
 epochs_tensor <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">linspace</span>(<span class="t-num">0</span>, num_epochs, <span class="t-bi">len</span>(train_losses))
 <span class="t-fn">plot_losses</span>(epochs_tensor, tokens_seen, train_losses, val_losses)</code></pre></div>
-<p>The resulting training and validation loss plot is shown in figure 5.12. As we can see, both the training and validation losses start to improve for the first epoch. However, the losses start to diverge past the second epoch. This divergence and the fact that the validation loss is much larger than the training loss indicate that the model is overfitting to the training data. We can confirm that the model memorizes the training data verbatim by searching for the generated text snippets, such as <code>quite</code> <code>insensible</code> <code>to</code> <code>the</code> <code>irony</code> in the “The Verdict” text file. </p>
-
+<p>The resulting training and validation loss plot is shown in figure 5.12. As we can see, both the training and validation losses start to improve for the first epoch. However, the losses start to diverge past the second epoch. This divergence and the fact that the validation loss is much larger than the training loss indicate that the model is overfitting to the training data. We can confirm that the model memorizes the training data verbatim by searching for the generated text snippets, such as <code>quite</code> <code>insensible</code> <code>to</code> <code>the</code> <code>irony</code> in the “The Verdict” text file.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0116.png" alt="Figure 5.13 Our model can generate coherent text after implementing the training function. However, it often memorizes p" loading="lazy" width="944" height="428"><figcaption>Figure 5.13 Our model can generate coherent text after implementing the training function.  However, it often memorizes passages from the training set verbatim. Next, we will discuss  strategies to generate more diverse output texts.</figcaption></figure>
-<p>This memorization is expected since we are working with a very, very small training dataset and training the model for multiple epochs. Usually, it’s common to train a model on a much larger dataset for only one epoch. </p>
-<aside class="callout note"><p class="lab">NOTE</p><p>As mentioned earlier, interested readers can try to train the model on 60,000 public domain books from Project Gutenberg, where this overfitting does not occur; see appendix B for details. </p></aside>
+<p>This memorization is expected since we are working with a very, very small training dataset and training the model for multiple epochs. Usually, it’s common to train a model on a much larger dataset for only one epoch.</p>
+<aside class="callout note"><p class="lab">NOTE</p><p>As mentioned earlier, interested readers can try to train the model on 60,000 public domain books from Project Gutenberg, where this overfitting does not occur; see appendix B for details.</p></aside>
 <p>As illustrated in figure 5.13, we have completed four of our objectives for this chaper. Next, we will cover text generation strategies for LLMs to reduce training data memorization and increase the originality of the LLM-generated text before we cover weight loading and saving and loading pretrained weights from OpenAI’s GPT model.</p>
 <h2 id="decoding-strategies-to-control-randomness">5.3 Decoding strategies to control randomness</h2>
 <p>Let’s look at text generation strategies (also called decoding strategies) to generate more original text. First, we will briefly revisit the <code>generate_text_simple</code> function that we used inside <code>generate_and_print_sample</code> earlier. Then we will cover two techniques, <em>temperature scaling</em> and <em>top-k sampling</em>, to improve this function.</p>
-<p> We begin by transferring the model back from the GPU to the CPU since inference with a relatively small model does not require a GPU. Also, after training, we put the model into evaluation mode to turn off random components such as dropout:</p>
+<p>We begin by transferring the model back from the GPU to the CPU since inference with a relatively small model does not require a GPU. Also, after training, we put the model into evaluation mode to turn off random components such as dropout:</p>
 <div class="codeblock"><pre><code>model.<span class="t-fn">to</span>(<span class="t-str">"cpu"</span>)
 model.<span class="t-fn">eval</span>()</code></pre></div>
 <p>Next, we plug the <code>GPTModel</code> instance (<code>model</code>) into the <code>generate_text_simple</code> function, which uses the LLM to generate one token at a time:</p>
-
 <div class="codeblock"><pre><code>tokenizer <span class="t-op">=</span> <span class="t-bi">tiktoken</span>.<span class="t-fn">get_encoding</span>(<span class="t-str">"gpt2"</span>)
 token_ids <span class="t-op">=</span> <span class="t-fn">generate_text_simple</span>(
  model<span class="t-op">=</span>model,
@@ -486,7 +462,7 @@ Sevres <span class="t-kw">and</span> silver of an exquisitely appointed lun</cod
 <div class="codeblock"><pre><code>effort moves you).</code></pre></div>
 <h3 id="temperature-scaling">5.3.1 Temperature scaling</h3>
 <p>Let’s now look at temperature scaling, a technique that adds a probabilistic selection process to the next-token generation task. Previously, inside the <code>generate_text_simple</code> function, we always sampled the token with the highest probability as the next token using <code>torch.argmax</code>, also known as <em>greedy decoding</em>. To generate text with more variety, we can replace <code>argmax</code> with a function that samples from a probability distribution (here, the probability scores the LLM generates for each vocabulary entry at each token generation step).</p>
-<p> To illustrate the probabilistic sampling with a concrete example, let’s briefly discuss the next-token generation process using a very small vocabulary for illustration purposes:</p>
+<p>To illustrate the probabilistic sampling with a concrete example, let’s briefly discuss the next-token generation process using a very small vocabulary for illustration purposes:</p>
 <div class="codeblock"><pre><code>vocab <span class="t-op">=</span> {
  <span class="t-str">"closer"</span>: <span class="t-num">0</span>,
  <span class="t-str">"every"</span>: <span class="t-num">1</span>,
@@ -499,7 +475,6 @@ Sevres <span class="t-kw">and</span> silver of an exquisitely appointed lun</cod
  <span class="t-str">"you"</span>: <span class="t-num">8</span>,
 }
 inverse_vocab <span class="t-op">=</span> {v: k <span class="t-kw">for</span> k, v <span class="t-kw">in</span> vocab.<span class="t-fn">items</span>()}</code></pre></div>
-
 <p>Next, assume the LLM is given the start context <code>"every</code> <code>effort</code> <code>moves</code> <code>you"</code> and generates the following next-token logits:</p>
 <div class="codeblock"><pre><code>next_token_logits <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">tensor</span>(
  [<span class="t-num">4.51</span>, <span class="t-num">0.89</span>, <span class="t-op">-</span><span class="t-num">1.90</span>, <span class="t-num">6.75</span>, <span class="t-num">1.63</span>, <span class="t-op">-</span><span class="t-num">1.62</span>, <span class="t-op">-</span><span class="t-num">1.89</span>, <span class="t-num">6.28</span>, <span class="t-num">1.79</span>]
@@ -508,8 +483,8 @@ inverse_vocab <span class="t-op">=</span> {v: k <span class="t-kw">for</span> k,
 <div class="codeblock"><pre><code>probas <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">softmax</span>(next_token_logits, dim<span class="t-op">=</span><span class="t-num">0</span>)
 next_token_id <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">argmax</span>(probas).<span class="t-fn">item</span>()
 <span class="t-bi">print</span>(inverse_vocab[next_token_id])</code></pre></div>
-<p>Since the largest logit value and, correspondingly, the largest softmax probability score are in the fourth position (index position 3 since Python uses 0 indexing), the generated word is <code>"forward"</code>. </p>
-<p> To implement a probabilistic sampling process, we can now replace <code>argmax</code> with the <code>multinomial</code> function in PyTorch:</p>
+<p>Since the largest logit value and, correspondingly, the largest softmax probability score are in the fourth position (index position 3 since Python uses 0 indexing), the generated word is <code>"forward"</code>.</p>
+<p>To implement a probabilistic sampling process, we can now replace <code>argmax</code> with the <code>multinomial</code> function in PyTorch:</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)
 next_token_id <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">multinomial</span>(probas, num_samples<span class="t-op">=</span><span class="t-num">1</span>).<span class="t-fn">item</span>()
 <span class="t-bi">print</span>(inverse_vocab[next_token_id])</code></pre></div>
@@ -531,12 +506,11 @@ next_token_id <span class="t-op">=</span> <span class="t-bi">torch</span>.<span 
 <span class="t-num">0</span> x moves
 <span class="t-num">0</span> x pizza
 <span class="t-num">343</span> x toward</code></pre></div>
-
 <p>As we can see, the word <code>forward</code> is sampled most of the time (582 out of 1,000 times), but other tokens such as <code>closer</code>, <code>inches</code>, and <code>toward</code> will also be sampled some of the time. This means that if we replaced the <code>argmax</code> function with the <code>multinomial</code> function inside the <code>generate_and_print_sample</code> function, the LLM would some-</p>
 <div class="codeblock"><pre><code>times generate texts such <span class="t-kw">as</span> every effort moves you toward, every effort moves
 you inches, <span class="t-kw">and</span> every effort moves you closer instead of every effort moves you
 forward.</code></pre></div>
-<p> We can further control the distribution and selection process via a concept called <em>temperature scaling.</em> Temperature scaling is just a fancy description for dividing the logits by a number greater than 0:</p>
+<p>We can further control the distribution and selection process via a concept called <em>temperature scaling.</em> Temperature scaling is just a fancy description for dividing the logits by a number greater than 0:</p>
 <div class="codeblock"><pre><code><span class="t-kw">def</span> <span class="t-fn">softmax_with_temperature</span>(logits, temperature):
  scaled_logits <span class="t-op">=</span> logits <span class="t-op">/</span> temperature
  <span class="t-kw">return</span> <span class="t-bi">torch</span>.<span class="t-fn">softmax</span>(scaled_logits, dim<span class="t-op">=</span><span class="t-num">0</span>)</code></pre></div>
@@ -557,17 +531,15 @@ ax.<span class="t-fn">legend</span>()
 plt.<span class="t-fn">tight_layout</span>()
 plt.<span class="t-fn">show</span>()</code></pre></div>
 <p>The resulting plot is shown in figure 5.14.</p>
-<p> A temperature of 1 divides the logits by 1 before passing them to the <code>softmax</code> function to compute the probability scores. In other words, using a temperature of 1 is the same as not using any temperature scaling. In this case, the tokens are selected with a probability equal to the original softmax probability scores via the <code>multinomial</code> sampling function in PyTorch. For example, for the temperature setting 1, the token corresponding to “forward” would be selected about 60% of the time, as we can see in figure 5.14.</p>
-
+<p>A temperature of 1 divides the logits by 1 before passing them to the <code>softmax</code> function to compute the probability scores. In other words, using a temperature of 1 is the same as not using any temperature scaling. In this case, the tokens are selected with a probability equal to the original softmax probability scores via the <code>multinomial</code> sampling function in PyTorch. For example, for the temperature setting 1, the token corresponding to “forward” would be selected about 60% of the time, as we can see in figure 5.14.</p>
 <figure class="fig"><img src="../assets/img/bllm-fig-0117.png" alt="Figure 5.14 A temperature of 1 represents the unscaled probability scores for each token in the vocabulary. Decreasing t" loading="lazy" width="638" height="441"><figcaption>Figure 5.14 A temperature of 1 represents the unscaled probability  scores for each token in the vocabulary. Decreasing the temperature to  0.1 sharpens the distribution, so the most likely token (here, “forward”)  will have an even higher probability score. Likewise, increasing the  temperature to 5 makes the distribution more uniform.</figcaption></figure>
 <p>Also, as we can see in figure 5.14, applying very small temperatures, such as 0.1, will result in sharper distributions such that the behavior of the <code>multinomial</code> function selects the most likely token (here, <code>"forward"</code>) almost 100% of the time, approaching the behavior of the <code>argmax</code> function. Likewise, a temperature of 5 results in a more uniform distribution where other tokens are selected more often. This can add more variety to the generated texts but also more often results in nonsensical text. For example, using the temperature of 5 results in texts such as <code>every</code> <code>effort</code> <code>moves</code> <code>you</code> <code>pizza</code> about 4% of the time.</p>
 <h3 id="exercise-5-1">Exercise 5.1</h3>
-<div class="plainbox"><p>Use the <code>print_sampled_tokens</code> function to print the sampling frequencies of the</p><p>softmax probabilities scaled with the temperatures shown in figure 5.14. How often</p><p>is the word <code>pizza</code> sampled in each case? Can you think of a faster and more accurate</p><p>way to determine how often the word <code>pizza</code> is sampled?</p></div>
+<div class="plainbox"><p>Use the <code>print_sampled_tokens</code> function to print the sampling frequencies of the softmax probabilities scaled with the temperatures shown in figure 5.14. How often is the word <code>pizza</code> sampled in each case? Can you think of a faster and more accurate way to determine how often the word <code>pizza</code> is sampled?</p></div>
 <h3 id="top-k-sampling">5.3.2 Top-k sampling</h3>
 <p>We’ve now implemented a probabilistic sampling approach coupled with temperature scaling to increase the diversity of the outputs. We saw that higher temperature values result in more uniformly distributed next-token probabilities, which result in more diverse outputs as it reduces the likelihood of the model repeatedly selecting the most probable token. This method allows for the exploring of less likely but potentially more interesting and creative paths in the generation process. However, one downside of this approach is that it sometimes leads to grammatically incorrect or completely nonsensical outputs such as <code>every</code> <code>effort</code> <code>moves</code> <code>you</code> <code>pizza</code>.</p>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0118.png" alt="Softmax" loading="lazy" width="959" height="228"><figcaption>Softmax</figcaption></figure>
-<p> <em>Top-k sampling</em>, when combined with probabilistic sampling and temperature scaling, can improve the text generation results. In top-k sampling, we can restrict the sampled tokens to the top-k most likely tokens and exclude all other tokens from the selection process by masking their probability scores, as illustrated in figure 5.15.</p>
+<p><em>Top-k sampling</em>, when combined with probabilistic sampling and temperature scaling, can improve the text generation results. In top-k sampling, we can restrict the sampled tokens to the top-k most likely tokens and exclude all other tokens from the selection process by masking their probability scores, as illustrated in figure 5.15.</p>
 <div class="codeblock"><pre><code><span class="t-str">"forward"</span><span class="t-str">"inches"</span>
 <span class="t-str">"closer"</span>
 <span class="t-str">"effort"</span>
@@ -586,20 +558,19 @@ plt.<span class="t-fn">show</span>()</code></pre></div>
 <p><code>-inf</code> mask</p>
 <div class="codeblock"><pre><code><span class="t-op">=</span> [ <span class="t-num">4.51</span>, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-num">6.75</span>, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-num">6.28</span>, <span class="t-op">-</span>inf ]<span class="t-num">4.51</span>,<span class="t-num">6.75</span>, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-num">6.28</span>, <span class="t-op">-</span>inf ]<span class="t-num">6.75</span>, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-op">-</span>inf, <span class="t-num">6.28</span>, <span class="t-op">-</span>inf ]</code></pre></div>
 <div class="codeblock"><pre><code><span class="t-op">=</span> [ <span class="t-num">0.06</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.57</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.36</span>, <span class="t-num">0.00</span> ]<span class="t-num">0.06</span>,, <span class="t-num">0.57</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.36</span>, <span class="t-num">0.00</span> ], <span class="t-num">0.57</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.00</span>, <span class="t-num">0.36</span>, <span class="t-num">0.00</span> ]</code></pre></div>
-<p class="caption">Figure 5.15 Using top-k sampling with k = 3, we focus on the three tokens associated with the highest logits  and mask out all other tokens with negative infinity (–inf) before applying the softmax function. This results  in a probability distribution with a probability value 0 assigned to all non-top-k tokens. (The numbers in this figure  are truncated to two digits after the decimal point to reduce visual clutter. The values in the “Softmax” row  should add up to 1.0.)</p>
+<p class="caption">Figure 5.15 Using top-k sampling with k = 3, we focus on the three tokens associated with the highest logits and mask out all other tokens with negative infinity (–inf) before applying the softmax function. This results in a probability distribution with a probability value 0 assigned to all non-top-k tokens. (The numbers in this figure are truncated to two digits after the decimal point to reduce visual clutter. The values in the “Softmax” row should add up to 1.0.)</p>
 <p>The top-k approach replaces all nonselected logits with negative infinity value (<code>-inf</code>), such that when computing the softmax values, the probability scores of the non-top-k tokens are 0, and the remaining probabilities sum up to 1. (Careful readers may remember this masking trick from the causal attention module we implemented in chapter 3, section 3.5.1.)</p>
-<p> In code, we can implement the top-k procedure in figure 5.15 as follows, starting with the selection of the tokens with the largest logit values:</p>
+<p>In code, we can implement the top-k procedure in figure 5.15 as follows, starting with the selection of the tokens with the largest logit values:</p>
 <div class="codeblock"><pre><code>top_k <span class="t-op">=</span> <span class="t-num">3</span>
 top_logits, top_pos <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">topk</span>(next_token_logits, top_k)
 <span class="t-bi">print</span>(<span class="t-str">"Top logits:"</span>, top_logits)
 <span class="t-bi">print</span>(<span class="t-str">"Top positions:"</span>, top_pos)</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0119.png" alt="" loading="lazy" width="540" height="181"></figure>
 <p class="listing-title"><span class="no">Listing 5.4</span><span class="tl">A modified text generation function with more diversity</span></p>
 <p>The logits values and token IDs of the top three tokens, in descending order, are</p>
 <div class="codeblock"><pre><code>Top logits: <span class="t-fn">tensor</span>([<span class="t-num">6.7500</span>, <span class="t-num">6.2800</span>, <span class="t-num">4.5100</span>])
 Top positions: <span class="t-fn">tensor</span>([<span class="t-num">3</span>, <span class="t-num">7</span>, <span class="t-num">0</span>])</code></pre></div>
-<p>Subsequently, we apply PyTorch’s <code>where</code> function to set the logit values of tokens that are below the lowest logit value within our top-three selection to negative infinity (<code>-inf</code>): </p>
+<p>Subsequently, we apply PyTorch’s <code>where</code> function to set the logit values of tokens that are below the lowest logit value within our top-three selection to negative infinity (<code>-inf</code>):</p>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 3 条</summary><ul><li>Identifies logits less than the minimum in the top 3</li><li>Assigns –inf to these lower logits</li><li>Retains the original logits for all other tokens</li></ul></details><pre><code>new_logits <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">where</span>(
  condition<span class="t-op">=</span>next_token_logits <span class="t-op">&lt;</span> top_logits[<span class="t-op">-</span><span class="t-num">1</span>],
  input<span class="t-op">=</span><span class="t-bi">torch</span>.<span class="t-fn">tensor</span>(<span class="t-bi">float</span>(<span class="t-str">'-inf'</span>)),
@@ -625,7 +596,6 @@ Top positions: <span class="t-fn">tensor</span>([<span class="t-num">3</span>, <
  <span class="t-kw">with</span> <span class="t-bi">torch</span>.<span class="t-fn">no_grad</span>():
  logits <span class="t-op">=</span> <span class="t-fn">model</span>(idx_cond)
  logits <span class="t-op">=</span> logits[:, <span class="t-op">-</span><span class="t-num">1</span>, :]</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0120.png" alt="" loading="lazy" width="368" height="234"></figure>
 <div class="codeblock"><details class="cnotes"><summary>代码旁注 3 条</summary><ul><li>Filters logits with top_k sampling</li><li>Carries out greedy next-</li><li>Applies token selection</li></ul></details><pre><code> <span class="t-kw">if</span> top_k <span class="t-kw">is</span> <span class="t-kw">not</span> <span class="t-kw">None</span>:
  top_logits, _ <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">topk</span>(logits, top_k)
@@ -660,35 +630,31 @@ token_ids <span class="t-op">=</span> <span class="t-fn">generate</span>(
 <div class="codeblock"><pre><code>Output text:
  Every effort moves you stand to work on surprise, a one of us had gone
  <span class="t-kw">with</span> random<span class="t-op">-</span></code></pre></div>
-<p>As we can see, the generated text is very different from the one we previously gener-</p>
-<p>ated via the <code>generate_simple</code> function in section 5.3 (<code>"Every</code> <code>effort</code> <code>moves</code> <code>you</code> <code>know,"</code> <code>was</code> <code>one</code> <code>of</code> <code>the</code> <code>axioms</code> <code>he</code> <code>laid...!</code> ), which was a memorized passage from the training set.</p>
+<p>As we can see, the generated text is very different from the one we previously generated via the <code>generate_simple</code> function in section 5.3 (<code>"Every</code> <code>effort</code> <code>moves</code> <code>you</code> <code>know,"</code> <code>was</code> <code>one</code> <code>of</code> <code>the</code> <code>axioms</code> <code>he</code> <code>laid...!</code> ), which was a memorized passage from the training set.</p>
 <h3 id="exercise-5-2">Exercise 5.2</h3>
-<div class="plainbox"><p>Play around with different temperatures and top-k settings. Based on your observa-</p><p>tions, can you think of applications where lower temperature and top-k settings are</p><p>desired? Likewise, can you think of applications where higher temperature and top-k</p><p>settings are preferred? (It’s recommended to also revisit this exercise at the end of</p><p>the chapter after loading the pretrained weights from OpenAI.)</p></div>
-
+<div class="plainbox"><p>Play around with different temperatures and top-k settings. Based on your observations, can you think of applications where lower temperature and top-k settings are desired? Likewise, can you think of applications where higher temperature and top-k settings are preferred? (It’s recommended to also revisit this exercise at the end of the chapter after loading the pretrained weights from OpenAI.)</p></div>
 <figure class="fig"><img src="../assets/img/bllm-fig-0121.png" alt="Figure 5.16 After training and inspecting the model, it is often helpful to save the model so that we can use or continu" loading="lazy" width="944" height="435"><figcaption>Figure 5.16 After training and inspecting the model, it is often helpful to save the model so that  we can use or continue training it later (step 6).</figcaption></figure>
 <h3 id="exercise-5-3">Exercise 5.3</h3>
-<div class="plainbox"><p>What are the different combinations of settings for the <code>generate</code> function to force</p><p>deterministic behavior, that is, disabling the random sampling such that it always pro-</p><p>duces the same outputs similar to the <code>generate_simple</code> function?</p></div>
+<div class="plainbox"><p>What are the different combinations of settings for the <code>generate</code> function to force deterministic behavior, that is, disabling the random sampling such that it always produces the same outputs similar to the <code>generate_simple</code> function?</p></div>
 <h2 id="loading-and-saving-model-weights-in-pytorch">5.4 Loading and saving model weights in PyTorch</h2>
-<p>Thus far, we have discussed how to numerically evaluate the training progress and pretrain an LLM from scratch. Even though both the LLM and dataset were relatively small, this exercise showed that pretraining LLMs is computationally expensive. Thus, it is important to be able to save the LLM so that we don’t have to rerun the training every time we want to use it in a new session. </p>
-<p> So, let’s discuss how to save and load a pretrained model, as highlighted in figure 5.16. Later, we will load a more capable pretrained GPT model from OpenAI into our <code>GPTModel</code> instance.</p>
+<p>Thus far, we have discussed how to numerically evaluate the training progress and pretrain an LLM from scratch. Even though both the LLM and dataset were relatively small, this exercise showed that pretraining LLMs is computationally expensive. Thus, it is important to be able to save the LLM so that we don’t have to rerun the training every time we want to use it in a new session.</p>
+<p>So, let’s discuss how to save and load a pretrained model, as highlighted in figure 5.16. Later, we will load a more capable pretrained GPT model from OpenAI into our <code>GPTModel</code> instance.</p>
 <p>Fortunately, saving a PyTorch model is relatively straightforward. The recommended way is to save a model’s <code>state_dict</code>, a dictionary mapping each layer to its parameters, using the <code>torch.save</code> function:</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">save</span>(model.<span class="t-fn">state_dict</span>(), <span class="t-str">"model.pth"</span>)</code></pre></div>
-<p><code>"model.pth"</code> is the filename where the <code>state_dict</code> is saved. The <code>.pth</code> extension is a convention for PyTorch files, though we could technically use any file extension. </p>
-<p> Then, after saving the model weights via the <code>state_dict</code>, we can load the model weights into a new <code>GPTModel</code> model instance:</p>
-
+<p><code>"model.pth"</code> is the filename where the <code>state_dict</code> is saved. The <code>.pth</code> extension is a convention for PyTorch files, though we could technically use any file extension.</p>
+<p>Then, after saving the model weights via the <code>state_dict</code>, we can load the model weights into a new <code>GPTModel</code> model instance:</p>
 <div class="codeblock"><pre><code>model <span class="t-op">=</span> <span class="t-fn">GPTModel</span>(GPT_CONFIG_124M)
 model.<span class="t-fn">load_state_dict</span>(<span class="t-bi">torch</span>.<span class="t-fn">load</span>(<span class="t-str">"model.pth"</span>, map_location<span class="t-op">=</span>device))
 model.<span class="t-fn">eval</span>()</code></pre></div>
 <p>As discussed in chapter 4, dropout helps prevent the model from overfitting to the training data by randomly “dropping out” of a layer’s neurons during training. However, during inference, we don’t want to randomly drop out any of the information the network has learned. Using <code>model.eval()</code> switches the model to evaluation mode for inference, disabling the dropout layers of the <code>model</code>. If we plan to continue pretraining a model later—for example, using the <code>train_model_simple</code> function we defined earlier in this chapter—saving the optimizer state is also recommended.</p>
-<p> Adaptive optimizers such as AdamW store additional parameters for each model weight. AdamW uses historical data to adjust learning rates for each model parameter dynamically. Without it, the optimizer resets, and the model may learn suboptimally or even fail to converge properly, which means it will lose the ability to generate coherent text. Using <code>torch.save</code>, we can save both the model and optimizer <code>state_dict</code> contents:</p>
+<p>Adaptive optimizers such as AdamW store additional parameters for each model weight. AdamW uses historical data to adjust learning rates for each model parameter dynamically. Without it, the optimizer resets, and the model may learn suboptimally or even fail to converge properly, which means it will lose the ability to generate coherent text. Using <code>torch.save</code>, we can save both the model and optimizer <code>state_dict</code> contents:</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">save</span>({
  <span class="t-str">"model_state_dict"</span>: model.<span class="t-fn">state_dict</span>(),
  <span class="t-str">"optimizer_state_dict"</span>: optimizer.<span class="t-fn">state_dict</span>(),
  },
  <span class="t-str">"model_and_optimizer.pth"</span>
 )</code></pre></div>
-<p>Then we can restore the model and optimizer states by first loading the saved data via</p>
-<p><code>torch.load</code> and then using the <code>load_state_dict</code> method:</p>
+<p>Then we can restore the model and optimizer states by first loading the saved data via <code>torch.load</code> and then using the <code>load_state_dict</code> method:</p>
 <div class="codeblock"><pre><code>checkpoint <span class="t-op">=</span> <span class="t-bi">torch</span>.<span class="t-fn">load</span>(<span class="t-str">"model_and_optimizer.pth"</span>, map_location<span class="t-op">=</span>device)
 model <span class="t-op">=</span> <span class="t-fn">GPTModel</span>(GPT_CONFIG_124M)
 model.<span class="t-fn">load_state_dict</span>(checkpoint[<span class="t-str">"model_state_dict"</span>])
@@ -696,14 +662,14 @@ optimizer <span class="t-op">=</span> <span class="t-bi">torch</span>.optim.<spa
 optimizer.<span class="t-fn">load_state_dict</span>(checkpoint[<span class="t-str">"optimizer_state_dict"</span>])
 model.<span class="t-fn">train</span>();</code></pre></div>
 <h3 id="exercise-5-4">Exercise 5.4</h3>
-<div class="plainbox"><p>After saving the weights, load the model and optimizer in a new Python session or</p><p>Jupyter notebook file and continue pretraining it for one more epoch using the</p></div>
+<div class="plainbox"><p>After saving the weights, load the model and optimizer in a new Python session or</p>
+<p>Jupyter notebook file and continue pretraining it for one more epoch using the</p></div>
 <div class="codeblock"><pre><code>train_model_simple function.</code></pre></div>
 <h2 id="loading-pretrained-weights-from-openai">5.5 Loading pretrained weights from OpenAI</h2>
-<p>Previously, we trained a small GPT-2 model using a limited dataset comprising a shortstory book. This approach allowed us to focus on the fundamentals without the need for extensive time and computational resources. </p>
-
-<p> Fortunately, OpenAI openly shared the weights of their GPT-2 models, thus eliminating the need to invest tens to hundreds of thousands of dollars in retraining the model on a large corpus ourselves. So, let’s load these weights into our <code>GPTModel</code> class and use the model for text generation. Here, <em>weights</em> refer to the weight parameters stored in the <code>.weight</code> attributes of PyTorch’s <code>Linear</code> and <code>Embedding</code> layers, for example. We accessed them earlier via <code>model.parameters()</code> when training the model. In chapter 6, will reuse these pretrained weights to fine-tune the model for a text classification task and follow instructions similar to ChatGPT.</p>
-<p> Note that OpenAI originally saved the GPT-2 weights via TensorFlow, which we have to install to load the weights in Python. The following code will use a progress bar tool called <code>tqdm</code> to track the download process, which we also have to install.</p>
-<p> You can install these libraries by executing the following command in your terminal:</p>
+<p>Previously, we trained a small GPT-2 model using a limited dataset comprising a shortstory book. This approach allowed us to focus on the fundamentals without the need for extensive time and computational resources.</p>
+<p>Fortunately, OpenAI openly shared the weights of their GPT-2 models, thus eliminating the need to invest tens to hundreds of thousands of dollars in retraining the model on a large corpus ourselves. So, let’s load these weights into our <code>GPTModel</code> class and use the model for text generation. Here, <em>weights</em> refer to the weight parameters stored in the <code>.weight</code> attributes of PyTorch’s <code>Linear</code> and <code>Embedding</code> layers, for example. We accessed them earlier via <code>model.parameters()</code> when training the model. In chapter 6, will reuse these pretrained weights to fine-tune the model for a text classification task and follow instructions similar to ChatGPT.</p>
+<p>Note that OpenAI originally saved the GPT-2 weights via TensorFlow, which we have to install to load the weights in Python. The following code will use a progress bar tool called <code>tqdm</code> to track the download process, which we also have to install.</p>
+<p>You can install these libraries by executing the following command in your terminal:</p>
 <div class="codeblock"><pre><code>pip install tensorflow<span class="t-op">&gt;=</span><span class="t-num">2.15.0</span> tqdm<span class="t-op">&gt;=</span><span class="t-num">4.66</span></code></pre></div>
 <p>The download code is relatively long, mostly boilerplate, and not very interesting. Hence, instead of devoting precious space to discussing Python code for fetching files from the internet, we download the <code>gpt_download.py</code> Python module directly from this chapter’s online repository:</p>
 <div class="codeblock"><pre><code><span class="t-kw">import</span> urllib.request
@@ -715,7 +681,7 @@ url <span class="t-op">=</span> (
 filename <span class="t-op">=</span> url.<span class="t-fn">split</span>(<span class="t-str">'/'</span>)[<span class="t-op">-</span><span class="t-num">1</span>]
 urllib.request.<span class="t-fn">urlretrieve</span>(url, filename)</code></pre></div>
 <p>Next, after downloading this file to the local directory of your Python session, you should briefly inspect the contents of this file to ensure that it was saved correctly and contains valid Python code.</p>
-<p> We can now import the <code>download_and_load_gpt2</code> function from the <code>gpt_download</code> <code>.py</code> file as follows, which will load the GPT-2 architecture settings (<code>settings</code>) and weight parameters (<code>params</code>) into our Python session:</p>
+<p>We can now import the <code>download_and_load_gpt2</code> function from the <code>gpt_download</code> <code>.py</code> file as follows, which will load the GPT-2 architecture settings (<code>settings</code>) and weight parameters (<code>params</code>) into our Python session:</p>
 <div class="codeblock"><pre><code><span class="t-kw">from</span> gpt_download <span class="t-kw">import</span> download_and_load_gpt2
 settings, params <span class="t-op">=</span> <span class="t-fn">download_and_load_gpt2</span>(
  model_size<span class="t-op">=</span><span class="t-str">"124M"</span>, models_dir<span class="t-op">=</span><span class="t-str">"gpt2"</span>
@@ -735,8 +701,7 @@ model.ckpt.meta: <span class="t-num">100</span><span class="t-op">%|</span>█�
  <span class="t-num">2.46MiB</span><span class="t-op">/</span>s]
 vocab.bpe: <span class="t-num">100</span><span class="t-op">%|</span>████████████████████████████<span class="t-op">|</span> <span class="t-num">456k</span><span class="t-op">/</span><span class="t-num">456k</span> [<span class="t-num">00</span>:<span class="t-num">00</span><span class="t-op">&lt;</span><span class="t-num">00</span>:<span class="t-num">00</span>,
  <span class="t-num">1.70MiB</span><span class="t-op">/</span>s]</code></pre></div>
-
-<aside class="callout note"><p class="lab">NOTE</p><p>If the download code does not work for you, it could be due to intermittent internet connection, server problems, or changes in how OpenAI shares the weights of the open-source GPT-2 model. In this case, please visit this chapter’s online code repository at <a href="https://github.com/rasbt/LLMs" rel="noopener">https://github.com/rasbt/LLMs</a>from-scratch for alternative and updated instructions, and reach out via the Manning Forum for further questions. </p></aside>
+<aside class="callout note"><p class="lab">NOTE</p><p>If the download code does not work for you, it could be due to intermittent internet connection, server problems, or changes in how OpenAI shares the weights of the open-source GPT-2 model. In this case, please visit this chapter’s online code repository at <a href="https://github.com/rasbt/LLMs" rel="noopener">https://github.com/rasbt/LLMs</a>from-scratch for alternative and updated instructions, and reach out via the Manning Forum for further questions.</p></aside>
 <p>Assuming the execution of the previous code has completed, let’s inspect the contents</p>
 <div class="codeblock"><pre><code>of settings <span class="t-kw">and</span> params:
 <span class="t-bi">print</span>(<span class="t-str">"Settings:"</span>, settings)
@@ -755,14 +720,12 @@ Parameter dictionary keys: <span class="t-fn">dict_keys</span>([<span class="t-s
  ...
  [<span class="t-op">-</span><span class="t-num">0.04453601</span> ... <span class="t-num">0.10435229</span> <span class="t-num">0.09783269</span> <span class="t-op">-</span><span class="t-num">0.06952604</span>]
  [ <span class="t-num">0.1860082</span> ... <span class="t-op">-</span><span class="t-num">0.09625227</span> <span class="t-num">0.07847701</span> <span class="t-op">-</span><span class="t-num">0.02245961</span>]</code></pre></div>
-
 <figure class="fig"><img src="../assets/img/bllm-fig-0122.png" alt="Figure 5.17 GPT-2 LLMs come in several different model sizes, ranging from 124 million to 1,558 million parameters. The " loading="lazy" width="1083" height="707"><figcaption>Figure 5.17 GPT-2 LLMs come in several different model sizes, ranging from 124 million to 1,558 million  parameters. The core architecture is the same, with the only difference being the embedding sizes and the number  of times individual components like the attention heads and transformer blocks are repeated.</figcaption></figure>
 <div class="codeblock"><pre><code> [ <span class="t-num">0.05135201</span> ... <span class="t-num">0.00704835</span> <span class="t-num">0.15519823</span> <span class="t-num">0.12067825</span>]]
 Token embedding weight tensor dimensions: (<span class="t-num">50257</span>, <span class="t-num">768</span>)</code></pre></div>
-<p>We downloaded and loaded the weights of the smallest GPT-2 model via the <code>download_</code> <code>and_load_gpt2(model_size="124M",</code> <code>...)</code> setting. OpenAI also shares the weights of larger models: <code>355M</code>, <code>774M</code>, and <code>1558M</code>. The overall architecture of these differently sized GPT models is the same, as illustrated in figure 5.17, except that different</p>
-<p class="caption">modelGPT</p>
-<aside class="sidenote">Total number of parameters: • 124 M in “gpt2-small” • 355 M in “gpt2-medium” • 774 M in “gpt2-large” • 1558 M in “gpt2-xl”</aside><p>architectural elements are repeated different numbers of times and the embedding size differs. The remaining code in this chapter is also compatible with these larger models.</p>
-<p> After loading the GPT-2 model weights into Python, we still need to transfer them from the <code>settings</code> and <code>params</code> dictionaries into our <code>GPTModel</code> instance. First, we create a dictionary that lists the differences between the different GPT model sizes in figure 5.17:</p>
+<p>We downloaded and loaded the weights of the smallest GPT-2 model via the <code>download_</code> <code>and_load_gpt2(model_size="124M",</code> <code>...)</code> setting. OpenAI also shares the weights of larger models: <code>355M</code>, <code>774M</code>, and <code>1558M</code>. The overall architecture of these differently sized GPT models is the same, as illustrated in figure 5.17, except that different modelGPT architectural elements are repeated different numbers of times and the embedding size differs. The remaining code in this chapter is also compatible with these larger models.</p>
+<aside class="sidenote">Total number of parameters: • 124 M in “gpt2-small” • 355 M in “gpt2-medium” • 774 M in “gpt2-large” • 1558 M in “gpt2-xl”</aside>
+<p>After loading the GPT-2 model weights into Python, we still need to transfer them from the <code>settings</code> and <code>params</code> dictionaries into our <code>GPTModel</code> instance. First, we create a dictionary that lists the differences between the different GPT model sizes in figure 5.17:</p>
 <div class="codeblock"><pre><code>model_configs <span class="t-op">=</span> {
  <span class="t-str">"gpt2-small (124M)"</span>: {<span class="t-str">"emb_dim"</span>: <span class="t-num">768</span>, <span class="t-str">"n_layers"</span>: <span class="t-num">12</span>, <span class="t-str">"n_heads"</span>: <span class="t-num">12</span>},
  <span class="t-str">"gpt2-medium (355M)"</span>: {<span class="t-str">"emb_dim"</span>: <span class="t-num">1024</span>, <span class="t-str">"n_layers"</span>: <span class="t-num">24</span>, <span class="t-str">"n_heads"</span>: <span class="t-num">16</span>},
@@ -780,7 +743,6 @@ NEW_CONFIG.<span class="t-fn">update</span>(model_configs[model_name])</code></p
 <p>We can now use the updated <code>NEW_CONFIG</code> dictionary to initialize a new <code>GPTModel</code> instance:</p>
 <div class="codeblock"><pre><code>gpt <span class="t-op">=</span> <span class="t-fn">GPTModel</span>(NEW_CONFIG)
 gpt.<span class="t-fn">eval</span>()</code></pre></div>
-
 <p class="listing-title"><span class="no">Listing 5.5</span><span class="tl">Loading OpenAI weights into our GPT model code</span></p>
 <p>By default, the <code>GPTModel</code> instance is initialized with random weights for pretraining. The last step to using OpenAI’s model weights is to override these random weights with the weights we loaded into the <code>params</code> dictionary. For this, we will first define a small <code>assign</code> utility function that checks whether two tensors or arrays (<code>left</code> and <code>right</code>) have the same dimensions or shape and returns the right tensor as trainable PyTorch parameters:</p>
 <div class="codeblock"><pre><code><span class="t-kw">def</span> <span class="t-fn">assign</span>(left, right):
@@ -845,15 +807,11 @@ gpt.<span class="t-fn">eval</span>()</code></pre></div>
  gpt.final_norm.scale <span class="t-op">=</span> <span class="t-fn">assign</span>(gpt.final_norm.scale, params[<span class="t-str">"g"</span>])
  gpt.final_norm.shift <span class="t-op">=</span> <span class="t-fn">assign</span>(gpt.final_norm.shift, params[<span class="t-str">"b"</span>])
  gpt.out_head.weight <span class="t-op">=</span> <span class="t-fn">assign</span>(gpt.out_head.weight, params[<span class="t-str">"wte"</span>])</code></pre></div>
-
-<p>In the <code>load_weights_into_gpt</code> function, we carefully match the weights from OpenAI’s implementation with our <code>GPTModel</code> implementation. To pick a specific example, OpenAI stored the weight tensor for the output projection layer for the</p>
-<p>first transformer block as <code>params["blocks"][0]["attn"]["c_proj"]["w"]</code>. In our</p>
-<p>implementation, this weight tensor corresponds to <code>gpt.trf_blocks[b].att.out_proj</code> <code>.weight</code>, where <code>gpt</code> is a <code>GPTModel</code> instance.</p>
-<p> Developing the <code>load_weights_into_gpt</code> function took a lot of guesswork since OpenAI used a slightly different naming convention from ours. However, the <code>assign</code> function would alert us if we try to match two tensors with different dimensions. Also, if we made a mistake in this function, we would notice this, as the resulting GPT model would be unable to produce coherent text.</p>
-<p> Let’s now try the <code>load_weights_into_gpt</code> out in practice and load the OpenAI model weights into our <code>GPTModel</code> instance <code>gpt</code>:</p>
+<p>In the <code>load_weights_into_gpt</code> function, we carefully match the weights from OpenAI’s implementation with our <code>GPTModel</code> implementation. To pick a specific example, OpenAI stored the weight tensor for the output projection layer for the first transformer block as <code>params["blocks"][0]["attn"]["c_proj"]["w"]</code>. In our implementation, this weight tensor corresponds to <code>gpt.trf_blocks[b].att.out_proj</code> <code>.weight</code>, where <code>gpt</code> is a <code>GPTModel</code> instance.</p>
+<p>Developing the <code>load_weights_into_gpt</code> function took a lot of guesswork since OpenAI used a slightly different naming convention from ours. However, the <code>assign</code> function would alert us if we try to match two tensors with different dimensions. Also, if we made a mistake in this function, we would notice this, as the resulting GPT model would be unable to produce coherent text.</p>
+<p>Let’s now try the <code>load_weights_into_gpt</code> out in practice and load the OpenAI model weights into our <code>GPTModel</code> instance <code>gpt</code>:</p>
 <div class="codeblock"><pre><code><span class="t-fn">load_weights_into_gpt</span>(gpt, params)
 gpt.<span class="t-fn">to</span>(device)</code></pre></div>
-
 <ul><li>  When LLMs generate text, they output one token at a time.</li><li>  By default, the next token is generated by converting the model outputs into probability scores and selecting the token from the vocabulary that corresponds to the highest probability score, which is known as “greedy decoding.”</li><li>  Using probabilistic sampling and temperature scaling, we can influence the diversity and coherence of the generated text.</li><li>  Training and validation set losses can be used to gauge the quality of text generated by LLM during training.</li></ul>
 <p>If the model is loaded correctly, we can now use it to generate new text using our previous <code>generate</code> function:</p>
 <div class="codeblock"><pre><code><span class="t-bi">torch</span>.<span class="t-fn">manual_seed</span>(<span class="t-num">123</span>)
@@ -873,13 +831,11 @@ something<span class="t-op">!</span>
 What makes us want to be on top of that?</code></pre></div>
 <p>We can be confident that we loaded the model weights correctly because the model can produce coherent text. A tiny mistake in this process would cause the model to fail. In the following chapters, we will work further with this pretrained model and fine-tune it to classify text and follow instructions.</p>
 <h3 id="exercise-5-5">Exercise 5.5</h3>
-<div class="plainbox"><p>Calculate the training and validation set losses of the <code>GPTModel</code> with the pretrained</p><p>weights from OpenAI on the “The Verdict” dataset.</p></div>
+<div class="plainbox"><p>Calculate the training and validation set losses of the <code>GPTModel</code> with the pretrained weights from OpenAI on the “The Verdict” dataset.</p></div>
 <h3 id="exercise-5-6">Exercise 5.6</h3>
-<div class="plainbox"><p>Experiment with GPT-2 models of different sizes—for example, the largest 1,558 mil-</p><p>lion parameter model—and compare the generated text to the 124 million model. </p></div>
+<div class="plainbox"><p>Experiment with GPT-2 models of different sizes—for example, the largest 1,558 million parameter model—and compare the generated text to the 124 million model.</p></div>
 <h2 id="summary-5">Summary</h2>
-
 <ul><li>  Pretraining an LLM involves changing its weights to minimize the training loss.</li><li>  The training loop for LLMs itself is a standard procedure in deep learning, using a conventional cross entropy loss and AdamW optimizer.</li><li>  Pretraining an LLM on a large text corpus is time- and resource-intensive, so we can load openly available weights as an alternative to pretraining the model on a large dataset ourselves.</li></ul>
-
 <ul><li>  Introducing different LLM fine-tuning approaches</li><li>  Preparing a dataset for text classification</li><li>  Modifying a pretrained LLM for fine-tuning </li><li>  Fine-tuning an LLM to identify spam messages</li><li>  Evaluating the accuracy of a fine-tuned LLM  classifier</li><li>  Using a fine-tuned LLM to classify new data</li></ul>
 </article>
 </main>
