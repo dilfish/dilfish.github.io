@@ -246,5 +246,7 @@ ol.lst,ul.lst{margin:.3rem 0 1.05rem}
 /* 互动演示 */
 .big-num{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
 .demo-grid{display:grid;gap:.8rem;min-width:0}
-@media (min-width:560px){.demo-grid{grid-template-columns:1fr 1fr}}
+
+/* 可折叠答案：summary 本身就是触控目标，高度补到 44px */
+details>summary{min-height:44px;padding:.45rem 0;cursor:pointer}
 
