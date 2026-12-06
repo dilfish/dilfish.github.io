@@ -19,6 +19,7 @@
 <div class="plainbox">
 <p>这是一本从“一次请求到底发生了什么”出发的 KV cache 书。目标不是再背一遍注意力公式，而是能回答：cache 在哪几个时刻被写、在哪几个时刻被读？每 token 占多少字节？decode 的时间到底花在算还是搬？分页、前缀共享、量化、驱逐、并行分别改了账本里的哪一项？这些改动又会在 softmax 上留下多大的误差？</p>
 <p>全书用同一套记号贯穿：层数 <span>\(L\)</span>、KV 头数 <span>\(H_{kv}\)</span>、头维 <span>\(d\)</span>、元素字节 <span>\(s\)</span>、批内序列数 <span>\(B\)</span>、长度 <span>\(T\)</span>。每个结论都尽量先给公式，再给一个可以手算的数例。</p>
+<p>数学细节忘了也没关系：<a href="p-prereq.html">先修 P</a> 从求和、向量、矩阵、softmax、导数和浮点重新推一遍，每个工具都落回这本书里的一个数字。</p>
 </div>
 <h2>和已有系列的分工</h2>
 <p>注意力为什么除以 <span>\(\sqrt d\)</span>、softmax 怎么来、因果掩码怎么写，见 <a href="../math/07-attention.html">数学基础第 7 节</a>；GQA 的基本映射见 <a href="../math/09-gqa.html">第 9 节</a>；KV cache 的<span>\(O(T^3)\to O(T^2)\)</span>结论与分页地址公式见 <a href="../math/10-kv-cache.html">第 10 节</a>、<a href="../math/11-paged-attention.html">第 11 节</a>。本系列从那些结论之后开始，专讲“缓存作为系统对象”的流程、容量、带宽、共享、误差与调度，不重复基础推导。DeepSeek-V4.1 的 CED、CSA2 等专属设计见 <a href="../dsv4.1/index.html">DSv4.1 Flash 架构导读</a>。</p>
@@ -26,6 +27,7 @@
 <p>推导采用“每一步都写出来”的方式：先给定义，再代入，再给一个可以手算的数例，最后指出假设在哪里失效。这种展开方式参考了 <i>Build a Large Language Model (From Scratch)</i> 的数学详解页和 <i>Build a Reasoning Model (From Scratch)</i> 的逐步推导；主题、例子和账本则全部按 KV cache 重新组织。</p>
 <h2>怎么读</h2>
 <ol class="steps">
+<li><b>数学先补课：</b>先修 P 从高中知识重新推出内积、softmax、方差和浮点数，每一步都能手算。</li>
 <li><b>先看流程与账本：</b>第 0～2 节把一次请求拆成八个时刻，写出字节公式，并说明缓存合法的条件。</li>
 <li><b>再算时间与容量：</b>第 3～5 节比较重算与缓存的成本，推到屋顶线、batch 上限和单卡容量。</li>
 <li><b>然后改账本：</b>第 6～10 节分别处理分页、前缀共享、量化、驱逐和结构压缩。</li>
@@ -33,6 +35,7 @@
 </ol>
 <h2>章节</h2>
 <ul class="index">
+<li><div class="row"><span class="n">P</span><a href="p-prereq.html">先修 P. 数学基础：从求和、内积到 softmax</a></div><p class="note">从高中知识重新推出内积、矩阵、softmax、方差、导数和浮点，每个工具都落回一个 KV cache 数字。</p></li>
 <li><div class="row"><span class="n">0</span><a href="00-map.html">地图：一次请求里 KV cache 的八个时刻</a></div><p class="note">从请求到达到释放，标出每次写入、读取、压缩和复用的位置。</p></li>
 <li><div class="row"><span class="n">1</span><a href="01-ledger.html">账本：形状、字节与每 token 的成本</a></div><p class="note">逐层逐头写出 <span>\(2sLH_{kv}d\)</span>，给出 7B、70B、175B 的每 token、8K、128K 账。</p></li>
 <li><div class="row"><span class="n">2</span><a href="02-validity.html">合法性：什么时候可以复用缓存</a></div><p class="note">token、位置、掩码、权重、量化、适配器，任何一项变了缓存都不能直接接上。</p></li>

@@ -2,6 +2,7 @@
 window.SERIES = {
   brand: 'KV Cache 系统',
   chapters: [
+    { file: 'p-prereq.html',        num: 'P',  title: '先修 P. 数学基础：从求和、内积到 softmax' },
     { file: '00-map.html',          num: '0',  title: '地图：一次请求里 KV cache 的八个时刻' },
     { file: '01-ledger.html',       num: '1',  title: '账本：形状、字节与每 token 的成本' },
     { file: '02-validity.html',     num: '2',  title: '合法性：什么时候可以复用缓存' },

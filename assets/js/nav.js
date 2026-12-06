@@ -29,7 +29,8 @@
     // 面包屑：全部文档 / 第 N 节 · 共 X 篇
     if (idx >= 0 && article && !article.querySelector('.crumb')) {
       var c = CHAPTERS[idx];
-      var label = c.num === 'A' || c.num === 'B' ? '附录 ' + c.num : '第 ' + c.num + ' 节';
+      var label = c.num === 'A' || c.num === 'B' ? '附录 ' + c.num
+        : c.num === 'P' ? '先修' : '第 ' + c.num + ' 节';
       var crumb = document.createElement('p');
       crumb.className = 'crumb';
       crumb.innerHTML = '<a href="../index.html">全部文档</a>' +
