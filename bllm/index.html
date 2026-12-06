@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>从零构建大语言模型</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">从零构建大语言模型</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>从零构建大语言模型</h1>
+<div class="plainbox">
+<p>Sebastian Raschka《Build a Large Language Model (From Scratch)》的中文站内副本：正文保留英文原文，配一章中文的数学推导详解。</p>
+<p>全书按原书顺序走一遍：处理文本数据 → 实现注意力 → 搭出 GPT → 预训练 → 分类微调 → 指令微调，最后是 PyTorch 附录。每一章的「数学详解」把原书用代码演示跳过的公式补成推导。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>跟着代码走：</b>第 1～4 章从分词一路搭到完整 GPT 模型，每段代码都能跑。</li>
+<li><b>停下来看数学：</b>每章后面那篇「数学详解」把该章跳过的推导补齐，数字和原书对数。</li>
+<li><b>最后训练与对齐：</b>第 5 章预训练、第 6 章分类微调、第 7 章指令微调；附录 A 补 PyTorch 基础。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">0</span><a href="00-preface.html">关于本书</a></div><p class="note">扉页、序、致谢、关于本书、关于作者与封面插图。</p></li>
+<li><div class="row"><span class="n">1</span><a href="01-understanding-llms.html">理解大语言模型</a></div><p class="note">原书第 1 章：LLM 是什么、能做什么、从预训练到微调的三段式流程，以及 GPT 架构的全景。</p></li>
+<li><div class="row"><span class="n">2</span><a href="02-text-data.html">处理文本数据</a></div><p class="note">原书第 2 章：分词、词表、滑动窗口采样、token embedding 与位置编码的完整实现。</p></li>
+<li><div class="row"><span class="n">3</span><a href="03-attention.html">实现注意力机制</a></div><p class="note">原书第 3 章：从简化自注意力写到多头因果注意力，逐段代码对应一个公式。</p></li>
+<li><div class="row"><span class="n">3a</span><a href="03a-attention-math.html">第 3 章数学详解：自注意力与因果掩码</a></div><p class="note">点积为什么是相似度、为什么要除以 √d_k（含方差推导与梯度表）、因果掩码为何不泄漏信息。</p></li>
+<li><div class="row"><span class="n">4</span><a href="04-gpt-model.html">从零实现 GPT 模型</a></div><p class="note">原书第 4 章：LayerNorm、GELU、前馈、残差与完整的 GPT-2 规模参数账。</p></li>
+<li><div class="row"><span class="n">4a</span><a href="04a-gpt-math.html">第 4 章数学详解：LayerNorm、GELU 与参数量</a></div><p class="note">有偏方差的含义、0.044715 的来源、残差把梯度从 2e-4 拉到 0.22、把 163,009,536 逐项加出来。</p></li>
+<li><div class="row"><span class="n">5</span><a href="05-pretraining.html">在无标注数据上预训练</a></div><p class="note">原书第 5 章：交叉熵与困惑度、训练循环、温度 / top-k 采样、加载 GPT-2 权重做文本生成。</p></li>
+<li><div class="row"><span class="n">5a</span><a href="05a-pretraining-math.html">第 5 章数学详解：交叉熵、困惑度与采样</a></div><p class="note">把 figure 5.7 的六步还原成一个公式、困惑度 = 有效词表大小的严格含义、温度如何缩放概率比值。</p></li>
+<li><div class="row"><span class="n">6</span><a href="06-classification.html">分类微调</a></div><p class="note">原书第 6 章：把预训练模型改成垃圾邮件分类器，最后 token 取 logits、交叉熵与准确率。</p></li>
+<li><div class="row"><span class="n">6a</span><a href="06a-classification-math.html">第 6 章数学详解：分类损失与 argmax</a></div><p class="note">argmax 与 softmax 等价性的证明、准确率为何不可微、0.693 是分类的随机基线。</p></li>
+<li><div class="row"><span class="n">7</span><a href="07-instruction.html">指令微调</a></div><p class="note">原书第 7 章：指令数据集、collate 与 -100 掩码、训练与评估，以及把模型接成对话助手。</p></li>
+<li><div class="row"><span class="n">7a</span><a href="07a-instruction-math.html">第 7 章数学详解：-100 掩码与损失聚合</a></div><p class="note">分子分母同时变（不只是加零）、1.1269 / 0.7936 的手算、token-level 平均的副作用。</p></li>
+<li><div class="row"><span class="n">A</span><a href="a-pytorch.html">PyTorch 入门</a></div><p class="note">原书附录 A：张量、自动微分、训练循环，以及手算那两个原书没推导的梯度。</p></li>
+<li><div class="row"><span class="n">A1</span><a href="a1-pytorch-math.html">附录 A 数学详解：链式法则与自动微分</a></div><p class="note">手算 −0.0898 / −0.0817 两个梯度、sigmoid 导数为何饱和、训练循环三行 = 手工流程八步。</p></li>
+<li><div class="row"><span class="n">B</span><a href="b-math-detail.html">数学推导详解（索引）</a></div><p class="note">六篇数学推导的索引：建议阅读顺序、五个自查题，以及贯穿全书的「梯度必须能流回去」。</p></li>
+</ul>
+<h2>说明</h2>
+<div class="note">
+<p>正文是原书 PDF 转 HTML 后的整理版，保留英文原文与全部插图；卷首页、页边注等排版残留已清理，但个别段落仍带着 PDF 断行痕迹。数学详解与索引为本站原创整理。</p>
+<p>配套阅读：<a href="../bllmmath/index.html">大语言模型的数学</a>（同书的数学伴读）、<a href="../barmmath/index.html">推理模型的数学</a>（续篇）、<a href="../dsv4.1/index.html">DSv4.1 架构导读</a>（接着这两本书讲 DeepSeek-V4.1 Flash）。</p>
+</div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -15,6 +15,7 @@
 | `nn/` | 《神经网络的数学基础》—— 从函数、矩阵和概率推到训练算法，18 篇 |
 | `kvcache/` | 《KV Cache 系统：流程、数学与账本》—— prefill/decode 读写、容量、分页、量化、驱逐、调度与并行，18 篇 |
 | `dsv4.1/` | 《DSv4.1 Flash 架构导读》—— 从两本书接到 DeepSeek-V4.1 Flash 的结构与 KV 账，10 篇 |
+| `bllm/` | 《从零构建大语言模型》—— Build a Large Language Model 站内副本 + 六篇数学详解，16 篇 |
 | `bllmmath/` | 《大语言模型的数学》—— 《Build a Large Language Model》的数学伴读，14 篇（含 KL 散度互动附录） |
 | `barmmath/` | 《推理模型的数学》—— 《Build a Reasoning Model》的数学伴读，13 篇 |
 | `rlhfmath/` | 《RLHF 的数学》—— 《The RLHF Book》公式逐条推导，6 篇 |

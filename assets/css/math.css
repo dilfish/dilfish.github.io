@@ -60,6 +60,9 @@ pre code{background:none;border:0;padding:0;font-size:inherit}
 .katex-display>.katex{display:block;width:max-content;min-width:100%;text-align:left}
 .katex{font-size:1.04em}
 p>.katex{white-space:nowrap}
+/* 超宽的行内公式在自身盒内横滑，不撑宽整页（显示公式维持块级） */
+.katex{display:inline-block;max-width:100%;overflow-x:auto;overflow-y:hidden}
+.katex-display>.katex{display:block;max-width:none;overflow:visible}
 
 /* 插图 */
 .fig{margin:1.4em 0;text-align:center}
@@ -249,4 +252,56 @@ ol.lst,ul.lst{margin:.3rem 0 1.05rem}
 
 /* 可折叠答案：summary 本身就是触控目标，高度补到 44px */
 details>summary{min-height:44px;padding:.45rem 0;cursor:pointer}
+
+/* ---- 从零构建大语言模型（bllm）----
+   正文来自原书 PDF 转 HTML：代码块带 token 着色，图注与页边注是独立元素。 */
+
+.orig{margin:-.2rem 0 1.4rem;font:14px/1.5 var(--sans);color:var(--muted)}
+
+/* 代码块：token 着色沿用原书配色，整块允许横滑 */
+.codeblock{margin:1.1em 0;border:1px solid var(--code-border);border-radius:10px;
+  background:var(--code-bg);overflow-x:auto;-webkit-overflow-scrolling:touch}
+.codeblock pre{margin:0;border:0;border-radius:0;background:none;padding:12px 13px}
+.t-kw{color:#a626a4}
+.t-str{color:#2f8a3e}
+.t-com{color:#7d8590}
+.t-num{color:#9a6700}
+.t-fn{color:#2f6feb}
+.t-bi{color:#7c4dbd}
+.t-op{color:#5a6472}
+.t-dec{color:#a35b00}
+
+/* 代码清单标题 */
+p.listing-title{margin:1.3em 0 .35em;padding:.4rem .65rem;background:var(--accent-soft);
+  border-left:3px solid var(--accent);border-radius:0 6px 6px 0;
+  font:600 .85rem/1.45 var(--sans);color:var(--ink-soft)}
+p.listing-title .no{color:var(--accent);margin-right:.55em}
+
+/* 图注（PDF 转换后脱离 figure 的那部分） */
+p.caption{margin:.35em 0 1.1em;font:13.5px/1.65 var(--sans);color:var(--ink-soft)}
+
+/* 页边注：转换时被切成碎片，合并后按卡片显示 */
+aside.sidenote{display:block;margin:.8em 0;padding:.55rem .75rem;border-left:3px solid var(--rule);
+  background:var(--panel);border-radius:0 6px 6px 0;
+  font:13.5px/1.65 var(--sans);color:var(--ink-soft)}
+aside.sidenote-multi ul{margin:0;padding-left:1.1em}
+aside.sidenote-multi li{margin:.15em 0}
+
+/* 指向数学详解的提示条 */
+aside.detail-link{display:block;margin:1.1em 0;padding:.7rem .85rem;background:var(--accent-soft);
+  border-left:3px solid var(--accent);border-radius:0 6px 6px 0;font-size:.94rem}
+aside.detail-link .tag{display:block;font:700 .7rem/1 var(--sans);letter-spacing:.1em;
+  text-transform:uppercase;color:var(--accent);margin-bottom:.3rem}
+
+/* 数学详解索引页的卡片列表 */
+div.deriv-nav{display:grid;gap:.6rem;margin:1.2em 0}
+div.deriv-nav>a{display:block;padding:.75rem .85rem;border:1px solid var(--rule);border-radius:10px;
+  background:var(--panel);color:var(--ink);text-decoration:none;line-height:1.55;font-size:.92rem}
+div.deriv-nav>a:active{background:var(--accent-soft)}
+div.deriv-nav>a .dir{display:block;font:600 .68rem/1 var(--sans);letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.3rem}
+
+/* 推导页里公式旁的注解 */
+.eq-note{margin:.1rem 0 1.1rem;font-size:.94rem;color:var(--muted)}
+.eq-note b{color:var(--ink)}
 
