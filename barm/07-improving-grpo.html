@@ -179,9 +179,7 @@ print<span class="tok-kw">(f</span><span class="tok-st">"Advantage mean = </span
 <p>which prints the following outputs:</p>
 <pre><code class="language-python">Advantages: tensor([0., 0., 0., 0.])
 Advantage mean = 0.0000, std = 0.0000</code></pre>
-<p>The outputs are similar if we replace the all-zero rewards in <code>compute_advantage_</code></p>
-<pre><code class="language-python">stats([0., 0., 0., 0.]) with all-one rewards in compute_advantage_stats([1., 1.,
-1., 1.]).</code></pre>
+<p>The outputs are similar if we replace the all-zero rewards in <code>compute_advantage_stats([0., 0., 0., 0.])</code> with all-one rewards in <code>compute_advantage_stats([1., 1., 1., 1.])</code>.</p>
 <p>In practice, it is best to consider the advantage statistics together with the average reward. As mentioned earlier, an average reward of 1.0 is actually a desirable outcome, even though it means that the training signal has disappeared, because the model is answering everything correctly. At this point, it usually makes sense to stop training or to switch to more challenging examples.</p>
 <aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="07a-advantage-math.html"><b>7.3 advantage 统计量与熵</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
 <h3 id="h3-entropy-tracking"><span class="num">7.3.2</span>Entropy tracking</h3>
@@ -247,9 +245,7 @@ Entropy: tensor(1.3700)</code></pre>
         entropy_all_steps = torch.mean<span class="tok-kw">(</span>step_entropy<span class="tok-kw">)</span>
     <span class="tok-kw">return</span> logp_all_steps, entropy_all_steps</code></pre><figcaption><span class="lbl">Listing 7.5</span>Calculating sequence logprob and average entropy Logprob of the generated answer Code below is identical to the tokens (sum over answer steps) sequence_logprob code in chapter 5.</figcaption></figure>
 <p>To compute and track entropy during training, we can use this <code>sequence_logprob_and_ entropy</code> function inside <code>compute_grpo_loss</code> in place of the <code>sequence_logprob</code> function.</p>
-<p>Note that figure 7.8 illustrated the entropy computation for a single token in the</p>
-<pre><code class="language-python">rollout (step_entropy), whereas sequence_logprob_and_entropy returns the aver</code></pre>
-<p>age entropy across all answer tokens; that is, <code>entropy_all_steps = torch.mean(step_ entropy)</code>. For the answer <code>"this</code> <code>is</code> <code>the</code> <code>LLM</code> <code>response"</code>, the step entropy refers to the entropy at a single token position (for instance, at <code>"this"</code>), while the average entropy is the mean across all answer tokens in <code>"this</code> <code>is</code> <code>the</code> <code>LLM</code> <code>response"</code>.</p>
+<p>Note that figure 7.8 illustrated the entropy computation for a single token in the rollout (<code>step_entropy</code>), whereas <code>sequence_logprob_and_entropy</code> returns the average entropy across all answer tokens; that is, <code>entropy_all_steps = torch.mean(step_entropy)</code>. For the answer <code>"this</code> <code>is</code> <code>the</code> <code>LLM</code> <code>response"</code>, the step entropy refers to the entropy at a single token position (for instance, at <code>"this"</code>), while the average entropy is the mean across all answer tokens in <code>"this</code> <code>is</code> <code>the</code> <code>LLM</code> <code>response"</code>.</p>
 <p>With this modified <code>sequence_logprob_and_entropy</code> function, we can now use entropy as a diagnostic for the model’s generation behavior during training. By tracking the average entropy of the generated answer tokens, we can monitor whether the model behaves randomly (high entropy), remains exploratory (moderate entropy), or becomes overly confident and deterministic (low entropy).</p>
 <p>In particular, we expect entropy to gradually decrease as the model becomes more confident. A sudden collapse to very low entropy can be a warning sign of unstable training.</p>
 <aside class="detail-link"><span class="tag">补充材料</span>本节熵阈值的取值依据，以及 log(7) = 1.9459 这个上界的来源，见 <a href="07a-advantage-math.html"><b>7.3 advantage 统计量与熵</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
@@ -454,9 +450,7 @@ plot_grpo_metrics<span class="tok-kw">(</span>
 <figure class="fig"><img src="../assets/img/barm-figure-7.16.webp" alt="Figure 7.16Selected metrics from a GRPO training run after adding a KL loss term. Here, loss (in the upper left) refers " loading="lazy" decoding="async" width="790" height="585"><figcaption><span class="lbl">Figure 7.16</span>Selected metrics from a GRPO training run after adding a KL loss term. Here, loss (in the upper left) refers to the total GRPO loss, which is the sum of the policy gradient loss and the KL loss term.</figcaption></figure>
 <p>On manually inspecting the generated responses, we can see that the model eventually started producing nonsensical text and random tokens, such as <code>"framework.raises </code></p>
 <p><code>Self profess(import"</code>. There are a couple of likely reasons for this behavior.</p>
-<p>First, the KL term is computed using summed logprobs over the answer tokens, that</p>
-<pre><code class="language-python">is, kl_loss = kl_coeff * mean(new_logps - ref_logps). Here, new_logps are computed</code></pre>
-<p>under the current trainable policy, while <code>ref_logps</code> are computed under the reference policy, which is the original model at the beginning of training. This reference policy is not the same as the old rollout policy in later training steps. The old policy is a recent snapshot used to generate the sampled responses, whereas the reference policy remains fixed at the initial model.</p>
+<p>First, the KL term is computed using summed logprobs over the answer tokens, that is, <code>kl_loss = kl_coeff * mean(new_logps - ref_logps)</code>. Here, <code>new_logps</code> are computed under the current trainable policy, while <code>ref_logps</code> are computed under the reference policy, which is the original model at the beginning of training. This reference policy is not the same as the old rollout policy in later training steps. The old policy is a recent snapshot used to generate the sampled responses, whereas the reference policy remains fixed at the initial model.</p>
 <aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="07c-kl-math.html"><b>7.5 KL 正则项与它的失效模式</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
 <h3 id="h3-kl-direction-versus-rollout-sampling">KL direction versus rollout sampling</h3>
 <div class="plainbox">KL divergence is directional. If we sampled responses from the old rollout policy and wanted to measure how much the current policy differs from that old policy, the corresponding sample-level logprob difference would be <code>old_logps</code> - <code>new_logps</code>. However, the KL-style term here has a different purpose. It is intended to penalize the drift of the current policy from the fixed reference policy, so the corresponding logprob difference is <code>new_logps</code> - <code>ref_logps</code>. The subtlety is that the responses are generated by the old rollout policy, not by the current policy after the update. Therefore, <code>mean(new_logps - ref_logps)</code> is a simplified sampled surrogate rather than an exact KL estimate. A more principled off-policy version would use an importance-sampling correction, which we’ll discuss in the next subsection.</div>
@@ -477,9 +471,7 @@ plot_grpo_metrics<span class="tok-kw">(</span>
 <h2 id="h2-adding-an-explicit-format-reward"><span class="num">7.6</span>Adding an explicit format reward</h2>
 <p>So far, we’ve used only one type of verifiable reward, an answer-correctness reward, when training the model. In practice, this is sufficient to train reasoning models with RLVR. It is also common to use one or more auxiliary rewards, such as a <em>format reward</em> that checks whether the generated answer follows certain formatting guidelines (figure 7.17).</p>
 <figure class="fig"><img src="../assets/img/barm-figure-7.17.webp" alt="Figure 7.17Implementing a format reward that encourages the model to generate &amp;lt;think&amp;gt;..." loading="lazy" decoding="async" width="882" height="656"><figcaption><span class="lbl">Figure 7.17</span>Implementing a format reward that encourages the model to generate &lt;think&gt;...</figcaption></figure>
-<pre><code class="language-python">&lt;/think&gt; tokens</code></pre>
-<p>Specifically, we’ll focus on a format reward that encourages the model to use</p>
-<pre><code class="language-python">&lt;think&gt;...&lt;/think&gt; tokens.</code></pre>
+<p>Specifically, we’ll focus on a format reward that encourages the model to use <code>&lt;think&gt;...&lt;/think&gt;</code> tokens.</p>
 <h3 id="h3-using-think-tokens"><span class="num">7.6.1</span>Using &lt;think&gt; tokens</h3>
 <p>Some reasoning models, such as DeepSeek-R1 and Qwen3, use special <code>&lt;think&gt;</code> and <code>&lt;/think&gt;</code> tokens. These are ordinary text tokens that mark the beginning and end of the model’s intermediate reasoning. We can prompt the model to write its step-by-step reasoning inside <code>&lt;think&gt; ... &lt;/think&gt;</code> and then provide the final answer outside these tags. This approach is optional, but it makes the output structure explicit and helps separate reasoning from the final result.</p>
 <p>To illustrate this concept, we’ll start by loading the tokenizer for the base model we used earlier.</p>
@@ -614,29 +606,29 @@ plot_grpo_metrics<span class="tok-kw">(</span>
 <div class="plainbox">so that the format reward is given only if the correctness reward (<code>rlvr_reward</code>) is nonzero. Repeat the training run with the conditional format reward. Does conditioning the format reward change training behavior and final accuracy? Note: Because running these experiments can be resource intensive, reference results are provided in appendix B.</div>
 <aside class="detail-link"><span class="tag">补充材料</span>本节 sequence-level 与 token-level loss 的公式差异（原版 GRPO 的 1/|o| 项、DAPO 与 Dr. GRPO 为什么要去掉它）在 <a href="06b-grpo-math.html"><b>6.2 GRPO 目标函数 · 四</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
 <h3 id="h3-more-grpo-modifications-tips-and-tricks"><span class="num">7.6.3</span>More GRPO modifications, tips, and tricks</h3>
-<p>In chapter 6, we implemented a version of GRPO without the KL loss term, with clipped policy ratios, and with a format reward for introductory purposes. Then we added these concepts to build a solid foundation for understanding the original</p>
-<p>GRPO algorithm, which underlies most modern reasoning training frameworks. Figure 7.21 outlines this next step, where we’ll discuss additional modifications, tips, and tricks.</p>
+<p>In chapter 6, we implemented a version of GRPO without the KL loss term, with clipped policy ratios, and with a format reward for introductory purposes. Then we added these concepts to build a solid foundation for understanding the original GRPO algorithm, which underlies most modern reasoning training frameworks. Figure 7.21 outlines this next step, where we’ll discuss additional modifications, tips, and tricks.</p>
 <p>Figure 7.21 The last section in this chapter outlines additional GRPO modifications that have emerged | recently.</p>
 <p>As far as RLVR with GRPO goes, we learned that there are many knobs to tune. Besides changing the basic settings, such as the learning rate, maximum response length, and prompt format, there is a nearly infinite number of settings and modifications to try.</p>
 <p>Exploring a single modification, or a small handful of modifications, thoroughly could become a month- or year-long research project for a small research team.</p>
 <p>Algorithms are expected to keep changing and evolving. It is important, though, to understand the fundamentals and the general ideas behind them so you can understand and appreciate these improvements.</p>
-<p>In the months following the success of DeepSeek-R1, many researchers proposed changes to the original GRPO algorithm that improved both training stability and final performance. The following selection of suggested improvements comes from DAPO,</p>
-<p>Dr. GRPO, DeepSeek-V3.2, and others (you can find a full list of references and links in appendix A):</p>
-<p>1 Filter out zero-gradient examples (DAPO): Skip prompts where all sampled responses receive the same reward, because these groups produce no useful advantage signal.</p>
-<p>2 Use active sampling (DAPO): Oversample or prioritize prompts that produce a mix of correct and incorrect responses, because these provide a stronger learning signal.</p>
-<p>3 Switch from sequence-level to token-level loss (DAPO): Compute the loss over individual tokens rather than whole responses, which can reduce length-related bias.</p>
-<p>4 Omit the KL loss term (DAPO and Dr. GRPO): Remove the KL penalty when it hurts stability or performance, especially in math reasoning settings.</p>
-<p>5 Use a larger clipping range (DAPO): Relax the clipping threshold so the policy can make larger updates when the reward signal is reliable.</p>
-<p>6 Truncate importance-sampling ratios (verl): Cap very large importance weights so a few off-policy samples cannot dominate the update.</p>
-<p>7 Remove standard-deviation normalization of advantages (Dr. GRPO): Normalize rewards relative to the group mean but avoid dividing by the reward standard deviation.</p>
-<p>8 Tune the KL strength by domain (DeepSeek-V3.2): Use different KL coefficients for different data types, including zero KL for math tasks.</p>
-<p>9 Reweight the KL term with importance sampling (DeepSeek-V3.2): Correct the KL estimate when rollouts are sampled from an older policy rather than the current policy.</p>
-<p>10 Mask unsuitable off-policy sequences (DeepSeek-V3.2): Exclude rollout sequences that are too unlikely under the current policy.</p>
-<p>11 Preserve the sampling mask for top-<em>p</em> or top-<em>k</em> sampling (DeepSeek-V3.2): Compute probabilities only over the token set that was actually available during sampling.</p>
-<p>12 Keep the original GRPO advantage normalization (DeepSeek-V3.2): Retain the standard group-based advantage normalization when it works well empirically.</p>
-<p>13 Normalize each reward component before aggregation (GDPO): Normalize different reward types separately before combining them into a total reward.</p>
-<p>14 Apply sequence-level importance sampling and clipping (GSPO): Correct and clip updates at the whole-sequence level instead of only at the token level.</p>
-<p>15 Clip importance-sampling weights rather than token updates (CISPO): Limit the importance weights directly, so off-policy corrections remain stable.</p>
+<p>In the months following the success of DeepSeek-R1, many researchers proposed changes to the original GRPO algorithm that improved both training stability and final performance. The following selection of suggested improvements comes from DAPO, Dr. GRPO, DeepSeek-V3.2, and others (you can find a full list of references and links in appendix A):</p>
+<ol>
+<li>Filter out zero-gradient examples (DAPO): Skip prompts where all sampled responses receive the same reward, because these groups produce no useful advantage signal.</li>
+<li>Use active sampling (DAPO): Oversample or prioritize prompts that produce a mix of correct and incorrect responses, because these provide a stronger learning signal.</li>
+<li>Switch from sequence-level to token-level loss (DAPO): Compute the loss over individual tokens rather than whole responses, which can reduce length-related bias.</li>
+<li>Omit the KL loss term (DAPO and Dr. GRPO): Remove the KL penalty when it hurts stability or performance, especially in math reasoning settings.</li>
+<li>Use a larger clipping range (DAPO): Relax the clipping threshold so the policy can make larger updates when the reward signal is reliable.</li>
+<li>Truncate importance-sampling ratios (verl): Cap very large importance weights so a few off-policy samples cannot dominate the update.</li>
+<li>Remove standard-deviation normalization of advantages (Dr. GRPO): Normalize rewards relative to the group mean but avoid dividing by the reward standard deviation.</li>
+<li>Tune the KL strength by domain (DeepSeek-V3.2): Use different KL coefficients for different data types, including zero KL for math tasks.</li>
+<li>Reweight the KL term with importance sampling (DeepSeek-V3.2): Correct the KL estimate when rollouts are sampled from an older policy rather than the current policy.</li>
+<li>Mask unsuitable off-policy sequences (DeepSeek-V3.2): Exclude rollout sequences that are too unlikely under the current policy.</li>
+<li>Preserve the sampling mask for top-<em>p</em> or top-<em>k</em> sampling (DeepSeek-V3.2): Compute probabilities only over the token set that was actually available during sampling.</li>
+<li>Keep the original GRPO advantage normalization (DeepSeek-V3.2): Retain the standard group-based advantage normalization when it works well empirically.</li>
+<li>Normalize each reward component before aggregation (GDPO): Normalize different reward types separately before combining them into a total reward.</li>
+<li>Apply sequence-level importance sampling and clipping (GSPO): Correct and clip updates at the whole-sequence level instead of only at the token level.</li>
+<li>Clip importance-sampling weights rather than token updates (CISPO): Limit the importance weights directly, so off-policy corrections remain stable.</li>
+</ol>
 <p>Detailed explanations, code examples, and training run results for those modifications are outside the scope of this chapter. If you’re interested, you can find them in the book’s supplementary materials at <a href="https://mng.bz/nZVv.">https://mng.bz/nZVv.</a></p>
 <h3 id="h3-summary-7">Summary</h3>
 <ul><li>Training reasoning models with GRPO can become unstable over longer runs, even when the implementation is correct and rewards initially improve.</li></ul>

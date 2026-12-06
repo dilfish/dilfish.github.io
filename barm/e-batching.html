@@ -25,22 +25,8 @@
 <p>When we talk about computational performance, it helps to separate the following overall goals:</p>
 <ul><li>Latency: how quickly we get the answer for one prompt</li></ul>
 <ul><li>Throughput: how many prompts we can process in a fixed amount of time</li></ul>
-<p>Single-example generation is often best used for understanding the conceptual implementation of a concept, minimizing latency, and debugging. Batching can be seen</p>
-<pre><code class="language-python"><span class="tok-nu">x = 4</span>
-24
-8.</code></pre>
-<pre><code class="language-python"><span class="tok-nu">Solve 2x + 3 = 11</span>
-Compute 7^2 - 5^2
-Simplify 12/3 + 4
-implify 12/3 +</code></pre>
-<pre><code class="language-python"><span class="tok-nu">x = 4</span></code></pre>
-<pre><code class="language-python">24</code></pre>
-<pre><code class="language-python">8.</code></pre>
-<pre><code class="language-python"><span class="tok-nu">Solve 2x + 3 = 11</span>
-Compute 7^2 - 5^2
-Simplify 12/3 + 4</code></pre>
+<p>Single-example generation is often best used for understanding the conceptual implementation of a concept, minimizing latency, and debugging. Batching can be seen as an extension of single-example generation that primarily targets throughput. For example, if we want to evaluate hundreds of problems on MATH-500, generate several self-consistency samples, or train on a larger distillation dataset, batching can reduce total runtime substantially on suitable hardware.</p>
 <figure class="fig"><img src="../assets/img/barm-figure-E.1.webp" alt="Figure E.1An overview of single-example versus batched generation. In batched generation, several prompts are packed int" loading="lazy" decoding="async" width="870" height="846"><figcaption><span class="lbl">Figure E.1</span>An overview of single-example versus batched generation. In batched generation, several prompts are packed into one batch, processed in parallel, and then decoded together to improve throughput.</figcaption></figure>
-<p>as an extension of single-example generation that primarily targets throughput. For example, if we want to evaluate hundreds of problems on MATH-500, generate several self-consistency samples, or train on a larger distillation dataset, batching can reduce total runtime substantially on suitable hardware.</p>
 <p>But batching is not automatically faster on every device. Small models on CPUs or less optimized GPUs may benefit only a little, or not at all, because they introduce additional code complexity, including padding and other overheads, that can offset the gains from batching parallelism.</p>
 <p>Batching is best understood as a throughput optimization, not as a universal speedup.</p>
 <h2 id="h2-running-batched-generation"><span class="num">E.2</span>Running batched generation</h2>
@@ -231,8 +217,7 @@ download_from_github<span class="tok-kw">(</span>
 <pre><code class="language-python">uv run evaluate_math500.py \
   --dataset_size 500 \
   --which_model "reasoning"</code></pre>
-<p>The supplementary material also includes a batched version that applies the batching method we discussed previously. The download is almost identical, except that we</p>
-<pre><code class="language-python">replace evaluate_math500.py with evaluate_math500_batched.py.</code></pre>
+<p>The supplementary material also includes a batched version that applies the batching method we discussed previously. The download is almost identical, except that we replace <code>evaluate_math500.py</code> with <code>evaluate_math500_batched.py</code>.</p>
 <figure class="listing"><pre><code class="language-python">download_from_github<span class="tok-kw">(</span>
     "ch03/02_math500-verifier-scripts/evaluate_math500_batched.py"
 <span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.4</span>Downloading the evaluation script with batch support</figcaption></figure>

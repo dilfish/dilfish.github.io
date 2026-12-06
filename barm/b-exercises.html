@@ -599,8 +599,7 @@ plot_grpo_metrics<span class="tok-kw">(</span>
 <figure class="fig"><img src="../assets/img/barm-figure-B.2.webp" alt="Figure B.2Additional metrics from a GRPO training run with a conditional format reward" loading="lazy" decoding="async" width="821" height="727"><figcaption><span class="lbl">Figure B.2</span>Additional metrics from a GRPO training run with a conditional format reward</figcaption></figure>
 <p>In figure B.2, we see the average format reward mimicking the average reward graph almost perfectly, which is a good sanity check that the conditional logic is working. The average format reward also shows how much of the total reward is coming from the format term on the subset of correct answers.</p>
 <p>As we can see, though, since the average format reward graph echoes the average reward one, it’s mainly a bonus. It looks like it’s always awarded if the model is correct; this makes sense because the trained reasoning model already knows how to use <code>&lt;think&gt;...&lt;/think&gt;</code> tags correctly, and we can see that it doesn’t unlearn this ability.</p>
-<p>The entropy increase is still a bit troubling, though, and could hint at training instabilities that could be addressed by other means (like tighter clipping with smaller</p>
-<pre><code class="language-python">clip_eps).</code></pre>
+<p>The entropy increase is still a bit troubling, though, and could hint at training instabilities that could be addressed by other means (like tighter clipping with smaller <code>clip_eps</code>).</p>
 <h2 id="h2-chapter-8"><span class="num">B.7</span>Chapter 8</h2>
 <h3 id="h3-exercise-8-1-training-and-validation-set-lengths-2">Exercise 8.1: Training and validation set lengths</h3>
 <p>To calculate the training and validation answer length statistics, you can add the following commands at the end of listing 8.7 in section 8.4.3, following the partitioning:</p>

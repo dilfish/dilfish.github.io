@@ -120,8 +120,7 @@ such as translation, summarization, and question answering.</code></pre>
     add_generation_prompt=<span class="tok-kw">True</span>,
     add_thinking=<span class="tok-kw">True</span>,
 <span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing D.5</span>Loading the reasoning tokenizer</figcaption></figure>
-<p>These three tokenizer settings match the chat-style prompt formatting used by the reasoning models, as discussed in chapters 2 and 8. In other words, we still use the same</p>
-<p>4B architecture configuration (<code>QWEN3_CONFIG_4B</code>), but we pair it with the reasoning checkpoint and the reasoning-style tokenizer behavior.</p>
+<p>These three tokenizer settings match the chat-style prompt formatting used by the reasoning models, as discussed in chapters 2 and 8. In other words, we still use the same 4B architecture configuration (<code>QWEN3_CONFIG_4B</code>), but we pair it with the reasoning checkpoint and the reasoning-style tokenizer behavior.</p>
 <p>The rest of the model-loading and model-use code stays the same. We still download the snapshot, instantiate <code>Qwen3Model(QWEN3_CONFIG_4B)</code>, load the weights via <code>load_hf_ weights_into_qwen</code>, move the model to the target device, and generate text using the same streaming function from chapter 2.</p>
 <h2 id="h2-practical-recommendations"><span class="num">D.5</span>Practical recommendations</h2>
 <p>The main point of this appendix is that the same from-scratch model code from appendix C can be reused across larger official Qwen3 checkpoints, provided that you select the matching configuration dictionary and tokenizer setup. This means moving to a larger model is mostly a matter of loading a different checkpoint and configuration rather than learning an entirely new concept.</p>
