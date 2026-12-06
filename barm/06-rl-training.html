@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>6. 用强化学习训练推理模型 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="06-rl-training.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>6. 用强化学习训练推理模型</h1>
+<p class="orig">Training reasoning models with reinforcement learning</p>
+<p class="summary">This chapter covers</p>
+<ul><li>The difference between reinforcement learning with human feedback and reinforcement learning with verifiable rewards</li><li>Training reasoning LLMs as a reinforcement learning problem with task-correctness rewards</li><li>Sampling multiple responses per prompt to compute group-relative learning signals</li><li>Updating the LLM weights using group-based policy optimization for improved reasoning</li></ul>
+<p>Reasoning performance and answer accuracy can be improved both by increasing the inference compute budget and by using specific model-training methods. This chapter, as shown in figure 6.1, focuses on reinforcement learning (RL), the most commonly used training method for reasoning models.</p>
+<p>We’ll first go through a general introduction to RL in the context of LLMs. Then we’ll discuss the two most common RL approaches used for LLMs.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.1.webp" alt="Figure 6.1A model of the topics covered in this book. This chapter focuses on techniques that improve reasoning with add" loading="lazy" decoding="async" width="1141" height="499"><figcaption><span class="lbl">Figure 6.1</span>A model of the topics covered in this book. This chapter focuses on techniques that improve reasoning with additional training (stage 4). Specifically, this chapter covers reinforcement learning (RL).</figcaption></figure>
+<h2 id="h2-introduction-to-rl-for-llms"><span class="num">6.1</span>Introduction to RL for LLMs</h2>
+<p>Inference-time scaling and training-time scaling are two distinct approaches for improving the reasoning performance of LLMs, as illustrated in figure 6.2. Inference-time scaling increases accuracy by spending more computation per generated answer, whereas training-time scaling improves accuracy by investing additional computation during training. This chapter focuses on training-time scaling.</p>
+<p>While figure 6.2 presents inference-time scaling and training-time scaling as separate concepts, in practice they can be combined. For example, after improving a model’s reasoning capabilities through RL, which is the core focus of this chapter, inference-time-scaling techniques such as those introduced in chapters 4 and 5 can be applied to further boost performance.</p>
+<p>RL focuses on how models learn from sequences of actions and their outcomes, with classic examples being agents trained to play chess, Go, or video games. While RL for LLMs builds on this research, it differs in important ways and often resembles familiar LLM-training techniques. Since this book focuses on language models, we will not cover RL in general but instead focus on how RL is applied in LLM training.</p>
+<p>So what does RL mean for LLMs in practice? At a high level, RL is typically applied as a post-training stage on top of a pretrained language model, sometimes after instruction fine-tuning. This setup is illustrated in figure 6.3.</p>
+<p>There are two common RL stages for LLMs: <em>reasoning training</em> and <em>preference tuning</em>. As shown in figure 6.3, RL is usually applied after <em>instruction fine-tuning</em>, and preference tuning often follows reasoning training.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.2.webp" alt="Figure 6.2Conceptual comparison of inference-time scaling and training-time scaling. Increasing compute at inference imp" loading="lazy" decoding="async" width="1030" height="602"><figcaption><span class="lbl">Figure 6.2</span>Conceptual comparison of inference-time scaling and training-time scaling. Increasing compute at inference improves accuracy by spending more resources per-answer generation, while increasing compute during training improves accuracy by investing more resources up front. Train the LLM to follow basic instructions (e.g., “Summarize this text:…”). Reinforcement learning Pretrained LLM Instruction fine-tuning (RL) Reasoning training Preference tuning with RL with verifiable with RL with human rewards (RLVR) feedback (RLHF) Train the LLM on answer Train the LLM on human preferences correctness for complex to prefer one answer type over tasks (e.g., solve complex another (e.g., prefer a clear math or code problems). answer over a rambling one).</figcaption></figure>
+<figure class="fig"><img src="../assets/img/barm-figure-6.3.webp" alt="Figure 6.3Common training stages for LLMs. The ordering of the reasoning training and preference-tuning stages can vary," loading="lazy" decoding="async" width="1048" height="561"><figcaption><span class="lbl">Figure 6.3</span>Common training stages for LLMs. The ordering of the reasoning training and preference-tuning stages can vary, and some pipelines interleave reasoning and preference tuning rather than strictly sequencing them.</figcaption></figure>
+<p>As the DeepSeek team demonstrated in its DeepSeek-R1 work, though, reasoning-focused RL can also be applied directly to the pretrained base model, skipping both instruction fine-tuning and preference tuning. The resulting model is generally weaker in reasoning accuracy than one that goes through the full training pipeline, but it still exhibits clear, robust reasoning behavior. More importantly, applying reasoning training directly to the base model avoids mixing the effects of multiple training stages, making it easier to attribute any observed improvements specifically to the reasoning training itself.</p>
+<p>Before getting further into the details of how RL is implemented for LLMs, let’s briefly compare RL with pretraining at a conceptual level. During pretraining, an LLM is trained to predict the next token in large amounts of text, and many of the model’s core abilities and emergent behaviors (such as answering knowledge-based questions and following simple instructions) develop at this stage.</p>
+<aside><span class="tag">Note</span>Pretraining is the main focus of my earlier book, Build a Large Language Model (From Scratch), but familiarity with that material is not required to follow this chapter or the rest of this book.</aside>
+<p>Applying RL on top of a pretrained model is attractive because it lets us optimize whole outputs, such as answer correctness or preferences, rather than individual tokens and next-token prediction. In this sense, pretraining mainly builds knowledge, while RL shapes how the model uses that knowledge, including its reasoning behavior.</p>
+<p>As outlined in figure 6.4, the next two subsections provide a high-level overview of how RL is used in LLM training, and they set the context for the method we’ll use in the rest of this chapter.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节 RLHF 的数学推导（Bradley–Terry 奖励模型损失、PPO 目标函数、KL 为什么必须存在）在 <a href="06a-rlhf-math.html"><b>6.1.1 RLHF 与 PPO</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-the-original-rl-pipeline-with-human-feedback-rlhf"><span class="num">6.1.1</span>The original RL pipeline with human feedback (RLHF)</h3>
+<p>In 2022, the InstructGPT paper “Training language models to follow instructions with human feedback” (<a href="https://arxiv.org/abs/2203.02155">https://arxiv.org/abs/2203.02155</a>) introduced reinforcement learning with human feedback (RLHF), a training approach that uses human preference labels to modify model behavior. In fact, RLHF was a key ingredient in turning GPT-3 into the original model used in ChatGPT, which arguably made LLMs broadly popular in 2022.</p>
+<p>At a high level, RLHF is the most popular method for implementing the preference-tuning stage. Before RLHF, LLMs were primarily trained through pretraining and, in some cases, supervised fine-tuning, both of which are based on next-token prediction objectives. RLHF moves beyond this token-level optimization and instead optimizes models on whole outputs (in this case, RLHF optimizes for how humans rank and evaluate LLM outputs).</p>
+<p>To make this more concrete, consider the following prompt: “I am looking to buy a laptop for programming and everyday use. What should I consider?”</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.4.webp" alt="Figure 6.4Road map of this chapter. After this section’s brief introduction to RL for LLMs, we’ll discuss the difference" loading="lazy" decoding="async" width="1073" height="844"><figcaption><span class="lbl">Figure 6.4</span>Road map of this chapter. After this section’s brief introduction to RL for LLMs, we’ll discuss the difference between two RL stages, RLHF and RLVR. In the rest of the chapter, we’ll focus on implementing RLVR using the GRPO algorithm.</figcaption></figure>
+<p>The model might generate two candidate responses:</p>
+<ul><li>Response A: “You should consider the CPU, RAM, storage, GPU, screen resolution, battery life, keyboard quality, port selection, thermal design, and price.” Response B: “For programming and everyday use, focus on a fast CPU, at least 16 GB of RAM, and an SSD with at least 256 GB storage. A comfortable keyboard and good battery life also matter. A GPU may only matter if you plan to train small LLMs locally.”</li></ul>
+<p>Both responses mention relevant points, but a human data annotator might prefer response B because it is more concrete and specific to the use case stated in the prompt. In RLHF, such pairwise preferences are collected across many prompts and used to train the model to favor responses that humans consistently rank higher.</p>
+<p>As shown in figure 6.5, RLHF has two main steps: (1) training a reward model (which is itself an LLM), and (2) using that reward model to score the target LLM outputs and fine-tune it.</p>
+<pre><code class="language-python">&gt;
+&gt;
+=</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-6.5.webp" alt="Figure 6.5A two-stage overview of reinforcement learning with human feedback (RLHF). First, a reward model is trained on" loading="lazy" decoding="async" width="1128" height="902"><figcaption><span class="lbl">Figure 6.5</span>A two-stage overview of reinforcement learning with human feedback (RLHF). First, a reward model is trained on human-ranked responses to assign a preference score to each. Second, the LLM is updated using these reward scores within an RL objective to encourage preferred responses and discourage less desirable ones.</figcaption></figure>
+<p>The first step in RLHF is training a <em>reward model</em>, as illustrated in the top subpanel of figure 6.5. Here, we have the LLM generate multiple responses per prompt (for example, using the temperature scaling and top-<em>p</em> filtering approach explained in chapter 4) and ask human annotators to rank the answers from best to worst based on human preference.</p>
+<p>These human preferences are converted into training targets for the reward model using a statistical preference model that maps pairwise comparisons to relative quality scores. The reward model, which is usually a separate model initialized from a pretrained LLM, is trained to output a single-number (scalar) reward score for each response that reflects its perceived quality. The idea is that the reward model can automatically score new model outputs, eliminating the need for human annotation at every training step.</p>
+<p>The second step in RLHF trains the LLM on the reward scores the reward model assigns to its answers (for example, a bad answer may receive –2, and a good answer may receive +2).</p>
+<p>We’re discussing RLHF here because it can be viewed as a precursor to reasoning-focused RL methods such as reinforcement learning with verifiable rewards (RLVR). While the source of the training signals for RLHF and RLVR differs, the underlying structure of the pipeline (generating responses, scoring them, and updating the model via RL) is closely related.</p>
+<h3 id="h3-from-human-feedback-to-verifiable-rewards"><span class="num">6.1.2</span>From human feedback to verifiable rewards</h3>
+<p>RLHF can be fairly involved because it requires training an additional reward model, which is often a large LLM that is also expensive to train. Reinforcement learning with verifiable rewards (RLVR) simplifies this setup by replacing the LLM reward model with verifiable rewards, which are computed deterministically and without human annotation. For example, the math verifier introduced in chapter 3 is a verifiable reward generator for math problems. Given a math problem (and a correct solution), a math verifier automatically checks whether a generated solution’s final answer matches the ground truth and assigns a corresponding reward: 1 for a correct response and 0 for an incorrect one.</p>
+<p>In RLVR, the two-step RLHF pipeline shown in figure 6.5 collapses into a single training loop that resembles step 2 in RLHF: the model generates responses, the verifier assigns rewards, and these rewards are used directly to update the model. This simplified RLVR training procedure is outlined in figure 6.6.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.6.webp" alt="Figure 6.6Overview of RLVR. The LLM generates a response that is evaluated by a deterministic verifier, such as the math" loading="lazy" decoding="async" width="999" height="501"><figcaption><span class="lbl">Figure 6.6</span>Overview of RLVR. The LLM generates a response that is evaluated by a deterministic verifier, such as the math verifier from chapter 3, which assigns a correctness label that’s used as a reward signal within an RL objective to update the model.</figcaption></figure>
+<p>The popularity of RLVR can largely be traced to the success of DeepSeek-R1 in 2025 (<a href="https://arxiv.org/abs/2501.12948">https://arxiv.org/abs/2501.12948</a>), which demonstrated that strong reasoning performance can be achieved without relying on human preference data or a learned reward model. DeepSeek-R1 trained reasoning behavior by using automatically verifiable rewards, including correctness checks for math problems (similar to our verifier in chapter 3) and code compilation and execution for code-related tasks.</p>
+<p>Code execution is outside the scope of this book because it would require training the LLM in a secure execution environment. That would mean compiling and running model-generated code inside an isolated sandbox so it cannot access the host system, private files, or external services in unsafe ways, making the setup considerably more complex than solving math problems. Either way, the idea behind verifying math tasks (checking whether an answer is correct as a binary label) and code compilation (checking whether code compiles, also as a binary label) is similar, and the RLVR training algorithm would be identical.</p>
+<p>To summarize, RLVR offers several practical advantages over RLHF. First, it removes the need to train and maintain a separate reward model, which is often comparable in size and cost to the base LLM.</p>
+<p>Second, RLVR requires access to reliable verification signals, which restricts it to certain domains, such as math and code. But verifiable rewards are deterministic and reproducible, meaning they produce the same result every time for the same output, which avoids the noise and inconsistency that arise in human preference annotations.</p>
+<p>Finally, RLVR scales naturally to large training sets because, given a reference solution, rewards can be computed automatically for any number of model-generated answers without additional human labeling effort.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>本节图 6.9 里那个 GRPO 目标函数的公式化推导（逐项拆解、GRPO 相比 PPO 省了什么、1/|o| 这一项为什么是后续改进的战场）在 <a href="06b-grpo-math.html"><b>6.2 GRPO 目标函数</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h2 id="h2-rlvr-using-grpo"><span class="num">6.2</span>RLVR using GRPO</h2>
+<p>Now that we’ve looked at the big picture and seen how RL fits within the overall development cycle of LLMs, we’ll turn to the implementation. Specifically, we’ll implement RLVR to train a reasoning model, as illustrated in the chapter road map in figure 6.7. This method is similar to DeepSeek-R1-Zero, but we’ll apply it at a much smaller scale, using a smaller model and less data, since a comparable full training run would require several hundred thousand dollars in GPU compute.</p>
+<p>RLVR defines the overall training setup, namely, the use of automatically verifiable rewards. In addition, we need a concrete <em>policy optimization</em> algorithm that can be used within this RLVR framework to update the model weights and train the model.</p>
+<p>The term “policy” is RL-specific jargon and refers, in this context, to the LLM we want to train. Specifically, we’ll use the <em>Group Relative Policy Optimization</em> (GRPO) algorithm for policy optimization. In short, RLVR determines what learning signal is available, and GRPO determines how that signal is used to update the model weights.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.7.webp" alt="Figure 6.7We’ve seen the two main RL approaches for LLMs, RLHF and RLVR. The remaining sections of this chapter focus on" loading="lazy" decoding="async" width="1073" height="852"><figcaption><span class="lbl">Figure 6.7</span>We’ve seen the two main RL approaches for LLMs, RLHF and RLVR. The remaining sections of this chapter focus on implementing RLVR using the GRPO algorithm, from loading the dataset to implementing the full training loop.</figcaption></figure>
+<h3 id="h3-policy-gradient-algorithms">Policy gradient algorithms</h3>
+<div class="plainbox">A widely used policy gradient algorithm for LLMs is Proximal Policy Optimization (PPO), which was popularized in RLHF. In principle, the same algorithm could also be applied in an RLVR setting. When training the DeepSeek-R1 reasoning models, the DeepSeek team opted for a simpler alternative, GRPO, which was originally introduced in their “DeepSeekMath” paper (https://arxiv.org/abs/2402.03300). GRPO is more resource friendly than PPO because it doesn’t require a separate value model to estimate the value function. Instead, GRPO derives its learning signal from relative comparisons within a group of sampled responses, which substantially reduces computational overhead. If you’re interested, you can find a more detailed side-by-side comparison of PPO and GRPO in my article “The State of Reinforcement Learning for LLM Reasoning” (https://magazine.sebastianraschka.com/p/the-state-of-llm-reasoning-model-training).</div>
+<div class="plainbox">In this chapter, we’ll focus on implementing RLVR using GRPO, much like what DeepSeek-R1 and other popular reasoning models use. In the next chapter, we’ll build on this foundation and introduce several practical extensions to GRPO that further improve training stability and reasoning performance.</div>
+<h3 id="h3-high-level-grpo-intuition-via-a-chef-analogy"><span class="num">6.2.1</span>High-level GRPO intuition via a chef analogy</h3>
+<p>The technical details of the GRPO algorithm for RLVR can initially be a bit overwhelming because it has many moving parts and a lot of domain-specific RL terminology. So before we start with a technical overview and implementation, take a look at figure 6.8, which introduces the technical terms and approach of GRPO through the analogy of a chef preparing a meal.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.8.webp" alt="Figure 6.8Overview of the GRPO algorithm for RLVR using a chef analogy. Multiple rollouts are generated and scored, rela" loading="lazy" decoding="async" width="1140" height="889"><figcaption><span class="lbl">Figure 6.8</span>Overview of the GRPO algorithm for RLVR using a chef analogy. Multiple rollouts are generated and scored, relative advantages are computed, and a policy gradient objective with a KL-based regularization loss term is used to update the model parameters.</figcaption></figure>
+<p>Walking through the flowchart in figure 6.8, imagine we’re running a small food delivery service:</p>
+<p>1 Each day, we receive a single customer request (the prompt) asking us to prepare a certain dish (for example, lasagna).</p>
+<p>2 For that request, we cook our famous lasagna dish, but while doing so, we try out several different recipe variations (the <em>rollouts</em>).</p>
+<p>3 After preparing the recipes, we create multiple dishes (<em>completions</em>). Note that in the LLM setting, a <em>rollout</em> refers to the entire generation process for a prompt, while a completion is the resulting output text. In practice, the two terms are often used interchangeably.</p>
+<p>4 Customers only give us feedback (the <em>reward</em>) after tasting the entire dish, not while it is being prepared. This means we judge the final result as a whole rather than judging the individual cooking steps.</p>
+<p>5 We compare how the dishes performed relative to each other based on the customer feedback from stage 4. This helps us identify which recipe variations received higher rewards and which received lower rewards for this particular request.</p>
+<p>6 For each completed dish, we also keep track of how typical it was of our current cooking style, that is, how closely it followed our usual techniques and ingredient choices (<em>logprobs</em>).</p>
+<p>7 Using relative feedback from stage 5 and how characteristic each dish was of our current cooking style from stage 6, we determine how to tweak the cooking style (<em>policy gradient loss</em>). Here, we want to reinforce choices that led to better dishes and reduce those that led to worse ones.</p>
+<p>8 At the same time, we consult our original cookbook.</p>
+<p>9 We then apply a style-preservation penalty that encourages trying new recipe variations but prevents overly drastic changes to our cooking style that could scare away existing customers.</p>
+<p>10 The preference-based adjustment and the cooking style-preservation penalty are combined into a single overall measure, or overall loss, that determines how the cooking style should change. The goal is to balance customer satisfaction with consistency.</p>
+<p>11 Finally, we update the cooking style (gradient-based model weight update) so that future dishes are more likely to satisfy customer preferences while remaining close to the original cookbook.</p>
+<p>Even in this relatively basic analogy, GRPO still has lots of components and moving parts.</p>
+<h3 id="h3-the-high-level-grpo-procedure"><span class="num">6.2.2</span>The high-level GRPO procedure</h3>
+<p>Following the chef analogy from the previous section, the flowchart in figure 6.9 provides a technical overview of the GRPO algorithm for RLVR, with concrete values that we will compute as we implement GRPO step by step.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.9.webp" alt="Figure 6.9Step-by-step GRPO update for RLVR. (1) A prompt is sampled and multiple rollouts are generated. (2) Each rollo" loading="lazy" decoding="async" width="1143" height="1378"><figcaption><span class="lbl">Figure 6.9</span>Step-by-step GRPO update for RLVR. (1) A prompt is sampled and multiple rollouts are generated. (2) Each rollout is scored using a verifiable reward. (3) Group-relative advantages are computed from these rewards. (4) The log probability of each rollout under the current model is calculated. (5) Advantages and log probabilities are combined to form the policy gradient loss. (6) A KL regularization term against a reference model is added, and the resulting total loss is used to update the model parameters.</figcaption></figure>
+<p>The GRPO outline in figure 6.9 contains many technical components. We’ll start by implementing a simplified version of GRPO that omits the <em>KL loss</em> term shown on the right side of the figure. In chapter 7, we’ll add this missing KL loss term for completeness. The KL loss is part of the original GRPO formulation, but it is not strictly essential. Many LLM developers omit it in practice because doing so simplifies implementation and can sometimes improve modeling performance.</p>
+<aside><span class="tag">Note</span>Readers experienced with GRPO or other policy gradient methods may wonder about the use of clipped policy ratios; we’ll cover them in the next chapter.</aside>
+<p>If the overview shown in figure 6.9 looks complicated, don’t worry. We will build up the algorithm step by step. For now, it’s best to treat figure 6.9 as a high-level road map that will help orient us as we work through the individual pieces.</p>
+<h2 id="h2-loading-a-pretrained-model-3"><span class="num">6.3</span>Loading a pretrained model</h2>
+<p>As in previous chapters, we’ll begin by loading the pretrained model (see stage 5 in figure 6.10), which we’ll then use to generate the rollouts (answers to a prompt) needed for GRPO.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.10.webp" alt="Figure 6.10In stage 5, we load the pretrained model (this section) and dataset (next section) that we will use for the m" loading="lazy" decoding="async" width="1089" height="771"><figcaption><span class="lbl">Figure 6.10</span>In stage 5, we load the pretrained model (this section) and dataset (next section) that we will use for the model training.</figcaption></figure>
+<p>The following listing shows the same code we’ve used previously for loading the tokenizer and base model.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> get_device
+<span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+     load_model_and_tokenizer
+)
+device = get_device<span class="tok-kw">()</span>
+device = torch.device<span class="tok-kw">(</span><span class="tok-st">"cpu"</span><span class="tok-kw">)</span>
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model=<span class="tok-st">"base"</span>,
+    device=device,
+    use_compile=<span class="tok-kw">False</span>
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.1</span>Loading the tokenizer and base model</figcaption></figure>
+<p>Note that the preceding code runs on the CPU by default, to ensure you get results that are more consistent with those shown in this chapter. Once you have gone through this chapter in full, I recommend deleting the line <code>device = torch.device("cpu")</code> and running the chapter code on a GPU.</p>
+<p>Next, to ensure that the model is loaded correctly, we’ll check it with the temperature and top-<em>p</em> sampler code from chapter 4 on a simple math prompt.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> render_prompt
+<span class="tok-kw">from</span> reasoning_from_scratch.ch04 <span class="tok-kw">import</span> (
+    generate_text_stream_concat_flex,
+    generate_text_top_p_stream_cache
+)
+raw_prompt = (
+    <span class="tok-st">"Half the value of $3x-9$ is $x+37$. "</span>
+    <span class="tok-st">"What is the value of $x$?"</span>
+)
+prompt = render_prompt<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span>
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.9</span>,
+    top_p=<span class="tok-fn">0.9</span>
+<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>response<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.2</span>Generating text with temperature scaling and top-p sampling</figcaption></figure>
+<p>The model prints <code>" \boxed{58}"</code>, which is an incorrect answer (<code>83</code> is correct), but that’s okay because the goal here was merely to make sure that the code runs without issue.</p>
+<h2 id="h2-loading-a-math-training-subset"><span class="num">6.4</span>Loading a MATH training subset</h2>
+<p>Next, we’ll load the dataset that we’ll use to train the model with GRPO. We’ll use a non-overlapping training subset derived from the original MATH dataset, which means that all MATH-500 evaluation problems are explicitly excluded from the training data. This prevents data leakage and ensures a clean separation between training and evaluation, as illustrated in figure 6.11.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.11.webp" alt="Figure 6.11Structure and split of the MATH dataset. The full dataset contains about 12,500 problems divided into a 500-p" loading="lazy" decoding="async" width="1099" height="699"><figcaption><span class="lbl">Figure 6.11</span>Structure and split of the MATH dataset. The full dataset contains about 12,500 problems divided into a 500-problem test set (MATH-500), which we used for model evaluation in chapter 3. A non-overlapping set of 12,000 problems is used for training in this chapter.</figcaption></figure>
+<aside><span class="tag">Note</span>For details on how this dataset was constructed, see https://github.com/rasbt/math_full_minus_math500.</aside>
+<p>To load the 12,000 math problems from the MATH training set shown in figure 6.11, we’ll define the following <code>load_math_train</code> function. It is similar to the <code>load_math500_ test</code> function in chapter 3 except that we specify a different file path.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> json
+<span class="tok-kw">import</span> requests
+<span class="tok-kw">from</span> pathlib <span class="tok-kw">import</span> Path
+<span class="tok-kw">def</span> load_math_train(local_path=<span class="tok-st">"math_train.json"</span>, save_copy=<span class="tok-kw">True</span>):
+    local_path = Path<span class="tok-kw">(</span>local_path<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.3</span>Loading the MATH training set</figcaption></figure>
+<pre><code class="language-python">    url = (
+        <span class="tok-st">"https://raw.githubusercontent.com/rasbt/"</span>
+        <span class="tok-st">"math_full_minus_math500/refs/heads/main/"</span>
+        <span class="tok-st">"math_full_minus_math500.json"</span>
+    )
+    backup_url = (
+        <span class="tok-st">"https://f001.backblazeb2.com/file/reasoning-from-scratch/"</span>
+        <span class="tok-st">"MATH/math_full_minus_math500.json"</span>
+    )
+    <span class="tok-kw">if</span> local_path.exists<span class="tok-kw">()</span>:
+        <span class="tok-kw">with</span> local_path.open<span class="tok-kw">(</span><span class="tok-st">"r"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+            data = json.load<span class="tok-kw">(</span>f<span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        <span class="tok-kw">try</span>:
+            r = requests.get<span class="tok-kw">(</span>url, timeout=<span class="tok-fn">30</span><span class="tok-kw">)</span>
+            r.raise_for_status<span class="tok-kw">()</span>
+        <span class="tok-kw">except</span> requests.RequestException:
+            print<span class="tok-kw">(</span><span class="tok-st">"Using backup URL."</span><span class="tok-kw">)</span>
+            r = requests.get<span class="tok-kw">(</span>backup_url, timeout=<span class="tok-fn">30</span><span class="tok-kw">)</span>
+            r.raise_for_status<span class="tok-kw">()</span>
+        data = r.json<span class="tok-kw">()</span>
+        <span class="tok-kw">if</span> save_copy:
+            <span class="tok-kw">with</span> local_path.open<span class="tok-kw">(</span><span class="tok-st">"w"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+                json.dump<span class="tok-kw">(</span>data, f, indent=<span class="tok-fn">2</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> data
+math_train = load_math_train()
+print(<span class="tok-st">"Dataset size:"</span>, len(math_train))</code></pre>
+<p>The preceding code should print <code>"Dataset</code> <code>size:</code> <code>12000"</code> to indicate that the dataset was loaded correctly.</p>
+<p>Next, we can print one of the 12,000 entries to get an idea of the dataset structure. For this, we’ll use the <code>pprint</code> function from the <code>pprint</code> standard library because it provides nicer formatting for dictionary entries than the regular <code>print</code> function:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> pprint <span class="tok-kw">import</span> pprint
+pprint<span class="tok-kw">(</span>math_train<span class="tok-kw">[</span><span class="tok-fn">4</span><span class="tok-kw">])</span></code></pre>
+<p>This is the resulting entry (index 4 corresponds to the fifth entry in the dataset):</p>
+<pre><code class="language-python">{
+    <span class="tok-st">"answer"</span>: <span class="tok-st">"6"</span>,
+    <span class="tok-st">"level"</span>: <span class="tok-st">"Level 3"</span>,
+    <span class="tok-st">"problem"</span>: (
+        <span class="tok-st">"Sam is hired for a 20-day period. On days that he "</span>
+        <span class="tok-st">"works, he earns $</span>\\<span class="tok-st">$60. For each day that he does "</span>
+        <span class="tok-st">"not work, $</span>\\<span class="tok-st">$30 is subtracted from his earnings. "</span>
+        <span class="tok-st">"At the end of the 20-day period, he received "</span>
+        <span class="tok-st">"$</span>\\<span class="tok-st">$660. How many days did he not work?"</span>
+    ),
+    <span class="tok-st">"solution"</span>: (
+        <span class="tok-st">"Call $x$ the number of days Sam works and $y$ the "</span>
+        <span class="tok-st">"number of days he does not... Thus, Sam did not "</span>
+        <span class="tok-st">"work for $</span>\\<span class="tok-st">boxed</span>{6}<span class="tok-st">$ days."</span>
+    ),
+    <span class="tok-st">"type"</span>: <span class="tok-st">"Algebra"</span>,
+    <span class="tok-st">"unique_id"</span>: <span class="tok-fn">4</span>,
+}</code></pre>
+<p>As you can see, each dataset example is stored as a dictionary with several fields. For training, the relevant fields are <code>"problem"</code>, which serves as the prompt, and <code>"answer"</code>, which is the target against which we verify the model’s output using the math verifier.</p>
+<p>The dataset also includes a full worked solution in the <code>"solution"</code> field. While such step-by-step solutions could in principle be used to evaluate intermediate reasoning steps, doing so would unnecessarily constrain the model and risk overfitting to a specific solution and style. Instead, we want to allow the model to explore the solution space more freely.</p>
+<h2 id="h2-sampling-rollouts"><span class="num">6.5</span>Sampling rollouts</h2>
+<p>Now that we’ve set up the pretrained base model and loaded the dataset, we are ready to implement the GRPO stages, as illustrated in figure 6.12.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.12.webp" alt="Figure 6.12This and the following sections implement the GRPO stages needed to train the LLM via verifiable rewards on t" loading="lazy" decoding="async" width="1089" height="733"><figcaption><span class="lbl">Figure 6.12</span>This and the following sections implement the GRPO stages needed to train the LLM via verifiable rewards on the MATH dataset.</figcaption></figure>
+<figure class="fig"><img src="../assets/img/barm-figure-6.13.webp" alt="Figure 6.13Step-by-step GRPO update for RLVR (without the KL loss term). We’ll begin by prompting the LLM to generate di" loading="lazy" decoding="async" width="1020" height="984"><figcaption><span class="lbl">Figure 6.13</span>Step-by-step GRPO update for RLVR (without the KL loss term). We’ll begin by prompting the LLM to generate different rollouts.</figcaption></figure>
+<p>Figure 6.13 revisits the GRPO overview we introduced earlier in a simplified form that omits the KL loss term, short for Kullback-Leibler divergence loss. We’ll add it in the next chapter. We can think of the KL loss as a penalty term that discourages the updated model from drifting too far from a reference model. Figure 6.13 will serve as a simplified road map that we can refer to as we step through the algorithm’s components.</p>
+<p>As shown in figure 6.13, we’ll first use the LLM to generate multiple rollouts. Here, <em>rollout</em> is an RL term that simply refers to a complete answer generated by the model for a given prompt.</p>
+<p>We could reuse the <code>generate_text_stream_concat_flex</code> function from listing 6.2 to generate the rollouts. When we defined that function earlier, though, we decorated it with <code>@inference_mode</code>, which disables several PyTorch features for efficiency. Since we will later perform a backward pass, <code>@inference_mode</code> makes the function incompatible with our training setup. (Here, “backward pass” refers to the step where PyTorch computes gradients from the loss so that the optimizer can update the model weights.) Instead, we need the <code>@torch.no_grad</code> decorator, which disables gradient tracking during the forward pass without switching PyTorch into inference-only mode.</p>
+<p>Let’s rewrite the function in a more compact form and call it <code>sample_response</code>. This function will generate the same text as <code>generate_text_stream_concat_flex(..., </code></p>
+<pre><code class="language-python">generate_func=generate_text_top_p_stream_cache). We can verify this by observing</code></pre>
+<p>that, with the same <code>random_seed</code>, <code>temperature</code>, and <code>top_p</code> settings, both functions produce identical responses.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> KVCache
+<span class="tok-kw">from</span> reasoning_from_scratch.ch04 <span class="tok-kw">import</span> top_p_filter
+@torch.no_grad<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> sample_response(
+    model,
+    tokenizer,
+    prompt,
+    device,
+    max_new_tokens=<span class="tok-fn">512</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+):
+    input_ids = torch.tensor<span class="tok-kw">(</span>
+        tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>,
+        device=device
+        <span class="tok-kw">)</span>
+    cache = KVCache<span class="tok-kw">(</span>n_layers=model.cfg<span class="tok-kw">[</span><span class="tok-st">"n_layers"</span><span class="tok-kw">])</span>
+    model.reset_kv_cache<span class="tok-kw">()</span>
+    logits = model<span class="tok-kw">(</span>input_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+    generated = []
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>max_new_tokens<span class="tok-kw">)</span>:
+        <span class="tok-kw">if</span> temperature <span class="tok-kw">and</span> temperature != <span class="tok-fn">1.0</span>:
+            logits = logits / temperature
+        probas = torch.softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+        probas = top_p_filter<span class="tok-kw">(</span>probas, top_p<span class="tok-kw">)</span>
+        next_token = torch.multinomial<span class="tok-kw">(</span>
+            probas.cpu<span class="tok-kw">()</span>, num_samples=<span class="tok-fn">1</span>
+        <span class="tok-kw">)</span>.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span>
+        token_id = next_token.item<span class="tok-kw">()</span>
+        generated.append<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> (
+            tokenizer.eos_token_id <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+            <span class="tok-kw">and</span> token_id == tokenizer.eos_token_id
+        ):
+            <span class="tok-kw">break</span>
+        logits = model<span class="tok-kw">(</span>next_token, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+    full_token_ids = torch.cat<span class="tok-kw">(</span>
+        [input_ids,
+         torch.tensor<span class="tok-kw">(</span>generated, device=device, dtype=input_ids.dtype<span class="tok-kw">)</span>,]
+    <span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> full_token_ids, input_ids.numel<span class="tok-kw">()</span>, tokenizer.decode<span class="tok-kw">(</span>generated<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.4</span>Defining the rollout generation function</figcaption></figure>
+<p>Note that the function now also returns the token IDs of the prompt plus answer tokens, the number of tokens (<code>input_ids.numel()</code>), and the answer text (<code>tokenizer.decode(generated)</code>). Returning these will allow us to simplify several downstream functions later on.</p>
+<p>Otherwise, there is nothing new here. The code is simply a leaner version of what we developed previously; it combines the <code>generate_text_basic_stream_cache</code> function from chapter 2 directly with temperature and top-<em>p</em> sampling from chapter 4.</p>
+<p>Next, we’ll call the function on an example prompt, similar to listing 6.2.</p>
+<figure class="listing"><pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+raw_prompt = (
+    <span class="tok-st">"Half the value of $3x-9$ is $x+37$. "</span>
+    <span class="tok-st">"What is the value of $x$?"</span>
+)
+prompt = render_prompt<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span>
+token_ids, prompt_len, answer_text = sample_response<span class="tok-kw">(</span>
+            model=model,
+            tokenizer=tokenizer,
+            prompt=prompt,
+            device=device,
+            max_new_tokens=<span class="tok-fn">512</span>,
+            temperature=<span class="tok-fn">0.9</span>,
+            top_p=<span class="tok-fn">0.9</span>,
+        <span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>answer_text<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.5</span>Generating rollouts with temperature scaling and top-p sampling</figcaption></figure>
+<p>Previously, the <code>generate_text_stream_concat_flex</code> sampling function returned<code>"</code> <code>\boxed{58}".</code> Now the <code>sample_response</code> function explicitly includes the end-of-sequence token in its response: <code>"</code> <code>\boxed{58}&lt;|endoftext|&gt;"</code>. Including this <code>&lt;|endoftext|&gt; </code>token is not strictly necessary, but it prevents the model from unlearning how to generate end-of-sequence tokens during very long training runs.</p>
+<p>We could call <code>sample_response</code> multiple times to generate different rollouts, and we will do this later when implementing the full training loop. To keep this GRPO walk-through example simple and make it easier to follow the step-by-step GRPO outline in figure 6.13, we’ll instead assume that the model produced the following four short responses:</p>
+<pre><code class="language-python">rollouts = [
+    <span class="tok-kw">r</span><span class="tok-st">"\boxed{83}"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"The correct answer is \boxed{83}"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"The final answer is 83"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"We get \boxed{38}"</span>,
+]</code></pre>
+<h2 id="h2-calculating-rewards"><span class="num">6.6</span>Calculating rewards</h2>
+<p>The second stage of the GRPO procedure involves computing rewards for each rollout, as shown in figure 6.14.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.14.webp" alt="Figure 6.14The second stage in the GRPO pipeline computes the rewards for each rollout that the LLM generated in the fir" loading="lazy" decoding="async" width="1026" height="988"><figcaption><span class="lbl">Figure 6.14</span>The second stage in the GRPO pipeline computes the rewards for each rollout that the LLM generated in the first stage.</figcaption></figure>
+<p>The rewards are computed using the math verifier from chapter 3, and they’re primarily based on answer correctness. By setting <code>fallback=None</code> in the <code>reward_rlvr</code> function in the following listing, we also include an implicit format constraint. For instance, an answer only receives a reward of <code>1.0</code> if it is both correct and expressed in the required</p>
+<pre><code class="language-python">\boxed{} format.</code></pre>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+    extract_final_candidate, grade_answer
+)
+<span class="tok-kw">def</span> reward_rlvr(answer_text, ground_truth):
+    extracted = extract_final_candidate<span class="tok-kw">(</span>
+        answer_text, fallback=<span class="tok-kw">None</span>
+    <span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> extracted:
+        <span class="tok-kw">return</span> <span class="tok-fn">0.0</span>
+    correct = grade_answer<span class="tok-kw">(</span>extracted, ground_truth<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> float<span class="tok-kw">(</span>correct<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.6</span>Implementing the reward function</figcaption></figure>
+<p>Since the model receives a nonzero reward only if it answers correctly and writes the final answer in the <code>\boxed{}</code> format, we encourage it to learn to produce correct <em>and </em>properly formatted answers.</p>
+<p>Let’s give the <code>reward_rlvr</code> function a try and apply it to the rollouts.</p>
+<figure class="listing"><pre><code class="language-python">rollout_rewards = []
+<span class="tok-kw">for</span> answer <span class="tok-kw">in</span> rollouts:
+    reward = reward_rlvr<span class="tok-kw">(</span>answer_text=answer, ground_truth=<span class="tok-st">"83"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Answer: </span>{answer!r}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Reward: </span>{reward}\n<span class="tok-st">"</span><span class="tok-kw">)</span>
+    rollout_rewards.append<span class="tok-kw">(</span>reward<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.7</span>Applying the reward function to all rollouts</figcaption></figure>
+<p>The resulting outputs are as follows:</p>
+<pre><code class="language-python">Answer: '\\boxed{83}'
+Reward: 1.0
+Answer: 'The correct answer is \\boxed{83}'
+Reward: 1.0
+Answer: 'The final answer is 83'
+Reward: 0.0
+Answer: 'We get \\boxed{38}'
+Reward: 0.0</code></pre>
+<p>As you can see, the reward function works as intended and only provides a reward of <code>1.0</code> if the answer contains the correct result (<code>83</code>) and uses the <code>\boxed{}</code> format.</p>
+<p>Note that the DeepSeek-R1 team also tried to use process reward models to score intermediate solution steps during training. These attempts were unsuccessful, and the researchers concluded that it is better to train only on final-answer correctness rewards, without intermediate rewards.</p>
+<h3 id="h3-exercise-6-1-adding-format-aware-reward-shaping">Exercise 6.1: Adding format-aware reward shaping</h3>
+<div class="plainbox">Extend the <code>reward_rlvr</code> function from this chapter so that it assigns partial credit based on output format. Specifically, modify the reward function so that it returns <code>1.0</code> if the model produces the correct answer in the required <code>\boxed{}</code> format, <code>0.5</code> if the answer is correct but not boxed, and <code>0.0</code> otherwise.</div>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="06c-seq-logprob-math.html"><b>6.7 advantage 组内归一化</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h2 id="h2-preparing-learning-signals-from-rollouts-via-advantages"><span class="num">6.7</span>Preparing learning signals from rollouts via advantages</h2>
+<p>We’ll now move on from rewards to the so-called <em>advantages</em>, as shown in figure 6.15. While rewards tell us how well each individual rollout performed, advantages capture how a rollout performed relative to other rollouts generated for the same prompt.</p>
+<p>The advantage values shown in figure 6.15 are computed by a simple formula:</p>
+<ul><li>𝑟𝑖 denotes the reward of the <em>i</em>-th rollout.</li></ul>
+<p>Here</p>
+<ul><li>𝜇𝑟 is the mean reward across the group of rollouts.</li></ul>
+<ul><li>σ𝑟 is the corresponding standard deviation.</li></ul>
+<ul><li>ϵ is a small constant added for numerical stability to avoid division-by-zero errors.</li></ul>
+<p>In code, we can implement the advantage calculation as follows.</p>
+<figure class="listing"><pre><code class="language-python">rewards = torch.tensor<span class="tok-kw">(</span>rollout_rewards, device=device<span class="tok-kw">)</span>
+advantages = (rewards - rewards.mean<span class="tok-kw">()</span>) / (rewards.std<span class="tok-kw">()</span> + <span class="tok-fn">1e-4</span>)
+print<span class="tok-kw">(</span>rewards<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>advantages<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.8</span>Calculating advantages</figcaption></figure>
+<p>The rewards, which we computed in the previous section, are <code>[1., 1., 0., 0.]</code>, and the corresponding advantages are <code>[0.8659, 0.8659, -0.8659, -0.8659]</code>. These advantage values capture which responses performed better than average and which performed worse than average within the group.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.15.webp" alt="Figure 6.15The third GRPO stage computes the advantage values from the correctness rewards for the answers (rollouts)." loading="lazy" decoding="async" width="1027" height="991"><figcaption><span class="lbl">Figure 6.15</span>The third GRPO stage computes the advantage values from the correctness rewards for the answers (rollouts).</figcaption></figure>
+<aside><span class="tag">Note</span>The “GR” (group relative) in GRPO refers to the fact that GRPO generates multiple answers (rollouts) per prompt and compares them relative to each other to construct a learning signal.</aside>
+<p>You might still wonder what the point of converting rewards into advantages is. At a practical level, the advantage values directly scale the gradients during the policy update. If the advantage is positive, the gradient increases the likelihood of the actions that produced that rollout. If it is negative, the gradient decreases their likelihood. Rollouts with advantages close to zero contribute very little.</p>
+<h3 id="h3-exercise-6-2-zero-advantage-cases">Exercise 6.2: Zero-advantage cases</h3>
+<div class="plainbox">Modify the rollout rewards so that all rollouts receive the same reward (for example, force all rewards to <code>0.0</code> or all to <code>1.0</code>). Run the advantage computation and verify that the resulting GRPO loss is zero. Why is this behavior desirable in Group Relative Policy Optimization?</div>
+<h2 id="h2-scoring-rollouts-with-sequence-log-probabilities"><span class="num">6.8</span>Scoring rollouts with sequence log probabilities</h2>
+<p>We calculated the rewards and then the advantages from them. Now we’ll take a separate branch from the rollouts and compute their log probabilities (logprobs), as shown in figure 6.16. Logprobs measure how likely the model considers each generated token to be under its current parameters, as discussed in the previous chapter.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.16.webp" alt="Figure 6.16The fourth stage in the GRPO pipeline computes log probabilities for each rollout. It is related to the logpr" loading="lazy" decoding="async" width="1031" height="963"><figcaption><span class="lbl">Figure 6.16</span>The fourth stage in the GRPO pipeline computes log probabilities for each rollout. It is related to the logprob scorer we developed in the previous chapter.</figcaption></figure>
+<p>As shown in figure 6.16, these logprobs, together with the advantages, form the core ingredients of the GRPO policy gradient loss, which we will implement later on.</p>
+<p>In the previous chapter (listing 5.8), we implemented an <code>avg_logprob_answer</code> function that computes per-token logprobs for the model’s answer tokens. These values are obtained by evaluating the likelihood the model assigns to each generated token under its current parameters.</p>
+<p>When averaged across the response, these values are often referred to as token-level logprobs and are commonly used for scoring LLM outputs. Averaging is preferred in this context because it provides length normalization, which makes the scores comparable across responses of different lengths.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="06c-seq-logprob-math.html"><b>6.8 序列 logprob 与 6.9 策略梯度损失</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-mathematical-definition-of-token-level-log-probabilities">Mathematical definition of token-level log probabilities</h3>
+<div class="plainbox">Mathematically, the token-level logprobs we computed in the previous chapter can be written as</div>
+<ul><li>𝑦1, 𝑦2, ..., 𝑦𝑇 denote the tokens in the generated response of length <em>T</em>.</li></ul>
+<div class="plainbox">Here</div>
+<ul><li>𝑦&lt;t represents all previously generated tokens.</li><li><em>x </em>is the input prompt.</li><li><em>W </em>denotes the model’s weight parameters.</li></ul>
+<div class="plainbox">This expression is mathematically identical to the one used in the previous chapter; we simply switch from x to y to distinguish the generated output tokens from the input prompt.</div>
+<p>The <code>avg_logprob_answer</code> function from listing 5.8 is repeated and used here to compute the logprobs for the previous <code>prompt</code> and <code>answer_text</code> for illustration.</p>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> avg_logprob_answer(model, tokenizer, prompt, answer, device=<span class="tok-st">"cpu"</span>):
+    prompt_ids = tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>
+    answer_ids = tokenizer.encode<span class="tok-kw">(</span>answer<span class="tok-kw">)</span>
+    full_ids = torch.tensor<span class="tok-kw">(</span>prompt_ids + answer_ids, device=device<span class="tok-kw">)</span>
+    logits = model<span class="tok-kw">(</span>full_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    logprobs = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    start = len<span class="tok-kw">(</span>prompt_ids<span class="tok-kw">)</span> - <span class="tok-fn">1</span>
+    end = full_ids.shape<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> - <span class="tok-fn">1</span></code></pre><figcaption><span class="lbl">Listing 6.9</span>Computing token-level log probabilities (similar to chapter 5)</figcaption></figure>
+<pre><code class="language-python">    t_idx = torch.arange<span class="tok-kw">(</span>start, end, device=device<span class="tok-kw">)</span>
+    next_tokens = full_ids<span class="tok-kw">[</span>start + <span class="tok-fn">1</span> : end + <span class="tok-fn">1</span><span class="tok-kw">]</span>
+    next_token_logps = logprobs<span class="tok-kw">[</span>t_idx, next_tokens<span class="tok-kw">]</span>
+    <span class="tok-kw">return</span> torch.mean<span class="tok-kw">(</span>next_token_logps<span class="tok-kw">)</span>.item<span class="tok-kw">()</span></code></pre>
+<pre><code class="language-python">avg_logprob_val = avg_logprob_answer<span class="tok-kw">(</span>
+                   model, tokenizer,
+                   prompt=prompt,
+                   answer=answer_text,
+                   device=device<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>avg_logprob_val<span class="tok-kw">)</span>
+This returns -0.061279296875.</code></pre>
+<p>In GRPO, we do not use averaged token-level logprobs. Instead, we work with sequence-level logprobs. That’s because GRPO assigns a single reward and advantage to each rollout, which applies to the entire generated response. Intuitively, logprob should reflect how likely the model was to generate the whole sequence, not an average per token.</p>
+<p>We compute sequence-level logprobs by summing the logprobs of all generated tokens. (This sum corresponds to the log likelihood of producing the full response under the current model parameters.) In contrast, averaging token-level logprobs normalizes by sequence length. While this normalization is useful for scoring and comparing responses of different lengths, it would unintentionally rescale the learning signal in policy optimization and cause longer and shorter responses to contribute unevenly to the update. That kind of length-based rescaling is not part of the original GRPO formulation, which instead uses sequence-level logprobs for the whole rollout. We will revisit token-level logprobs in the next chapter when improving the algorithm.</p>
+<p>We can convert the token-level, length-normalized score into a sequence-level logprob by dropping the averaging step and replacing <code>torch.mean(next_token_logps)</code> with <code>torch.sum(next_token_logps)</code> in the code in listing 6.9.</p>
+<p>The same result can also be obtained by multiplying the averaged logprob by the number of answer tokens, as long as the token count matches exactly:</p>
+<pre><code class="language-python">sequence_logprob_val = avg_logprob_val * (
+    len<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>answer_text<span class="tok-kw">))</span>
+)
+print<span class="tok-kw">(</span>sequence_logprob_val<span class="tok-kw">)</span></code></pre>
+<p>This now returns <code>-16.239013671875</code>.</p>
+<p>These sequence-level logprobs scale linearly with the sequence length <em>T</em>, which means that longer responses generally receive more negative logprob values. As a result, for two equally good answers, the optimization implicitly favors the shorter one, since it is cheaper in terms of likelihood. Summed logprobs therefore encourage the model to stop earlier unless producing a longer response is justified by a higher reward.</p>
+<p>So, as mentioned before, we can replace <code>torch.mean</code> with <code>torch.sum</code> in the function to obtain sequence-level logprobs. Because we ran the function in inference mode in the previous chapter using the <code>@torch.inference_mode()</code> decorator, we need to redefine it without the decorator so that PyTorch can track gradients.</p>
+<p>In addition, because <code>sample_response</code> from listing 6.4 already returns the <code>token_ids</code> and <code>prompt_len</code>, we can simplify the implementation by dropping the explicit tokenization step and the construction of <code>full_ids</code>.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> sequence_logprob_draft(model, token_ids, prompt_len):
+    logits = model<span class="tok-kw">(</span>token_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.float<span class="tok-kw">()</span>
+    logprobs = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    start = prompt_len - <span class="tok-fn">1</span>
+    end = token_ids.shape<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> - <span class="tok-fn">1</span>
+    t_idx = torch.arange<span class="tok-kw">(</span>start, end, device=token_ids.device<span class="tok-kw">)</span>
+    next_tokens = token_ids<span class="tok-kw">[</span>start + <span class="tok-fn">1</span> : end + <span class="tok-fn">1</span><span class="tok-kw">]</span>
+    next_token_logps = logprobs<span class="tok-kw">[</span>t_idx, next_tokens<span class="tok-kw">]</span>
+    <span class="tok-kw">return</span> torch.sum<span class="tok-kw">(</span>next_token_logps<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>sequence_logprob_draft<span class="tok-kw">(</span>model, token_ids, prompt_len<span class="tok-kw">))</span></code></pre><figcaption><span class="lbl">Listing 6.10</span>Computing sequence-level log probabilities</figcaption></figure>
+<p>This produces the following output:</p>
+<pre><code class="language-python">tensor(-16.2998, grad_fn=&lt;SumBackward0&gt;)</code></pre>
+<p>The result is similar to the <code>-16.2421875</code> we got earlier (the difference is due to floating-point behavior and rounding).</p>
+<p>PyTorch internally builds a computation graph that records each differentiable operation applied to a tensor. The <code>SumBackward0</code> entry shows that the summation of token log probabilities is part of this graph, which means gradients can propagate back through the sequence-level log probability to the model parameters.</p>
+<p>This is exactly what we’ll need for policy optimization later, when we implement the training loop to update the model weights via a backward pass. The backward pass applies the backpropagation algorithm, which is the standard method used in deep learning to compute gradients and update neural network weights.</p>
+<h3 id="h3-pytorch-computation-graphs-gradients-and-backpropagation">PyTorch computation graphs, gradients, and backpropagation</h3>
+<div class="plainbox">As the model produces an output, PyTorch records each mathematical operation that leads from the model parameters to that output. This record is called the computation graph. When we later run the backward pass, PyTorch uses this graph to perform backpropagation; that is, it computes gradients that describe how changes to the </div>
+<div class="plainbox">model’s parameters would affect the final result. If an operation is part of this graph, PyTorch can compute gradients through it during training. Understanding PyTorch’s computation graphs is not required for this chapter, but you can learn more, if you’re interested, in my tutorial at https://sebastianraschka.com/teaching/pytorch-1h/#3-seeing-models-as-computation-graphs.</div>
+<p>This draft implementation works, but we can simplify it a bit and make it more efficient for GPUs. In particular, we can avoid explicitly constructing index ranges and instead use <code>torch.gather</code> to directly select the logprob corresponding to the generated tokens. The following listing shows a more compact, optimized version of the same computation that produces identical results while being easier to read and faster to execute.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> sequence_logprob(model, token_ids, prompt_len):
+    logits = model<span class="tok-kw">(</span>token_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.float<span class="tok-kw">()</span>
+    logprobs = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    selected = logprobs<span class="tok-kw">[</span>:-<span class="tok-fn">1</span><span class="tok-kw">]</span>.gather<span class="tok-kw">(</span>
+        <span class="tok-fn">1</span>, token_ids<span class="tok-kw">[</span><span class="tok-fn">1</span>:<span class="tok-kw">]</span>.unsqueeze<span class="tok-kw">(</span>-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    <span class="tok-kw">)</span>.squeeze<span class="tok-kw">(</span>-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> torch.sum<span class="tok-kw">(</span>selected<span class="tok-kw">[</span>prompt_len - <span class="tok-fn">1</span>:<span class="tok-kw">])</span>
+print<span class="tok-kw">(</span>sequence_logprob<span class="tok-kw">(</span>model, token_ids, prompt_len<span class="tok-kw">))</span>
+Like the previous code, this returns tensor(-16.2998, grad_fn=&lt;SumBackward0&gt;).</code></pre><figcaption><span class="lbl">Listing 6.11</span>Optimized sequence-level log probabilities code</figcaption></figure>
+<aside><span class="tag">Tip</span>We could compute these logprobs directly in the sample_response function, which would improve efficiency by avoiding calling model(...) twice, in</aside>
+<pre><code class="language-python">both the sample_response and sequence_logprob functions.</code></pre>
+<p>Finally, with our robust and efficient sequence-level logprob function in place, we can calculate the respective logprobs of the four different rollouts.</p>
+<figure class="listing"><pre><code class="language-python">rollouts = [
+    <span class="tok-kw">r</span><span class="tok-st">"\boxed{83}"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"The correct answer is \boxed{83}"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"The final answer is 83"</span>,
+    <span class="tok-kw">r</span><span class="tok-st">"We get \boxed{38}"</span>,
+]
+rollout_logps = []
+<span class="tok-kw">for</span> text <span class="tok-kw">in</span> rollouts:
+    token_ids = tokenizer.encode<span class="tok-kw">(</span>prompt + <span class="tok-st">"</span> <span class="tok-st">"</span> + text<span class="tok-kw">)</span>
+    logprob = sequence_logprob<span class="tok-kw">(</span>
+        model=model,
+        token_ids=torch.tensor<span class="tok-kw">(</span>token_ids, device=device<span class="tok-kw">)</span>,
+        prompt_len=prompt_len,
+    <span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Answer: </span>{text}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Logprob: </span>{logprob.item<span class="tok-kw">()</span>:.4f}\n<span class="tok-st">"</span><span class="tok-kw">)</span>
+    rollout_logps.append<span class="tok-kw">(</span>logprob<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.12</span>Computing sequence-level log probabilities of all rollouts</figcaption></figure>
+<p>This prints the following:</p>
+<pre><code class="language-python">Answer: \boxed{83}
+Logprob: -7.9243
+Answer: The correct answer is \boxed{83}
+Logprob: -20.1546
+Answer: The final answer is 83
+Logprob: -16.6130
+Answer: We get \boxed{38}
+Logprob: -23.3677</code></pre>
+<p>As you can see, shorter and more concise answers receive higher (less negative) sequence-level logprobs than longer or more verbose responses. The exception is the last answer, which receives the lowest score. Note that this is the only answer that contains the incorrect numerical answer value (<code>38</code> instead of <code>83</code>), so this also makes intuitive sense.</p>
+<p>Overall, this illustrates how summed logprobs naturally favor concise outputs, which is consistent with their role in GRPO when rewards and advantages are applied at the sequence level.</p>
+<h2 id="h2-from-advantages-to-policy-updates-via-the-grpo-loss"><span class="num">6.9</span>From advantages to policy updates via the GRPO loss</h2>
+<p>We’ll now implement the fifth stage of the GRPO pipeline, where the previously computed advantages and logprobs are combined into a policy gradient loss. We’ll implement the subsequent weight update (stage 6) later as part of the training loop, as shown in figure 6.17.</p>
+<p>First, we’ll convert the list of rollout logprobs from the previous section into a PyTorch tensor. Then, we’ll compute the policy gradient loss by multiplying each rollout’s sequence-level logprob by its corresponding advantage, taking the mean across rollouts, and applying a negative sign. Because PyTorch optimizers are defined to <em>minimize</em> a loss, objectives that are naturally written as maximization problems must be sign-flipped.</p>
+<figure class="listing"><pre><code class="language-python">logps = torch.stack<span class="tok-kw">(</span>rollout_logps<span class="tok-kw">)</span>
+pg_loss =-(advantages.detach<span class="tok-kw">()</span> * logps).mean<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 6.13</span>Computing the policy gradient loss</figcaption></figure>
+<pre><code class="language-python">print<span class="tok-kw">(</span>logps<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>pg_loss<span class="tok-kw">)</span></code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-6.17.webp" alt="Figure 6.17The fifth stage in the GRPO pipeline computes the policy gradient loss that we’ll use to update the model. St" loading="lazy" decoding="async" width="996" height="1042"><figcaption><span class="lbl">Figure 6.17</span>The fifth stage in the GRPO pipeline computes the policy gradient loss that we’ll use to update the model. Stage 6, the model weight update, will be implemented later as part of the training loop.</figcaption></figure>
+<p>This prints the following for the logprobs:</p>
+<pre><code class="language-python">tensor([
+-7.9243, -20.1546, -16.6130, -23.3677],
+grad_fn=&lt;StackBackward0&gt;)</code></pre>
+<p>The resulting policy gradient loss value is as follows:</p>
+<pre><code class="language-python">tensor(-2.5764, grad_fn=&lt;NegBackward0&gt;)</code></pre>
+<p>Note that we use <code>.detach()</code> on the advantages because they are treated as fixed learning signals during the policy update. This prevents gradients from flowing back through the advantage computation, ensuring that only the model parameters influencing the logprobs are updated.</p>
+<p>In policy gradient methods, we want to maximize the advantage-weighted logprob of the rollouts, since higher log probabilities for high-advantage rollouts improve the policy. By multiplying this objective by −1, we convert the maximization problem into an equivalent minimization problem. Minimizing the negative objective produces the exact same parameter updates as maximizing the original one, while remaining compatible with PyTorch’s optimizer implementations.</p>
+<h3 id="h3-maximization-vs-minimization">Maximization vs. minimization</h3>
+<div class="plainbox">maximize is the simple scalar value 𝑓(𝑥) = 3. To illustrate sign flipping with a concrete example, suppose the objective we want to Under the maximization view, a larger value is better, so 3 is preferable to 2. PyTorch optimizers minimize, so they would try to reduce this value, which is the opposite of Now, suppose we flip the sign and define the loss as 𝐿(𝑥) = –𝑓(𝑥) = –3. Minimizing 𝐿(𝑥) what we want. is now equivalent to maximizing 𝑓(𝑥). For instance, if 𝐿(𝑥) decreases from −2 to −3, 𝑓(𝑥) increases from 2 to 3.</div>
+<h3 id="h3-mathematical-definition-of-the-policy-gradient-loss">Mathematical definition of the policy gradient loss</h3>
+<div class="plainbox">If you find it easier to follow the computations via mathematical notation, the policy gradient loss used in GRPO can be written as follows: Here,</div>
+<ul><li>𝑦𝑡</li></ul>
+<div class="plainbox">(𝑖), …, 𝑦𝑇ᵢ (𝑖) are the tokens of the <em>i</em>-th generated response of length 𝑇𝑖.</div>
+<ul><li>N denotes the number of rollouts.</li></ul>
+<ul><li>𝑦&lt;𝑡</li></ul>
+<div class="plainbox">(𝑖) represents all previously generated tokens in that response.</div>
+<ul><li>𝑥(𝑖) is the corresponding input prompt.</li><li>𝐴𝑖 is the advantage of the full rollout.</li></ul>
+<div class="plainbox">The inner sum computes the sequence-level log probability of a rollout, while the outer average computes the advantage-weighted log probabilities across rollouts.</div>
+<h2 id="h2-putting-everything-together-in-a-single-grpo-function"><span class="num">6.10</span>Putting everything together in a single GRPO function</h2>
+<p>We have now completed the most challenging parts of this chapter and walked through each GRPO stage in isolation. Next, we’ll combine the five GRPO stages shown in figure 6.18 into a single <code>compute_grpo_loss</code> function, which we’ll later use as part of the full training loop. (Note that the term “stage” here refers to a conceptual component of the GRPO loss computation, based on how we stepped through the GRPO algorithm; it’s not a training step in the outer optimization loop.)</p>
+<pre><code class="language-python">single compute_grpo_loss function</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-6.18.webp" alt="Figure 6.18The complete GRPO workflow where (1) multiple rollouts are generated for a prompt, (2) they are assigned corr" loading="lazy" decoding="async" width="888" height="1086"><figcaption><span class="lbl">Figure 6.18</span>The complete GRPO workflow where (1) multiple rollouts are generated for a prompt, (2) they are assigned correctness rewards, (3) they are converted into group-relative advantages, and (4) they are combined with log probabilities to (5) compute the policy gradient loss. The loss gradients (6) will be computed and used to update the model in the next section.</figcaption></figure>
+<p>The <code>compute_grpo_loss</code> function, which combines all the stages from figure 6.18 that we discussed previously, is shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> compute_grpo_loss(
+    model,
+    tokenizer,
+    example,
+    device,
+    num_rollouts=<span class="tok-fn">2</span>,
+    max_new_tokens=<span class="tok-fn">256</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+):
+    <span class="tok-kw">assert</span> num_rollouts &gt;= <span class="tok-fn">2</span>
+    roll_logps, roll_rewards, samples = [], [], []
+    prompt = render_prompt<span class="tok-kw">(</span>example<span class="tok-kw">[</span><span class="tok-st">"problem"</span><span class="tok-kw">])</span>
+    was_training = model.training
+    model.eval<span class="tok-kw">()</span>
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>num_rollouts<span class="tok-kw">)</span>:
+        token_ids, prompt_len, text = sample_response<span class="tok-kw">(</span>
+            model=model,
+            tokenizer=tokenizer,
+            prompt=prompt,
+            device=device,
+            max_new_tokens=max_new_tokens,
+            temperature=temperature,
+            top_p=top_p,
+        <span class="tok-kw">)</span>
+        reward = reward_rlvr<span class="tok-kw">(</span>text, example<span class="tok-kw">[</span><span class="tok-st">"answer"</span><span class="tok-kw">])</span>
+        logp = sequence_logprob<span class="tok-kw">(</span>model, token_ids, prompt_len<span class="tok-kw">)</span>
+        roll_logps.append<span class="tok-kw">(</span>logp<span class="tok-kw">)</span>
+        roll_rewards.append<span class="tok-kw">(</span>reward<span class="tok-kw">)</span>
+        samples.append<span class="tok-kw">(</span>
+            {
+                <span class="tok-st">"text"</span>: text,
+                <span class="tok-st">"reward"</span>: reward,
+                <span class="tok-st">"gen_len"</span>: token_ids.numel<span class="tok-kw">()</span> - prompt_len,
+            }
+        <span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> was_training:
+        model.train<span class="tok-kw">()</span>
+    rewards = torch.tensor<span class="tok-kw">(</span>roll_rewards, device=device<span class="tok-kw">)</span>
+    advantages = (rewards - rewards.mean<span class="tok-kw">()</span>) / (rewards.std<span class="tok-kw">()</span> + <span class="tok-fn">1e-4</span>)
+    logps = torch.stack<span class="tok-kw">(</span>roll_logps<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.14</span>Combining all the GRPO stages</figcaption></figure>
+<pre><code class="language-javascript">    pg_loss = -(advantages.detach<span class="tok-kw">()</span> * logps).mean<span class="tok-kw">()</span>
+    loss = pg_loss <span class="tok-cm"># In the next chapter we add a KL term here</span>
+    <span class="tok-kw">return</span> {
+        <span class="tok-st">"loss"</span>: loss.item<span class="tok-kw">()</span>,
+        <span class="tok-st">"pg_loss"</span>: pg_loss.item<span class="tok-kw">()</span>,
+        <span class="tok-st">"rewards"</span>: roll_rewards,
+        <span class="tok-st">"advantages"</span>: advantages.detach<span class="tok-kw">()</span>.cpu<span class="tok-kw">()</span>.tolist<span class="tok-kw">()</span>,
+        <span class="tok-st">"samples"</span>: samples,
+        <span class="tok-st">"loss_tensor"</span>: loss,
+    }</code></pre>
+<p>The <code>compute_grpo_loss</code> function is relatively self-explanatory because it follows the same stages we implemented manually in the previous sections. Note, though, that after stage 1, the code proceeds directly to stages 2 and 4 rather than stages 3 and 4. This is purely an implementation choice that simplifies the code structure by avoiding multiple nested <code>for</code> loops while preserving the same logical sequence of operations.</p>
+<p>Also note that the <code>pg_loss</code> (policy gradient loss) is identical to the overall loss in our examples. I intentionally omitted the KL loss term here; we’ll add it in chapter 7 for completeness. As discussed earlier, GRPO is often reported to perform better on math problems when the KL loss term is omitted, which is why we are adopting this simplified objective here.</p>
+<p>Next, let’s try the new <code>compute_grpo_loss</code> function on an example from the MATH training dataset to ensure that it works. We’ll only sample a small number of rollouts (<code>num_rollouts=2</code>) and generate a relatively small number of tokens (<code>max_new_ tokens=256</code>) for testing purposes. It may still take several seconds for the function to return the results.</p>
+<figure class="listing"><pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+stats = compute_grpo_loss<span class="tok-kw">(</span>
+    model=model,
+    tokenizer=tokenizer,
+    example=math_train<span class="tok-kw">[</span><span class="tok-fn">4</span><span class="tok-kw">]</span>,
+    device=device,
+    num_rollouts=<span class="tok-fn">2</span>,
+    max_new_tokens=<span class="tok-fn">256</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>
+<span class="tok-kw">)</span>
+pprint<span class="tok-kw">(</span>stats<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.15</span>Computing GRPO stages on a MATH training example</figcaption></figure>
+<p>The output is as follows:</p>
+<pre><code class="language-python">{<span class="tok-st">'advantages'</span>: [<span class="tok-fn">0.0</span>, <span class="tok-fn">0.0</span>],
+ <span class="tok-st">'loss'</span>: -<span class="tok-fn">0.0</span>,
+ <span class="tok-st">'loss_tensor'</span>: tensor<span class="tok-kw">(</span>-<span class="tok-fn">0</span>., grad_fn=&lt;NegBackward0&gt;<span class="tok-kw">)</span>,
+ <span class="tok-st">'pg_loss'</span>: -<span class="tok-fn">0.0</span>,
+ <span class="tok-st">'rewards'</span>: [<span class="tok-fn">0.0</span>, <span class="tok-fn">0.0</span>],
+ <span class="tok-st">'samples'</span>: [{<span class="tok-st">'gen_len'</span>: <span class="tok-fn">4</span>, <span class="tok-st">'reward'</span>: <span class="tok-fn">0.0</span>, <span class="tok-st">'text'</span>: <span class="tok-st">' 14&lt;|endoftext|&gt;'</span>},
+             {<span class="tok-st">'gen_len'</span>: <span class="tok-fn">256</span>,
+              <span class="tok-st">'reward'</span>: <span class="tok-fn">0.0</span>,
+              <span class="tok-st">'text'</span>: <span class="tok-st">' 4</span>\n<span class="tok-st">'</span>
+                      <span class="tok-st">'To solve the problem, let'</span>s <span class="tok-kw">break</span> it down step by step<span class="tok-st">'</span>
+                      <span class="tok-st">'...'</span>}</code></pre>
+<p>As you can see from the <code>'rewards'</code> and <code>'text'</code> entries in the <code>'samples'</code> field, the model answers incorrectly. As discussed in section 6.4, a correct answer must include <code>\boxed{6}</code>. Since this condition is not met, the reward is zero, which in turn yields zero advantages and a zero loss. In this case, if we were training the model, the gradient would be zero and the model parameters would not be updated.</p>
+<h2 id="h2-implementing-the-grpo-training-loop"><span class="num">6.11</span>Implementing the GRPO training loop</h2>
+<p>We now have all the necessary components in place to implement the full GRPO training loop. In this final section of the chapter, we’ll bring everything together to train the model via RLVR using the GRPO algorithm, as illustrated in figure 6.19.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.19.webp" alt="Figure 6.19We’ll now implement the training loop to update the model weights." loading="lazy" decoding="async" width="1088" height="733"><figcaption><span class="lbl">Figure 6.19</span>We’ll now implement the training loop to update the model weights.</figcaption></figure>
+<p>The training loop consists of eight main stages, as shown in figure 6.20. Most of these stages are standard components of a typical PyTorch training loop for deep neural networks, including LLMs. The only stage specific to reasoning models is stage 4, where we compute the GRPO loss rather than the standard classification loss used in many other types of deep neural networks and in LLM pretraining.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-6.20.webp" alt="Figure 6.20Outline of the training loop. The overall structure follows a standard deep learning training loop. The key d" loading="lazy" decoding="async" width="825" height="828"><figcaption><span class="lbl">Figure 6.20</span>Outline of the training loop. The overall structure follows a standard deep learning training loop. The key difference lies in how the loss is computed; instead of a standard supervised objective, the loss is obtained via the GRPO stages (stage 4).</figcaption></figure>
+<p>Before discussing the eight stages one by one, it’s helpful to first see how they are implemented in code. Listing 6.16 shows the full training loop illustrated in figure 6.20.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> time
+<span class="tok-kw">def</span> train_rlvr_grpo(
+    model,
+    tokenizer,
+    math_data,
+    device,
+    steps=<span class="tok-kw">None</span>,
+    num_rollouts=<span class="tok-fn">2</span>,
+    max_new_tokens=<span class="tok-fn">256</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+    lr=<span class="tok-fn">1e-5</span>,
+    checkpoint_every=<span class="tok-fn">50</span>,
+    checkpoint_dir=<span class="tok-st">"."</span>,
+    csv_log_path=<span class="tok-kw">None</span>,
+):
+    <span class="tok-kw">if</span> steps <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+        steps = len<span class="tok-kw">(</span>math_data<span class="tok-kw">)</span>
+    optimizer = torch.optim.AdamW<span class="tok-kw">(</span>model.parameters<span class="tok-kw">()</span>, lr=lr<span class="tok-kw">)</span>
+    model.train<span class="tok-kw">()</span>
+    current_step = <span class="tok-fn">0</span>
+    <span class="tok-kw">if</span> csv_log_path <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+        timestamp = time.strftime<span class="tok-kw">(</span><span class="tok-st">"%Y%m</span>%d<span class="tok-st">_%H%M%S"</span><span class="tok-kw">)</span>
+        csv_log_path = <span class="tok-kw">f</span><span class="tok-st">"train_rlvr_grpo_metrics_</span>{timestamp}<span class="tok-st">.csv"</span>
+    csv_log_path = Path<span class="tok-kw">(</span>csv_log_path<span class="tok-kw">)</span>
+    <span class="tok-kw">try</span>:
+        <span class="tok-kw">for</span> step <span class="tok-kw">in</span> range<span class="tok-kw">(</span>steps<span class="tok-kw">)</span>:
+            optimizer.zero_grad<span class="tok-kw">()</span>
+            current_step = step + <span class="tok-fn">1</span>
+            example = math_data<span class="tok-kw">[</span>step % len<span class="tok-kw">(</span>math_data<span class="tok-kw">)]</span>
+            stats = compute_grpo_loss<span class="tok-kw">(</span>
+                model=model,
+                tokenizer=tokenizer,
+                example=example,
+                device=device,
+                num_rollouts=num_rollouts,
+                max_new_tokens=max_new_tokens,
+                temperature=temperature,
+                top_p=top_p,
+            <span class="tok-kw">)</span>
+            stats<span class="tok-kw">[</span><span class="tok-st">"loss_tensor"</span><span class="tok-kw">]</span>.backward<span class="tok-kw">()</span>
+            torch.nn.utils.clip_grad_norm_<span class="tok-kw">(</span>model.parameters<span class="tok-kw">()</span>, <span class="tok-fn">1.0</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.16</span>Implementing the RLVR training loop</figcaption></figure>
+<pre><code class="language-python">            optimizer.step<span class="tok-kw">()</span></code></pre>
+<pre><code class="language-python">            reward_avg = torch.tensor<span class="tok-kw">(</span>stats<span class="tok-kw">[</span><span class="tok-st">"rewards"</span><span class="tok-kw">])</span>.mean<span class="tok-kw">()</span>.item<span class="tok-kw">()</span>
+            step_tokens = sum<span class="tok-kw">(</span>
+                sample<span class="tok-kw">[</span><span class="tok-st">"gen_len"</span><span class="tok-kw">]</span> <span class="tok-kw">for</span> sample <span class="tok-kw">in</span> stats<span class="tok-kw">[</span><span class="tok-st">"samples"</span><span class="tok-kw">]</span>
+            <span class="tok-kw">)</span>
+            avg_response_len = (
+                step_tokens / len<span class="tok-kw">(</span>stats<span class="tok-kw">[</span><span class="tok-st">"samples"</span><span class="tok-kw">])</span> <span class="tok-kw">if</span> stats<span class="tok-kw">[</span><span class="tok-st">"samples"</span><span class="tok-kw">]</span> <span class="tok-kw">else</span> <span class="tok-fn">0.0</span>
+            )
+            append_csv_metrics<span class="tok-kw">(</span>
+                csv_log_path, current_step, steps,
+                stats<span class="tok-kw">[</span><span class="tok-st">"loss"</span><span class="tok-kw">]</span>, reward_avg, avg_response_len,
+            <span class="tok-kw">)</span>
+            print<span class="tok-kw">(</span>
+                <span class="tok-kw">f</span><span class="tok-st">"[Step </span>{current_step}<span class="tok-st">/</span>{steps}<span class="tok-st">] "</span>
+                <span class="tok-kw">f</span><span class="tok-st">"loss=</span>{stats<span class="tok-kw">[</span><span class="tok-st">'loss'</span><span class="tok-kw">]</span>:.4f} <span class="tok-st">"</span>
+                <span class="tok-kw">f</span><span class="tok-st">"reward_avg=</span>{reward_avg:.3f} <span class="tok-st">"</span>
+                <span class="tok-kw">f</span><span class="tok-st">"avg_resp_len=</span>{avg_response_len:.1f}<span class="tok-st">"</span>
+            <span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">            <span class="tok-kw">if</span> checkpoint_every <span class="tok-kw">and</span> current_step % checkpoint_every == <span class="tok-fn">0</span>:
+                ckpt_path = save_checkpoint<span class="tok-kw">(</span>
+                    model=model,
+                    checkpoint_dir=checkpoint_dir,
+                    step=current_step,
+                <span class="tok-kw">)</span>
+                print<span class="tok-kw">(f</span><span class="tok-st">"Saved checkpoint to </span>{ckpt_path}<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">except</span> KeyboardInterrupt:
+        ckpt_path = save_checkpoint<span class="tok-kw">(</span>
+            model=model,
+            checkpoint_dir=checkpoint_dir,
+            step=max<span class="tok-kw">(</span><span class="tok-fn">1</span>, current_step<span class="tok-kw">)</span>,
+            suffix=<span class="tok-st">"interrupt"</span>,
+        <span class="tok-kw">)</span>
+        print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n<span class="tok-st">KeyboardInterrupt. Saved checkpoint to </span>{ckpt_path}<span class="tok-st">"</span><span class="tok-kw">)</span>
+        <span class="tok-kw">return</span> model
+    <span class="tok-kw">return</span> model</code></pre>
+<pre><code class="language-python"><span class="tok-kw">def</span> save_checkpoint(model, checkpoint_dir, step, suffix=<span class="tok-st">""</span>):
+    checkpoint_dir = Path<span class="tok-kw">(</span>checkpoint_dir<span class="tok-kw">)</span>
+    checkpoint_dir.mkdir<span class="tok-kw">(</span>parents=<span class="tok-kw">True</span>, exist_ok=<span class="tok-kw">True)</span>
+    suffix = <span class="tok-kw">f</span><span class="tok-st">"-</span>{suffix}<span class="tok-st">"</span> <span class="tok-kw">if</span> suffix <span class="tok-kw">else</span> <span class="tok-st">""</span>
+    ckpt_path = (
+        checkpoint_dir /
+        <span class="tok-kw">f</span><span class="tok-st">"qwen3-0.6B-rlvr-grpo-step</span>{step:05d}{suffix}<span class="tok-st">.pth"</span>
+    )
+    torch.save<span class="tok-kw">(</span>model.state_dict<span class="tok-kw">()</span>, ckpt_path<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> ckpt_path</code></pre>
+<pre><code class="language-python"><span class="tok-kw">def</span> append_csv_metrics(
+    csv_log_path, step_idx, total_steps,
+    loss, reward_avg, avg_response_len,
+):
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> csv_log_path.exists<span class="tok-kw">()</span>:
+        csv_log_path.write_text<span class="tok-kw">(</span>
+            <span class="tok-st">"step,total_steps,loss,reward_avg,avg_response_len</span>\n<span class="tok-st">"</span>,
+            encoding=<span class="tok-st">"utf-8"</span>,
+        <span class="tok-kw">)</span>
+    <span class="tok-kw">with</span> csv_log_path.open<span class="tok-kw">(</span><span class="tok-st">"a"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+        f.write<span class="tok-kw">(</span>
+            <span class="tok-kw">f</span><span class="tok-st">"</span>{step_idx}<span class="tok-st">,</span>{total_steps}<span class="tok-st">,</span>{loss:.6f}<span class="tok-st">,</span>{reward_avg:.6f}<span class="tok-st">,"</span>
+            <span class="tok-kw">f</span><span class="tok-st">"</span>{avg_response_len:.6f}\n<span class="tok-st">"</span>
+        <span class="tok-kw">)</span></code></pre>
+<p>This function implements the full RLVR training loop using GRPO. As mentioned earlier, except for stage 4 (the GRPO loss computation), the structure mirrors a conventional PyTorch training loop where we reset gradients, backpropagate a loss, optionally clip gradients, update parameters via an optimizer step, log metrics, and periodically save checkpoints. (We save the model checkpoints, which are snapshots of the model weights, so we can load, evaluate, and use them later, as we’ll discuss in the next section.)</p>
+<aside><span class="tag">Tip</span>For a general introduction to training neural networks in PyTorch, see sections 3-8 of my “PyTorch in One Hour: From Tensors to Training Neural Networks on Multiple GPUs” article (https://sebastianraschka.com/teaching/pytorch-1h/).</aside>
+<p>The key difference here, compared with other standard training loops, is how the loss is constructed. Instead of a standard supervised objective, which is used for most neural networks, including classifiers and for pretraining LLMs, the training signal is computed via the GRPO algorithm as part of the RLVR procedure.</p>
+<p>Let’s now run the code and train the model. Earlier, we hardcoded the PyTorch device to <code>"cpu"</code> so that all intermediate results closely match those shown in the book, since <code>"mps"</code> and <code>"cuda"</code> devices can introduce small floating-point differences. Training on a CPU is very slow, though.</p>
+<p>For convenience, the following listing includes two lines that automatically select and activate the appropriate device before the <code>train_rlvr_grpo()</code> function call. For instance, it will automatically switch to <code>"cuda"</code> or <code>"mps"</code> simply by running the code in the following listing.</p>
+<figure class="listing"><pre><code class="language-python">device = get_device<span class="tok-kw">()</span>
+model.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span>
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+train_rlvr_grpo<span class="tok-kw">(</span>
+    model=model,
+    tokenizer=tokenizer,
+    math_data=math_train,
+    device=device,
+    steps=<span class="tok-fn">50</span>,
+    num_rollouts=<span class="tok-fn">4</span>,
+    max_new_tokens=<span class="tok-fn">512</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+    lr=<span class="tok-fn">1e-5</span>,
+    checkpoint_every=<span class="tok-fn">5</span>,
+    checkpoint_dir=<span class="tok-st">"."</span>,
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 6.17</span>Training the model</figcaption></figure>
+<p>Let’s briefly talk about these settings before we inspect the results. The <code>temperature</code> and <code>top_p</code> settings were set within a common range that encourages some diversity in the answers while still producing coherent text for this model. You can change these settings and see how they affect the results (commonly used ranges are 0.7-0.9).</p>
+<p>The number of steps is relatively small, at 50, even though the dataset contains 12,000 entries. This is simply to keep the runtime reasonable, and it can be increased. Even with 50 steps, though, it is sufficient for good results.</p>
+<p>The learning rate (<code>lr</code>) can be tweaked, but it is in a reasonable range and works well.</p>
+<p>The number of rollouts (<code>num_rollouts=4</code>) and allowed tokens (<code>max_new_tokens=512</code>) are relatively small to reduce resource requirements. If you experience out-of-memory errors, you can further reduce these values, such as by setting <code>num_rollouts=2</code> and <code>max_ new_tokens=64</code>, for testing purposes.</p>
+<p>With the current <code>checkpoint_every=5</code> setting, the model is saved every 5 steps, and each checkpoint requires approximately 1.5 GB of disk space. For longer runs, I recommend setting this number to 50 or 100. Here, it is purposefully small for testing. Also note that an additional checkpoint should be created if the training run is manually interrupted, such as by interrupting the Jupyter notebook execution with the</p>
+<pre><code class="language-python">"Interrupt the kernel" button.</code></pre>
+<p>Let’s take a brief look at the run’s output (where I interrupted the 50-step run at step 7):</p>
+<pre><code class="language-python">Using Apple Silicon GPU (MPS)
+[Step 1/50] loss=-0.0000 reward_avg=0.000 avg_resp_len=88.0
+[Step 2/50] loss=-0.0000 reward_avg=0.000 avg_resp_len=7.5
+[Step 3/50] loss=-0.0000 reward_avg=0.000 avg_resp_len=6.5
+[Step 4/50] loss=0.0909 reward_avg=0.250 avg_resp_len=6.5
+[Step 5/50] loss=1.1001 reward_avg=0.500 avg_resp_len=300.5
+Saved checkpoint to qwen3-0.6B-rlvr-grpo-step00005.pth
+KeyboardInterrupt. Saved checkpoint to qwen3-0.6B-rlvr-grpo-step00006-interrupt.pth</code></pre>
+<p>You can see that both the loss and reward values fluctuate, which is normal in RL training.</p>
+<p>We’ve printed the average reward, which indicates the proportion of sampled responses that are correct. With our <code>num_rollouts=4</code> setting, a <code>reward_avg</code> of 0.5 means that 2 of the 4 rollouts received a positive reward. Similarly, values of 0.25 and 0.0 indicate one or zero correct responses, respectively.</p>
+<p>The loss values should not be over-interpreted. Steps with <code>reward_avg=0.000</code> produce a near-zero loss because all rollouts receive the same reward, resulting in vanishing group-relative advantages and little to no gradient signal. Larger loss magnitudes, such as at step 3 (see row 4 in the preceding output), simply reflect bigger relative differences between rollouts and are typical for GRPO-style objectives, especially at the beginning of training.</p>
+<p>Ideally, we want to see two main trends over time:</p>
+<p>1 The average reward should increase when averaged over many steps, as the model learns to produce more accurate responses.</p>
+<p>2 The reasoning accuracy should improve (we’ll evaluate this in the next section). The online code for the book contains a slightly more sophisticated version of the script that also includes an option to evaluate the model periodically on subsets of the MATH-500 test dataset to see whether the model is improving on the target task: <a href="https://github.com/rasbt/reasoning-from-scratch/tree/main/ch06/02_rlvr_grpo_scripts_intro">https://github.com/rasbt/reasoning-from-scratch/tree/main/ch06/02_rlvr_grpo_ scripts_intro</a>.</p>
+<h3 id="h3-batched-training">Batched training</h3>
+<div class="plainbox">RL can be relatively resource-intensive because we have to generate multiple (long) rollouts via the LLMs for each training step. For this reason, the implementation does not support batching. If you have access to multiple GPUs, you can use the optional version of this code, with batch and multi-GPU support: https://github.com/rasbt/reasoning-from-scratch/tree/main/ch06/02_rlvr_grpo_scripts_intro. This version trains the model faster.</div>
+<h2 id="h2-loading-and-evaluating-saved-model-checkpoints"><span class="num">6.12</span>Loading and evaluating saved model checkpoints</h2>
+<p>Now we’ll discuss how to load the saved checkpoints from the RLVR training run in the previous section (see figure 6.21). We’ll also evaluate the model on the MATH-500 dataset.</p>
+<p>The saved checkpoints can be loaded using the PyTorch state dict approach described in chapter 2, where <code>model_path</code> points to the corresponding .pth checkpoint file:</p>
+<pre><code class="language-python">model.load_state_dict<span class="tok-kw">(</span>torch.load<span class="tok-kw">(</span><span class="tok-st">"qwen3-0.6B-rlvr-grpo-step00050.pth"</span><span class="tok-kw">))</span></code></pre>
+<h3 id="h3-downloading-rlvr-checkpoints">Downloading RLVR checkpoints</h3>
+<div class="plainbox">If you prefer not to run the GRPO training loop locally because of its runtime cost, you can instead download my pretrained checkpoints. These can be fetched either </div>
+<div class="plainbox">manually or directly from Python using the following helper function, which downloads the selected checkpoint and makes it available for evaluation or further experimentation:</div>
+<pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> download_qwen3_grpo_checkpoints
+download_qwen3_grpo_checkpoints<span class="tok-kw">(</span>grpo_type=<span class="tok-st">"no_kl"</span>, step=<span class="tok-st">"00050"</span><span class="tok-kw">)</span></code></pre>
+<div class="plainbox">Note that this checkpoint was created with settings similar to those in listing 6.17, except that <code>num_rollouts=4</code> was changed to <code>num_rollouts=8</code>.</div>
+<figure class="fig"><img src="../assets/img/barm-figure-6.21.webp" alt="Figure 6.21We’ll now load the saved model checkpoints and evaluate them." loading="lazy" decoding="async" width="1087" height="734"><figcaption><span class="lbl">Figure 6.21</span>We’ll now load the saved model checkpoints and evaluate them.</figcaption></figure>
+<p>These checkpoints are fully compatible with the model evaluation utilities introduced in chapter 3, which allow us to evaluate RL-trained models using the same MATH-500 verification pipeline.</p>
+<p>For convenience, you can reuse the evaluation script provided in the chapter 3 bonus materials (https://github.com/rasbt/reasoning-from-scratch/blob/main/ch03/02_math500-verifier-scripts/evaluate_math500.py) to run evaluations on the</p>
+<p>MATH-500 dataset by specifying the desired checkpoint path. For example, to evaluate the <code>qwen3-0.6B-rlvr-grpo-step00050.pth </code>checkpoint file, you can run the afore mentioned script as follows:</p>
+<pre><code class="language-python">uv run evaluate_math500.py \
+--dataset_size 500 \
+--which_model base \
+--checkpoint_path "qwen3-0.6B-rlvr-grpo-step00050.pth"</code></pre>
+<p>(If you are not a <code>uv</code> user, replace <code>uv run</code> with <code>python</code>.)</p>
+<p>Table 6.1 compares the original base and reasoning models (rows 1 and 2) to the base model we trained via GRPO in this chapter (rows 3–5).</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table 6.1</span>MATH-500 task accuracy for different base and reasoning models</caption><thead><tr><th></th><th>Method</th><th>Step</th><th>Max tokens</th><th>Num rollouts</th><th>Accuracy</th><th>Average tokens</th></tr></thead><tbody><tr><td>1</td><td>Base model (chapter 3)</td><td>-</td><td>-</td><td>-</td><td>15.2%</td><td>78.85</td></tr><tr><td>2</td><td>Reasoning model (chapter 3)</td><td>-</td><td>-</td><td>-</td><td>48.2%</td><td>1369.79</td></tr><tr><td>3</td><td>GRPO (this chapter)</td><td>50</td><td>256</td><td>4</td><td>43.2%</td><td>560.22</td></tr><tr><td>4</td><td>GRPO (this chapter)</td><td>50</td><td>512</td><td>4</td><td>45.6%</td><td>579.81</td></tr><tr><td>5</td><td>GRPO (this chapter)</td><td>50</td><td>512</td><td>8</td><td>47.4%</td><td>586.11</td></tr></tbody></table></div>
+<p>The accuracy column in table 6.1 refers to the accuracy on the full 500-sample MATH-500 dataset we used in chapter 3.</p>
+<p>The max tokens column identifies the number of tokens allowed per rollout during training. If the number is 512, this encourages the LLM to provide the final boxed answer within that 512-token limit; otherwise, it will not receive a reward during training. The evaluation code was run with a maximum token limit of 2,048, allowing the LLM to generate longer responses during evaluation.</p>
+<p>The average tokens column shows the average response length in the evaluation on the MATH-500 dataset. As you can see, compared to the reference reasoning model (row 2), our GRPO models generate shorter responses on average, as expected because of the token-length restriction during training.</p>
+<p>Note that the DeepSeek-R1 team observed that responses grow longer over the course of training as the model begins to write intermediate (chain of thought) explanations. To maximize accuracy, it makes sense not to restrict token length too aggressively during training. Longer token lengths, especially when coupled with multiple rollouts, require more computational resources, which is why we capped them at a lower value in this chapter.</p>
+<p>As shown in table 6.1, training the reasoning model via GRPO results in 47.4% accuracy (row 5), which is close to the accuracy of the official Qwen3 0.6B reasoning model on MATH-500. The model’s accuracy could be further improved by increasing the response length, sampling more rollouts per prompt, and training for additional steps. The next chapter will introduce practical tips and techniques for monitoring and improving GRPO training outcomes.</p>
+<p>We trained the model for only 50 steps, which already appears sufficient to unlock reasoning behavior in the base model. In my experiments, training for longer does not necessarily improve performance and can even reduce accuracy, since the original GRPO formulation can be unstable over longer runs.</p>
+<p>It’s also worth keeping in mind that this chapter implemented a simplified GRPO variant without the KL regularization term. In the next chapter, we’ll return to the full</p>
+<p>GRPO objective, add the KL term back in, and discuss common improvements for making training more stable over longer runs.</p>
+<p>If you’re interested, you can find and download additional checkpoints ranging from</p>
+<p>50 to 9,000 at https://huggingface.co/rasbt/qwen3-from-scratch-grpo-checkpoints/tree/main/grpo_original_no_kl.</p>
+<h3 id="h3-summary-6">Summary</h3>
+<ul><li>Reinforcement learning (RL) can be used to train LLMs on human preference labels and verifiable rewards.</li></ul>
+<ul><li>RL is typically applied as post-training on top of a pretrained base model, and it can be inserted at different stages of an LLM pipeline, including reasoning training and preference tuning.</li></ul>
+<ul><li>RL with human feedback (RLHF) optimizes for human preferences via a two-stage setup: train a reward model from ranked responses, and then use reward scores to update the LLM.</li></ul>
+<ul><li>RL with verifiable rewards (RLVR) simplifies RLHF by replacing learned reward models with deterministic, automatically computed verifiers (for example, math answer checking).</li></ul>
+<ul><li>GRPO is a policy optimization algorithm that turns verifier rewards into parameter updates. Because GRPO directly optimizes the model using sequence-level rewards without requiring a separate value model, it is particularly convenient. GRPO is a more resource-friendly alternative to other RL algorithms for LLMs because it avoids training a separate value model and instead derives learning signals from comparisons within a group of sampled rollouts.</li></ul>
+<ul><li>A “rollout” refers to a full model answer (completion) for a prompt; rewards, advantages, and log probabilities are computed from the rollout in later steps. Rewards are computed by a verifier that grants a reward only if the final answer is both correct and extractable in a required format, like <code>"\boxed{}"</code>.</li></ul>
+<ul><li>Raw rewards are transformed into advantages by normalizing each rollout reward relative to the group mean and standard deviation.</li></ul>
+<ul><li>GRPO also relies on sequence-level log probabilities, which are computed by summing token log probabilities over the generated answer tokens.</li></ul>
+<ul><li>Sequence log probabilities, together with the advantages, form the core policy-gradient objective in GRPO.</li></ul>
+<ul><li>The full GRPO loss computation is combined into a single function that performs rollout sampling, reward computation, advantage calculation, log probability computation, and policy-gradient loss calculation.</li></ul>
+<ul><li>The surrounding training loop is a standard deep learning loop, with the key difference being that the loss comes from GRPO rather than conventional classification losses.</li></ul>
+<ul><li>Training is resource intensive because each step requires generating multiple, potentially long rollouts, but even short GRPO runs can increase MATH-500 accuracy from 15% to 47%.</li></ul>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

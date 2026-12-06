@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>G. 构建聊天界面 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="g-chat-interface.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>G. 构建聊天界面</h1>
+<p class="orig">Appendix G: Building a chat interface</p>
+<p>The supplementary code repository for this book includes a small browser-based chat interface, built with the open source Chainlit Python package (<a href="https://github.com/Chainlit/chainlit">https://github.com/Chainlit/chainlit</a>). This ChatGPT-like interface allows us to interact with the various LLMs and reasoning models in this book, as shown in the screenshot in figure G.1. This interface can be useful when we want a more convenient way to interact with the models than typing prompts into a notebook cell or terminal.</p>
+<p>Building upon the Chainlit library, the implementation of this interface is relatively straightforward. Instead of printing tokens to the terminal, we wrap the same model-loading and generation functions from the earlier chapters inside a small web application, which stays local on the computer and runs in a browser. In practice, this means that we can reuse the from-scratch <code>Qwen3Model</code> implementation and the chapter 2 streaming helper while letting Chainlit handle the browser UI and message events.</p>
+<p>The book’s supplementary materials contain two variants of the interface in <code>chG/01_main-chapter-code</code> (<a href="https://github.com/rasbt/reasoning-from-scratch/tree/main/chG/01_main-chapter-code">https://github.com/rasbt/reasoning-from-scratch/tree/main/chG/01_main-chapter-code</a>):</p>
+<ul><li><code>qwen3_chat_interface.py</code> is a single-turn interface.</li></ul>
+<ul><li><code>qwen3_chat_interface_multiturn.py</code> stores conversation history and supports multi-turn interactions.</li></ul>
+<figure class="fig"><img src="../assets/img/barm-figure-G.1.webp" alt="Figure G.1Chainlit interface for the Qwen3 model, which mimics the ChatGPT interface" loading="lazy" decoding="async" width="1143" height="758"><figcaption><span class="lbl">Figure G.1</span>Chainlit interface for the Qwen3 model, which mimics the ChatGPT interface</figcaption></figure>
+<p>In this appendix, we’ll walk through both versions. We’ll also discuss how to install Chainlit and how to download the scripts via the <code>download_from_github</code> helper from chapter 7.</p>
+<h2 id="h2-installing-chainlit"><span class="num">G.1</span>Installing Chainlit</h2>
+<p>Before running the chat interface, we first need to install Chainlit. This is the simplest option:</p>
+<pre><code class="language-python">pip install chainlit</code></pre>
+<p>If you are using <code>uv</code>, this is the equivalent command:</p>
+<pre><code class="language-python">uv add chainlit</code></pre>
+<p>If you are working directly inside the <code>reasoning-from-scratch</code> repository, Chainlit is also listed as an optional dependency in the project’s <code>pyproject.toml</code>. In that case, this is a convenient alternative:</p>
+<pre><code class="language-python">uv sync --extra extra</code></pre>
+<p>or</p>
+<pre><code class="language-python">pip install -e ".[extra]"</code></pre>
+<h2 id="h2-running-the-code-as-a-script"><span class="num">G.2</span>Running the code as a script</h2>
+<p>Chainlit runs ordinary Python scripts. This is important, because Chainlit imports the script as a module and looks for special functions decorated with <code>@chainlit.on_chat_ start</code> and <code>@chainlit.on_message</code>, as you’ll see later.</p>
+<p>This means that if you want to reuse the code shown in this appendix, you should place it into a <code>.py</code> file such as</p>
+<pre><code class="language-python">qwen3_chat_interface.py</code></pre>
+<p>or</p>
+<pre><code class="language-python">app.py</code></pre>
+<p>Then launch it from the terminal as follows:</p>
+<pre><code class="language-python">chainlit run app.py</code></pre>
+<p>Or, if you are using <code>uv</code>, the command is</p>
+<pre><code class="language-python">uv run chainlit run app.py</code></pre>
+<p>In other words, while you can inspect the code in a notebook, the actual Chainlit application is expected to live in a standalone Python script.</p>
+<h2 id="h2-downloading-the-scripts"><span class="num">G.3</span>Downloading the scripts</h2>
+<p>If you cloned the repository, the files are already present in <code>chG/01_main-chapter-code</code>, and you can skip this section. Otherwise, as discussed in chapter 7, you can use <code>download_from_github(...)</code> to fetch the two scripts.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch07 <span class="tok-kw">import</span> download_from_github
+download_from_github<span class="tok-kw">(</span>
+    "chG/01_main-chapter-code/qwen3_chat_interface.py"
+<span class="tok-kw">)</span>
+download_from_github<span class="tok-kw">(</span>
+    "chG/01_main-chapter-code/qwen3_chat_interface_multiturn.py"
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing G.1</span>Downloading Chainlit scripts</figcaption></figure>
+<h2 id="h2-the-regular-single-turn-script"><span class="num">G.4</span>The regular single-turn script</h2>
+<p>The regular single-turn version of the interface, in <code>qwen3_chat_interface.py</code>, is intentionally compact. It reuses the LLM and inference code from chapter 2 almost directly and wraps it in the minimum amount of Chainlit-specific logic. Here, “single-turn” means that we can submit multiple queries, but each query is independent of the others and doesn’t know about the previous query.</p>
+<p>The code, which is relatively short, is shown here in its entirety.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> os
+<span class="tok-kw">from</span> pathlib <span class="tok-kw">import</span> Path
+<span class="tok-kw">import</span> torch
+<span class="tok-kw">import</span> chainlit
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
+    get_device,
+)
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> generate_text_basic_stream_cache
+<span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+    load_model_and_tokenizer,
+    load_tokenizer_only
+)
+<span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> Qwen3Model, QWEN_CONFIG_06_B</code></pre><figcaption><span class="lbl">Listing G.2</span>Chainlit script for single-turn queries</figcaption></figure>
+<pre><code class="language-python">WHICH_MODEL = "reasoning"
+MAX_NEW_TOKENS = <span class="tok-fn">38912</span>
+LOCAL_DIR = "qwen3"
+CHECKPOINT_PATH = os.getenv<span class="tok-kw">(</span>"CHECKPOINT_PATH"<span class="tok-kw">)</span>
+COMPILE = <span class="tok-kw">False</span></code></pre>
+<pre><code class="language-python">DEVICE = get_device<span class="tok-kw">()</span></code></pre>
+<pre><code class="language-python"><span class="tok-kw">def</span> load_app_model_and_tokenizer():
+    <span class="tok-kw">if</span> CHECKPOINT_PATH <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+        <span class="tok-kw">return</span> load_model_and_tokenizer<span class="tok-kw">(</span>
+            which_model=WHICH_MODEL,
+            device=DEVICE,
+            use_compile=COMPILE,
+            local_dir=LOCAL_DIR,
+        <span class="tok-kw">)</span>
+    checkpoint_path = Path<span class="tok-kw">(</span>CHECKPOINT_PATH<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> checkpoint_path.exists<span class="tok-kw">()</span>:
+        <span class="tok-kw">raise</span> FileNotFoundError<span class="tok-kw">(</span>
+            f"Checkpoint file <span class="tok-kw">not</span> found: {checkpoint_path}"
+        <span class="tok-kw">)</span>
+    tokenizer = load_tokenizer_only<span class="tok-kw">(</span>
+        which_model=WHICH_MODEL, local_dir=LOCAL_DIR
+    <span class="tok-kw">)</span>
+    model = Qwen3Model<span class="tok-kw">(</span>QWEN_CONFIG_06_B<span class="tok-kw">)</span>
+    model.load_state_dict<span class="tok-kw">(</span>
+        torch.load<span class="tok-kw">(</span>checkpoint_path, map_location="cpu"<span class="tok-kw">)</span>
+    <span class="tok-kw">)</span>
+    model.to<span class="tok-kw">(</span>DEVICE<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> COMPILE:
+        torch._dynamo.config.allow_unspec_int_on_nn_module = <span class="tok-kw">True</span>
+        model = torch.compile<span class="tok-kw">(</span>model<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> model, tokenizer</code></pre>
+<pre><code class="language-python">MODEL, TOKENIZER = load_app_model_and_tokenizer<span class="tok-kw">()</span>
+EOS_TOKEN_IDS = (
+    TOKENIZER.encode<span class="tok-kw">(</span>"&lt;|im_end|&gt;"<span class="tok-kw">)</span>[<span class="tok-fn">0</span>],
+    TOKENIZER.encode<span class="tok-kw">(</span>"&lt;|endoftext|&gt;"<span class="tok-kw">)</span>[<span class="tok-fn">0</span>]
+)</code></pre>
+<pre><code class="language-python">@chainlit.on_chat_start
+<span class="tok-kw">async</span> <span class="tok-kw">def</span> on_start():
+    chainlit.user_session.set<span class="tok-kw">(</span>"history", []<span class="tok-kw">)</span>
+    chainlit.user_session.get<span class="tok-kw">(</span>"history"<span class="tok-kw">)</span>.append<span class="tok-kw">(</span>
+        {"role": "system", "content": "You are a helpful assistant."}
+    <span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">@chainlit.on_message
+<span class="tok-kw">async</span> <span class="tok-kw">def</span> main(message: chainlit.Message):
+    input_ids = TOKENIZER.encode<span class="tok-kw">(</span>message.content<span class="tok-kw">)</span>
+    input_ids_tensor = torch.tensor<span class="tok-kw">(</span>input_ids, device=DEVICE<span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    out_msg = chainlit.Message<span class="tok-kw">(</span>content=""<span class="tok-kw">)</span>
+    <span class="tok-kw">await</span> out_msg.send<span class="tok-kw">()</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">for</span> tok <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+        model=MODEL,
+        token_ids=input_ids_tensor,
+        max_new_tokens=MAX_NEW_TOKENS,
+    <span class="tok-kw">)</span>:
+        token_id = tok.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.item<span class="tok-kw">()</span>
+        <span class="tok-kw">if</span> token_id <span class="tok-kw">in</span> EOS_TOKEN_IDS:
+            <span class="tok-kw">break</span>
+        piece = TOKENIZER.decode<span class="tok-kw">(</span>[token_id]<span class="tok-kw">)</span>
+        <span class="tok-kw">await</span> out_msg.stream_token<span class="tok-kw">(</span>piece<span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">await</span> out_msg.update<span class="tok-kw">()</span></code></pre>
+<p>The <code>CHECKPOINT_PATH</code> environment variable in listing G.2 is optional. If it is set, the script loads that custom <code>.pth</code> checkpoint instead of the default official weights. The <code>load_app_model_and_tokenizer()</code> helper handles these two cases. If no custom checkpoint is provided, it delegates to <code>load_model_and_tokenizer(...)</code> from chapter 3. If a custom checkpoint path is provided, it loads only the tokenizer via <code>load_tokenizer_ only(...)</code>, constructs a fresh <code>Qwen3Model(QWEN_CONFIG_06_B)</code>, and then loads the weights from the custom state dictionary.</p>
+<p>This is useful because it means the single-turn Chainlit interface can also be used to inspect chapter 6, 7, and 8 checkpoints interactively, provided that the tokenizer setting remains aligned with the checkpoint. The next section explains exactly how the custom checkpoint can be provided as input from the command line.</p>
+<p>The <code>@chainlit.on_chat_start</code> function initializes a history object and inserts a default system message, which is a common convention:</p>
+<pre><code class="language-python">{"role": "system", "content": "You are a helpful assistant."}</code></pre>
+<p>But the single-turn script does not actually use that stored history when generating the response. Inside <code>main(...)</code>, the prompt is built only from the current <code>message </code></p>
+<pre><code class="language-python">.content:
+input_ids = TOKENIZER.encode<span class="tok-kw">(</span>message.content<span class="tok-kw">)</span></code></pre>
+<p>So even though the browser UI looks like a chat application, the single-turn version behaves more like a prompt box that shows earlier messages visually, without the model actually remembering earlier conversations. In other words, the model itself sees only the current user message and treats each turn independently.</p>
+<p>The rest of the generation logic is very similar to what you saw in chapter 2.</p>
+<h2 id="h2-running-the-single-turn-script"><span class="num">G.5</span>Running the single-turn script</h2>
+<p>If you are inside the supplementary code repository, the most convenient command to launch the user interface is usually the following:</p>
+<pre><code class="language-python">uv run chainlit run chG/01_main-chapter-code/qwen3_chat_interface.py</code></pre>
+<p>If you saved the code under another filename, such as <code>app.py</code>, you can simply replace the path accordingly:</p>
+<pre><code class="language-python">uv run chainlit run app.py</code></pre>
+<p>After launching the server, Chainlit usually opens a browser tab automatically. If it doesn’t, you can copy the local address shown in the terminal to the browser manually.</p>
+<pre><code class="language-python">Typically this is http: //localhost: 8000.</code></pre>
+<p>Figure G.2 shows some example output in the Chainlit interface.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-G.2.webp" alt="Figure G.2Example response in the Chainlit interface" loading="lazy" decoding="async" width="1143" height="786"><figcaption><span class="lbl">Figure G.2</span>Example response in the Chainlit interface</figcaption></figure>
+<p>By default, the script initializes the Qwen3 reasoning variant I briefly introduced in chapter 3, which produced the response shown in figure G.2. To run the same script with a custom checkpoint, you can pass the path via the <code>CHECKPOINT_PATH</code> environment variable. Here’s an example:</p>
+<pre><code class="language-python">CHECKPOINT_PATH=path/to/qwen3-0.6B-distill-step06682-epoch1.pth \
+uv run chainlit run chG/01_main-chapter-code/qwen3_chat_interface.py</code></pre>
+<p>When doing so, <code>WHICH_MODEL</code> must remain aligned with the tokenizer expected by the checkpoint. The chapter 8 distillation checkpoints use the reasoning tokenizer, so in that case you should keep <code>WHICH_MODEL = "reasoning"</code>. For the chapter 6 checkpoints, for example, you would change it to <code>WHICH_MODEL = "base"</code>.</p>
+<p>Editing the configuration directly in the script may seem a bit cumbersome. The reason for doing this, rather than using command-line arguments, is that Chainlit itself launches and manages the application entry point via <code>chainlit run ...</code>. As a result, the script does not behave like a normal standalone Python program where we can freely define and parse custom command-line arguments with the Python <code>argparse</code> library, for example. For simple options such as model choice, generation length, or checkpoint paths, it is more convenient to keep the settings in the script or pass them via environment variables.</p>
+<h3 id="h3-downloading-model-checkpoints">Downloading model checkpoints</h3>
+<div class="plainbox">If you want to explore some of the model checkpoints from chapters 6, 7, or 8 but don’t have the compute capacity to train them yourself, you can find information on how to download them in the supplementary materials at https://github.com/rasbt/reasoning-from-scratch/tree/main/ch07/04_download_trainining_ checkpoints and https://github.com/rasbt/reasoning-from-scratch/tree/main/ch08/05_download_training_checkpoints.</div>
+<h2 id="h2-the-multi-turn-interface"><span class="num">G.6</span>The multi-turn interface</h2>
+<p>The second script, <code>qwen3_chat_interface_multiturn.py</code>, extends the basic Chainlit interface so that the model can condition on earlier turns in the same conversation. The following subsections explain what multi-turn means in practice, how the script implements it, and when it is appropriate to use.</p>
+<h3 id="h3-what-multi-turn-means"><span class="num">G.6.1</span>What multi-turn means</h3>
+<p>In a single-turn setup, the model only sees the current input. For illustration purposes, suppose the interaction looks like this:</p>
+<pre><code class="language-python">User: What is 1 + 1?
+Assistant: 2
+User: What did I just ask?</code></pre>
+<p>In the regular single-turn script, when the model receives the second message, <code>"What </code></p>
+<pre><code class="language-python">did I just ask?", it might respond with "I don't know what you are asking". The earlier</code></pre>
+<p>question and answer are visible in the browser, but they are not included in the model input, so the model does not truly have conversational memory.</p>
+<p>In a multi-turn setup (<code>qwen3_chat_interface_multiturn.py</code>), we explicitly include, or more specifically <em>prepend</em>, the earlier messages in the prompt, similar to what ChatGPT and other chat assistants do. In this case, the model might answer the ques</p>
+<pre><code class="language-python">tion "What did I just ask?" with "You asked me what 1+1 is".</code></pre>
+<h3 id="h3-the-multi-turn-variant"><span class="num">G.6.2</span>The multi-turn variant</h3>
+<p>The multi-turn script begins in the same way as the regular version, but it adds two helper functions and uses the stored session history during generation.</p>
+<p>The first helper, in the following listing, turns the stored message history into the Qwen chat format we require.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> build_prompt_from_history(history, add_assistant_header=<span class="tok-kw">True</span>):
+    parts = []
+    <span class="tok-kw">for</span> m <span class="tok-kw">in</span> history:
+        role = m<span class="tok-kw">[</span>"role"<span class="tok-kw">]</span>
+        content = m<span class="tok-kw">[</span>"content"<span class="tok-kw">]</span>
+        parts.append<span class="tok-kw">(</span>f"&lt;|im_start|&gt;{role}\n{content}&lt;|im_end|&gt;\n")
+    <span class="tok-kw">if</span> add_assistant_header:
+        parts.append<span class="tok-kw">(</span>"&lt;|im_start|&gt;assistant\n")
+    <span class="tok-kw">return</span> "".join<span class="tok-kw">(</span>parts<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing G.3</span>Building a prompt from conversation history</figcaption></figure>
+<p>The <code>build_prompt_from_history</code> function in the preceding listing serializes the message list into the chat-template style that the Qwen reasoning model expects. Conceptually, the resulting prompt looks like this:</p>
+<pre><code class="language-python">&lt;|im_start|&gt;system
+You are a helpful assistant.&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+What is 1 + 1?&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant
+2&lt;|im_end|&gt;
+&lt;|im_start|&gt;user
+What did I just ask?&lt;|im_end|&gt;
+&lt;|im_start|&gt;assistant</code></pre>
+<p>The model then continues generating from that final assistant header.</p>
+<p>The second helper, shown next, trims the messages if they exceed the context length, since multi-turn conversations can grow very long.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> trim_input_tensor(input_ids_tensor, context_len, max_new_tokens):
+    <span class="tok-kw">assert</span> max_new_tokens &lt; context_len
+    keep_len = max<span class="tok-kw">(</span><span class="tok-fn">1</span>, context_len - max_new_tokens<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> input_ids_tensor.shape<span class="tok-kw">[</span><span class="tok-fn">1</span><span class="tok-kw">]</span> &gt; keep_len:
+        input_ids_tensor = input_ids_tensor<span class="tok-kw">[</span>:, -keep_len:<span class="tok-kw">]</span>
+    <span class="tok-kw">return</span> input_ids_tensor</code></pre><figcaption><span class="lbl">Listing G.4</span>Trimming the prompt to fit the context window</figcaption></figure>
+<p>This <code>trim_input_tensor</code> helper function ensures that enough room remains in the context window for the new tokens. If the conversation becomes too long, the oldest tokens are discarded first via left truncation. (Other, more sophisticated options also exist, such as summarizing the previous context, but that isn’t implemented here for the sake of simplicity.)</p>
+<h3 id="h3-how-the-multi-turn-script-uses-history"><span class="num">G.6.3</span>How the multi-turn script uses history</h3>
+<p>The multi-turn behavior appears inside the message handler. At the beginning of each turn, the script retrieves the current session history and appends the new user message:</p>
+<pre><code class="language-python">history = chainlit.user_session.get<span class="tok-kw">(</span>"history"<span class="tok-kw">)</span>
+history.append<span class="tok-kw">(</span>{"role": "user", "content": message.content}<span class="tok-kw">)</span></code></pre>
+<p>It then builds the full prompt from that history, tokenizes it, optionally trims it, and streams the answer in the same way as before. At the end of generation, it stores the model reply back into the same history list:</p>
+<pre><code class="language-python">history.append<span class="tok-kw">(</span>{"role": "assistant", "content": out_msg.content}<span class="tok-kw">)</span>
+chainlit.user_session.set<span class="tok-kw">(</span>"history", history<span class="tok-kw">)</span></code></pre>
+<p>This is the multi-turn script’s core difference from the single-turn script. The multi-turn version does not merely display a chat transcript in the browser; it feeds the earlier turns back into the model so future responses can condition on them.</p>
+<p>The launch command is analogous to the single-turn case:</p>
+<pre><code class="language-python">uv run chainlit run chG/01_main-chapter-code/qwen3_chat_interface_multiturn.py</code></pre>
+<p>Operationally, the script behaves just like the regular Chainlit interface, as shown in figure G.3. The only difference is in how the prompt is constructed internally.</p>
+<p>The second response in figure G.3 indicates that the model remembers the first question through the provided context.</p>
+<h3 id="h3-recommendations"><span class="num">G.6.4</span>Recommendations</h3>
+<p>The multi-turn Chainlit script is intended for the official Qwen3 reasoning variant. It is not a good fit for the chapter 8 distillation checkpoints, for example, because the distillation checkpoints were trained on prompt-response style supervision rather than on persistent multi-turn chat histories. They were not trained to continue a conversation over several turns in the same way as the official reasoning checkpoint.</p>
+<p>As a consequence, the multi-turn script should not be expected to work reliably with the distillation checkpoints. I recommend you use them as follows:</p>
+<ul><li>Use the single-turn Chainlit script for quick interactive tests, including custom checkpoints for chapters 6, 7, and 8.</li></ul>
+<ul><li>Use the multi-turn Chainlit script with the official reasoning checkpoint when you want conversation memory.</li></ul>
+<figure class="fig"><img src="../assets/img/barm-figure-G.3.webp" alt="Figure G.3Example response in the Chainlit interface with multiple prompts and responses" loading="lazy" decoding="async" width="1021" height="1161"><figcaption><span class="lbl">Figure G.3</span>Example response in the Chainlit interface with multiple prompts and responses</figcaption></figure>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

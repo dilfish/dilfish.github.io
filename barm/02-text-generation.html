@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>2. 用预训练 LLM 生成文本 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="02-text-generation.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>2. 用预训练 LLM 生成文本</h1>
+<p class="orig">Generating text with a pretrained LLM</p>
+<p class="summary">This chapter covers</p>
+<ul><li>Setting up the code environment for working with LLMs</li><li>Using a tokenizer to prepare input text for an LLM</li><li>The step-by-step process of generating text with a pretrained LLM</li><li>Caching and compilation techniques for speeding up LLM text generation</li></ul>
+<p>In the previous chapter, we discussed the difference between <em>conventional large language models</em> (LLMs) and <em>reasoning models</em>. We also introduced several techniques that can improve the reasoning capabilities of LLMs. These techniques are usually applied on top of a conventional (base) LLM.</p>
+<p>In this chapter, we’ll lay the groundwork for the upcoming chapters by loading a pretrained base model, as shown in figure 2.1. Previously, we discussed how reasoning methods are often added after the usual post-training stages. But starting from a base model makes it easier to see which capabilities come from the reasoning methods themselves. The conventional LLM in this chapter is a nonreasoning LLM, and more specifically, a pretrained base model rather than an instruction- or preference-tuned assistant.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.1.webp" alt="Figure 2.1The four main stages of developing a reasoning model. This chapter focuses on stage 1: loading a conventional " loading="lazy" decoding="async" width="1142" height="639"><figcaption><span class="lbl">Figure 2.1</span>The four main stages of developing a reasoning model. This chapter focuses on stage 1: loading a conventional LLM and implementing the text generation functionality.</figcaption></figure>
+<p>In addition to setting up the coding environment and loading a pretrained LLM, you will learn how to use a <em>tokenizer</em> to prepare text input for the model. As shown in figure 2.1, you will also implement a text generation function, enabling practical use of the LLM to generate text. This functionality will be used and improved on in later chapters.</p>
+<h2 id="h2-introducing-llms-for-text-generation"><span class="num">2.1</span>Introducing LLMs for text generation</h2>
+<p>The LLM we’ll use in this chapter is a base model that has undergone only pretraining, but it will already be capable of generating coherent text and, in some cases, of following basic instructions. Figure 2.2 summarizes the components of an LLM text generation pipeline, and we’ll discuss and implement these steps in more detail later in this chapter.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.2.webp" alt="Figure 2.2An overview of an LLM generating a response (output text) given a user query (input text)" loading="lazy" decoding="async" width="993" height="473"><figcaption><span class="lbl">Figure 2.2</span>An overview of an LLM generating a response (output text) given a user query (input text)</figcaption></figure>
+<aside><span class="tag">Note</span>By convention, diagrams involving neural networks such as LLMs are drawn and read vertically from bottom (inputs) to top (outputs). Arrows indicate the flow of information upward through the model.</aside>
+<p>If you have not coded an LLM or used LLMs programmatically before, this chapter will teach you how the text generation process works. We won’t go deep into the internals of an LLM, such as the attention mechanism and other architectural components; this is the topic of my other book, <em>Build a Large Language Model (From Scratch)</em>. Understanding those internals is not required for this book; if you are curious, you can learn about them afterwards. This chapter will also be helpful if you have already read my other book, since it adds new material on speeding up inference and other practical optimizations.</p>
+<p>Before we begin implementing the components shown in figure 2.2, including input preparation, loading the LLM, and generating text, we first need to set up our coding environment.</p>
+<h2 id="h2-setting-up-the-coding-environment"><span class="num">2.2</span>Setting up the coding environment</h2>
+<p>We’ll look at two main ways to set up your Python coding environment so you can follow along with the examples in this book: a straightforward <code>pip</code>-based setup and a <code>uv</code>-based workflow. I recommend reading through this section before deciding which option is best for you. If you already have a Python environment set up (with Python 3.10 or newer), the simplest way to install dependencies is to use Python’s package installer (<code>pip</code>) in your terminal. If you have downloaded the code from the publisher’s website, use the <code>requirements.txt</code> file to install the Python libraries required for this book:</p>
+<pre><code class="language-python">pip install -r requirements.txt</code></pre>
+<p>Alternatively, to install the required packages directly without downloading the <code>requirements.txt</code> file, use this command:</p>
+<pre><code class="language-python">pip install -r https://raw.githubusercontent.com/\
+rasbt/reasoning-from-scratch/refs/heads/main/requirements.txt</code></pre>
+<h3 id="h3-python-packages-used-in-this-chapter">Python packages used in this chapter</h3>
+<div class="plainbox">If you prefer to install only the packages used in this chapter, you can start with the following command:</div>
+<pre><code class="language-python">pip install torch&gt;=2.10.0 tokenizers&gt;=0.22.2 reasoning-from-scratch</code></pre>
+<div class="plainbox">PyTorch installation can be platform- and hardware-specific, especially if you want GPU acceleration. If the preceding command does not install the right build for your system, I recommend using the installation selector on the official PyTorch website (https://pytorch.org/get-started/locally/) and then installing the remaining packages separately:</div>
+<ul><li><code>torch</code> refers to PyTorch, a widely used deep learning library that provides tools for building and training neural networks.</li><li><code>tokenizers</code> is a library that provides efficient tokenization algorithms used to prepare input data for LLMs.</li><li><code>reasoning-from-scratch</code> is a custom library that I developed for this book. It includes all the code examples used throughout the chapters, along with additional utility functions we will be using.</li></ul>
+<p>While <code>pip</code> is the canonical way to install Python packages, my preferred way to use</p>
+<p>Python is with the widely recommended <code>uv</code> Python package and project manager instead. Like many others, I now recommend <code>uv</code> because it is significantly faster and handles dependency resolution more reliably than <code>pip</code>. It also creates isolated environments automatically and comes with its own Python executable (but will use the system Python if a compatible version is already installed), so it’s a great option if you do not have Python installed on your system yet. Figure 2.3 outlines the four-step process, from installing <code>uv</code> to getting ready to execute the code in this chapter.</p>
+<p>Figure 2.3 shows the installation and use of <code>uv</code> in a macOS terminal, but it’s also supported on Linux and Windows:</p>
+<p>1 To install <code>uv</code>, run the installer for your OS from the official website: https://docs.astral.sh/uv/getting-started/installation/.</p>
+<p>2 Next, clone the GitHub repo:</p>
+<pre><code class="language-python">git clone --depth 1 https://github.com/rasbt/reasoning-from-scratch.git</code></pre>
+<p>Here, the <code>--depth 1</code> option tells <code>git</code> to perform a shallow clone, which means it only downloads the latest version of the code without the full version history. This makes the download faster and uses less space.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.3.webp" alt="Figure 2.3Installing and using the uv Python package and project manager via the macOS terminal" loading="lazy" decoding="async" width="1143" height="640"><figcaption><span class="lbl">Figure 2.3</span>Installing and using the uv Python package and project manager via the macOS terminal</figcaption></figure>
+<p>If you don’t have <code>git</code> installed, you can manually download the source code repository from the publisher’s website or by opening this link in your browser: <a href="https://github.com/rasbt/reasoning-from-scratch/archive/refs/heads/main.zip">https://github.com/rasbt/reasoning-from-scratch/archive/refs/heads/main.zip</a> (unzip it after downloading).</p>
+<p>3 In the terminal, navigate to the <code>reasoning-from-scratch</code> folder.</p>
+<p>4 Inside the <code>reasoning-from-scratch</code> folder, execute</p>
+<pre><code class="language-python">uv run jupyter lab</code></pre>
+<p>This command launches JupyterLab, where you can open a blank Jupyter notebook to type and run code, or you can open the chapter 2 notebook that contains all the code covered in this chapter. (You don’t need to create or activate a virtual environment first.)</p>
+<p>Python script files can be executed via <code>uv</code> <code>run</code> <code>script-name.py.</code> This command also sets up a local virtual environment (usually inside an invisible <code>.venv/</code> folder) and automatically installs all dependencies from the <code>pyproject.toml</code> file in the <code>reasoning-from-scratch</code> folder, so manually installing code dependencies via the requirements file is not needed. However, if you plan to install additional packages, you can use the following command:</p>
+<pre><code class="language-python">uv add packagename</code></pre>
+<p>The supplementary code repository contains additional installation instructions and details inside the <code>ch02</code> subfolder if you need them.</p>
+<h2 id="h2-understanding-hardware-needs-and-recommendations"><span class="num">2.3</span>Understanding hardware needs and recommendations</h2>
+<p>You may have heard that training LLMs is very expensive. For leading LLM companies, it is not uncommon to spend anywhere from $1–$10 million on the low end to more than $50 million on the high end in compute costs to train a new base-model LLM before adding any reasoning techniques.</p>
+<p>For example, the DeepSeek V3 model, which serves as the base checkpoint for the DeepSeek R1 reasoning system, was trained on 2,048 NVIDIA H800 GPUs for about 11 weeks at an estimated cost of US$5.5 million. (DeepSeek V3 is one of the few recent models with a fully transparent compute disclosure.) According to the technical report, the final training run used 14.8 million GPU-hours of compute. The energy usage was roughly 620 MWh, about the amount of electricity an average American household uses in 55 years.</p>
+<p>These resource requirements and the high price tag would make developing an LLM unfeasible for me and most readers. Instead, we will use a relatively small (but capable) pretrained LLM, on top of which we’ll implement reasoning techniques. This smaller LLM is a scaled-down version that otherwise follows the same architecture as contemporary state-of-the-art models. The reasoning methods that we’ll apply are the same as those used by larger LLMs. The difference is that the smaller LLM will let us explore these methods in a budget-friendly way.</p>
+<p>As an analogy, imagine you are curious to learn how cars work. If you are new to cars, you probably wouldn’t start out building an expensive Ferrari right away. Instead, you would start with a more basic car, like a Volkswagen Beetle, which will still teach you a lot about how engines and transmissions work. In fact, I would even say that working on a simpler car would help you <em>better</em> understand how the engine and transmission work because it doesn’t have the complicated refinements of a more expensive car.</p>
+<p>While we’ll use a relatively small model in this book, using, developing, and applying the reasoning techniques are still computationally intensive. The techniques in later chapters, such as chapters 5–8, will benefit from a GPU. You can check whether your computer has a PyTorch-supported GPU by running the following PyTorch code in Python:</p>
+<pre><code class="language-python"><span class="tok-kw">import</span> torch
+print<span class="tok-kw">(f</span><span class="tok-st">"PyTorch version </span>{torch.__version__}<span class="tok-st">"</span><span class="tok-kw">)</span>
+<span class="tok-kw">if</span> torch.cuda.is_available<span class="tok-kw">()</span>:
+    print<span class="tok-kw">(f</span><span class="tok-st">"CUDA/ROCm GPU: </span>{torch.cuda.get_device_name<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>}<span class="tok-st">"</span><span class="tok-kw">)</span>
+<span class="tok-kw">elif</span> torch.xpu.is_available<span class="tok-kw">()</span>:
+    print<span class="tok-kw">(f</span><span class="tok-st">"Intel GPU: </span>{torch.xpu.get_device_name<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>}<span class="tok-st">"</span><span class="tok-kw">)</span>
+<span class="tok-kw">elif</span> torch.backends.mps.is_available<span class="tok-kw">()</span>:
+    print<span class="tok-kw">(</span><span class="tok-st">"Apple Silicon GPU"</span><span class="tok-kw">)</span>
+<span class="tok-kw">else</span>:
+    print<span class="tok-kw">(</span><span class="tok-st">"Only CPU"</span><span class="tok-kw">)</span></code></pre>
+<p>Depending on your machine, the code may return the following results:</p>
+<pre><code class="language-python">PyTorch version 2.10.0
+Only CPU</code></pre>
+<p>Don’t worry if your machine does not have a GPU to run the code. Chapters 2–5 can be run in a reasonable time on a CPU. For some chapters, the code will automatically use an NVIDIA GPU if one is available; otherwise, it will run on the CPU (or an Apple Silicon GPU if recommended for a particular section or chapter). I will provide more information in the relevant sections and chapters.</p>
+<aside><span class="tag">Note</span>If you want GPU acceleration and are unsure which PyTorch build to install, use the official PyTorch install selector (https://pytorch.org/get-started) to choose the correct CPU, CUDA, or ROCm build for your system. For this book, any recent supported PyTorch CUDA build is fine.</aside>
+<p>Like many other AI researchers who work on and with LLMs daily, I don’t have a machine with the necessary GPU hardware to train LLMs at home, so I use cloud resources instead. If you are looking for cloud provider options, my personal preference is Lightning AI Studio (<a href="https://lightning.ai/">https://lightning.ai/</a>) because of its ease of use and feature support, as shown in figure 2.4. Google Colab (<a href="https://colab.research.google.com/">https://colab.research.google.com/</a>) is another good choice.</p>
+<p>As of this writing, Lightning AI also offers users free compute credits after the sign-up and verification process, and these can be used for the different GPU choices shown in figure 2.4. (As I’ve mentioned, a GPU is not needed for this chapter, but if you want to use one, the L4 GPU is more than sufficient.)</p>
+<aside><span class="tag">Note</span>For disclosure: I helped build and launch the Lightning AI platform in 2023, but I no longer have any financial interest in the company. I am not sponsored to recommend it, and I pay for it myself. I use it because I find it the most convenient option. It supports multiple types of GPUs, allows easy switching between them and back to CPU to save costs, and lets me pause or resume environments without redoing the setup.</aside>
+<p>The supplementary code repository contains additional GPU platform recommendations inside the <code>ch02</code> subfolder.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.4.webp" alt="Figure 2.4An overview of the Lightning AI GPU cloud platform in a web browser. The interface supports Python scripts, Ju" loading="lazy" decoding="async" width="1143" height="678"><figcaption><span class="lbl">Figure 2.4</span>An overview of the Lightning AI GPU cloud platform in a web browser. The interface supports Python scripts, Jupyter notebooks, and terminal access, and it lets users switch between CPU and various GPU types based on their compute needs. (Colors were inverted and the image was converted to grayscale for print reproduction.)</figcaption></figure>
+<h3 id="h3-using-pytorch">Using PyTorch</h3>
+<div class="plainbox">In this section, we imported and used the PyTorch library, which is currently the most widely used general-purpose library. We will use it throughout this book to run and train LLMs, including the reasoning methods we will develop. If you are new to PyTorch, I recommend reading my “PyTorch in One Hour: From Tensors to Training Neural Networks on Multiple GPUs” tutorial to get the most out of this book. It is freely available on my website at https://sebastianraschka.com/teaching/pytorch-1h.</div>
+<h2 id="h2-preparing-input-texts-for-llms"><span class="num">2.4</span>Preparing input texts for LLMs</h2>
+<p>Let’s now explore how we can use a tokenizer to process input and output text for an</p>
+<p>LLM. Tokenizers are essential because every prompt, reasoning trace, and generated answer ultimately has to be represented as token IDs before the model can process them. Figure 2.5 provides a more detailed view of the input and output preparation steps shown earlier in figure 2.2 .</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.5.webp" alt="Figure 2.5A simplified illustration of how an LLM receives input data and generates output. The user-provided text is to" loading="lazy" decoding="async" width="1141" height="729"><figcaption><span class="lbl">Figure 2.5</span>A simplified illustration of how an LLM receives input data and generates output. The user-provided text is tokenized into IDs using the tokenizer’s encode method, which are then processed by the LLM to generate output token IDs. These are decoded back into human-readable text using the tokenizer’s decode method.</figcaption></figure>
+<p>To see how this works in practice, we’ll begin by loading a tokenizer from this book’s <code>reasoning-from-scratch</code> Python package (installed in section 2.2). To download the tokenizer files (corresponding to the Qwen3 0.6B base LLM), run this command:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> download_qwen3_small
+download_qwen3_small<span class="tok-kw">(</span>kind=<span class="tok-st">"base"</span>, tokenizer_only=<span class="tok-kw">True</span>, out_dir=<span class="tok-st">"qwen3"</span><span class="tok-kw">)</span></code></pre>
+<p>This will display a progress bar:</p>
+<pre><code class="language-python">tokenizer-base.json: 100% (6 MiB / 6 MiB)</code></pre>
+<p>The command downloads the <code>tokenizer-base.json</code> file (approximately 6 MB in size) and saves it in a <code>qwen3</code> subdirectory.</p>
+<p>Now we can load the tokenizer settings from the tokenizer file into <code>Qwen3Tokenizer</code>:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> pathlib <span class="tok-kw">import</span> Path
+<span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> Qwen3Tokenizer
+tokenizer_path = Path<span class="tok-kw">(</span><span class="tok-st">"qwen3"</span><span class="tok-kw">)</span> / <span class="tok-st">"tokenizer-base.json"</span>
+tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>tokenizer_file_path=tokenizer_path<span class="tok-kw">)</span></code></pre>
+<p>Since we have not loaded the LLM yet (the central component in figure 2.5), we will start with a simpler dry run using just the tokenizer. Specifically, we will do a tokenization round trip: encode a text into token IDs and then decode those IDs back to text, as illustrated in figure 2.6.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.6.webp" alt="Figure 2.6The round-trip tokenization process using a tokenizer. The user-provided input text is first converted into to" loading="lazy" decoding="async" width="1143" height="781"><figcaption><span class="lbl">Figure 2.6</span>The round-trip tokenization process using a tokenizer. The user-provided input text is first converted into token IDs using the encode method and then reconstructed into the original text using the decode method.</figcaption></figure>
+<p>The following code snippet implements the encoding process shown at the bottom of figure 2.6:</p>
+<pre><code class="language-python">prompt = <span class="tok-st">"Explain large language models."</span>
+input_token_ids_list = tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span></code></pre>
+<p>The following code implements the decoding process, converting the token IDs back into text, shown at the top of figure 2.6:</p>
+<pre><code class="language-python">text = tokenizer.decode<span class="tok-kw">(</span>input_token_ids_list<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>text<span class="tok-kw">)</span></code></pre>
+<p>Based on the following printed result, we can see that the tokenizer reconstructed the original input prompt from the token IDs:</p>
+<pre><code class="language-python">'Explain large language models.'</code></pre>
+<p>Before we move on to the LLM, let’s take a look at the token IDs generated by the <code>encode</code> method. The following code prints each token ID and its corresponding decoded string to illustrate how the tokenizer works:</p>
+<pre><code class="language-python"><span class="tok-kw">for</span> i <span class="tok-kw">in</span> input_token_ids_list:
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>{i}<span class="tok-st"> --&gt; </span>{tokenizer.decode<span class="tok-kw">(</span>[i]<span class="tok-kw">)</span>}<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python">840 --&gt; Ex
+20772 --&gt; plain
+3460 --&gt; large
+4128 --&gt; language
+4119 --&gt; models
+13 --&gt; .</code></pre>
+<p>As you can see in the output, the original text is split into six token IDs. Each token represents a word or subword, depending on how the tokenizer segments the input.</p>
+<p>For example, “Explain” was split into two separate tokens, “Ex” and “plain.” This is because the tokenizer algorithm uses a subword-based method called <em>byte pair</em> <em>encoding</em> (BPE). BPE can represent both common and rare words using a mix of full words and subword units. Spaces are also often included in tokens (for example, “ large”), which helps the LLM detect word boundaries.</p>
+<p>The <code>Qwen3Tokenizer</code> has a vocabulary of about 151,000 tokens, which is relatively large as of this writing (for comparison, early GPT-2 has a vocabulary of approximately 50,000 tokens, and Llama 3 has a vocabulary of approximately 128,000 tokens).</p>
+<p>A larger vocabulary in a language model increases the model’s size because the embedding and output layers must store more token representations. It can also increase the per-token compute cost of producing next-token probabilities. A larger vocabulary also allows more words to be represented as single tokens rather than being split into subword components, which can reduce sequence length. For example, splitting a word like “Explain” into “Ex” and “plain” results in more input tokens. More tokens lead to longer input sequences, which increases processing time and resource usage. The tradeoff is between a larger vocabulary with a somewhat higher per-token cost and a smaller vocabulary that often produces longer token sequences. For instance, doubling the number of tokens in a sequence can roughly double the computational cost of running the model, since the model has to process and generate more tokens overall.</p>
+<p>Unfortunately, the details of tokenizers and their implementations are outside the scope of this book. If you’re interested, you can find additional resources, including my from-scratch implementation, in appendix A.</p>
+<h3 id="h3-exercise-2-1-encoding-unknown-words">Exercise 2.1: Encoding unknown words</h3>
+<div class="plainbox">Experiment with the tokenizer to see if and how it handles unknown words. To do this, get creative and make up words that don’t exist. Also, if you speak multiple languages, try to encode words in a language other than English.</div>
+<h2 id="h2-loading-pretrained-models"><span class="num">2.5</span>Loading pretrained models</h2>
+<p>In the previous section, we loaded and familiarized ourselves with the tokenizer, which prepares the input data for an LLM and converts LLM outputs back into human-readable text. In this section, we’ll load the LLM itself with its pretrained weights, as shown in figure 2.7. Once this base model is in place, the following chapters will build directly on it by evaluating it, prompting it in different ways, and eventually training it into a stronger reasoning model.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.7.webp" alt="Figure 2.7An overview of the four key stages in developing a reasoning model in this book. This section focuses on loadi" loading="lazy" decoding="async" width="1143" height="420"><figcaption><span class="lbl">Figure 2.7</span>An overview of the four key stages in developing a reasoning model in this book. This section focuses on loading a pretrained LLM in stage 1.</figcaption></figure>
+<p>This book uses Qwen3 0.6B as its pretrained base model. The “0.6B” in the name indicates that the model contains approximately 0.6 billion weight parameters.</p>
+<p>Why use Qwen3? After carefully evaluating several open-weight base models, I chose Qwen3 0.6B for the following reasons:</p>
+<ul><li>For this book, we want a small yet capable open-weight model (open-weight models are models whose trained weights are publicly downloadable) that can run on consumer hardware.</li></ul>
+<ul><li>Qwen3 offers both a base model (the focus of our reasoning model development) and an official reasoning variant that we can use as a reference for evaluation purposes.</li></ul>
+<aside><span class="tag">Note</span>The canonical spelling of “Qwen3” does not include whitespace, whereas, for example, “Llama 3” does.</aside>
+<p>In the spirit of building things “from scratch,” this book uses a custom reimplementation of Qwen3 that I wrote in pure PyTorch and that is entirely independent of external LLM libraries. The emphasis of this reimplementation is on code readability and tweak ability in case you want to modify it later for your own experiments. Despite being built from scratch, this implementation remains fully compatible with the original pretrained Qwen3 model weights.</p>
+<p>This book does not cover the Qwen3 code implementation in depth. That topic alone would fill a separate book, similar to my <em>Build a Large Language Model (From Scratch)</em> book. Instead, this book focuses on implementing reasoning methods on top of a base model, in this case, Qwen3. If you’re interested in more details about Qwen3 and the model code, see appendix C.</p>
+<aside><span class="tag">Note</span>This reimplemented Qwen3 LLM runs entirely locally, just like any other neural network implemented in PyTorch. There are no server-side components or external API calls involved. All model usage happens on your own machine, and your data stays on your device. If you are concerned about privacy, the setup we are using ensures full control over both the LLM inputs and outputs.</aside>
+<p>Before we load the model, we can specify the device we are going to use, namely, a CPU or GPU. The code in the following listing automatically selects the best available device.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> get_device(enable_tensor_cores=<span class="tok-kw">True</span>):
+    <span class="tok-kw">if</span> torch.cuda.is_available<span class="tok-kw">()</span>:
+        device = torch.device<span class="tok-kw">(</span><span class="tok-st">"cuda"</span><span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span><span class="tok-st">"Using NVIDIA CUDA GPU"</span><span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> enable_tensor_cores:
+            major, minor = map<span class="tok-kw">(</span>int, torch.__version__.split<span class="tok-kw">(</span><span class="tok-st">"."</span><span class="tok-kw">)</span>[:<span class="tok-fn">2</span>]<span class="tok-kw">)</span>
+            <span class="tok-kw">if</span> (major, minor) &gt;= (<span class="tok-fn">2</span>, <span class="tok-fn">9</span>):
+                torch.backends.cuda.matmul.fp32_precision = <span class="tok-st">"tf32"</span>
+                torch.backends.cudnn.conv.fp32_precision = <span class="tok-st">"tf32"</span>
+            <span class="tok-kw">else</span>:
+                torch.backends.cuda.matmul.allow_tf32 = <span class="tok-kw">True</span>
+                torch.backends.cudnn.allow_tf32 = <span class="tok-kw">True</span>
+    <span class="tok-kw">elif</span> torch.backends.mps.is_available<span class="tok-kw">()</span>:
+        device = torch.device<span class="tok-kw">(</span><span class="tok-st">"mps"</span><span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span><span class="tok-st">"Using Apple Silicon GPU (MPS)"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">elif</span> torch.xpu.is_available<span class="tok-kw">()</span>:
+        device = torch.device<span class="tok-kw">(</span><span class="tok-st">"xpu"</span><span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span><span class="tok-st">"Using Intel GPU"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        device = torch.device<span class="tok-kw">(</span><span class="tok-st">"cpu"</span><span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span><span class="tok-st">"Using CPU"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> device</code></pre><figcaption><span class="lbl">Listing 2.1</span>Get the device automatically</figcaption></figure>
+<p>Note that if you have a modern NVIDIA GPU (based on the Ampere architecture or newer), the <code>get_device()</code> function automatically enables Tensor Cores for faster matrix multiplications when <code>enable_tensor_cores=True</code>. This can slightly change floating-point rounding, but it does not noticeably affect results in this book, and the speed advantage on newer cards is worth it. On non-NVIDIA devices, these settings are ignored.</p>
+<p>Using the code from listing 2.1, we can obtain the device as follows:</p>
+<pre><code class="language-python">device = get_device<span class="tok-kw">()</span></code></pre>
+<p>While GPUs generally provide substantial speed and performance gains, it can be helpful to run the remaining code in this chapter on the CPU for compatibility and debugging. You can temporarily override the automatic selection by explicitly setting the device:</p>
+<pre><code class="language-python">device = torch.device<span class="tok-kw">(</span><span class="tok-st">"cpu"</span><span class="tok-kw">)</span></code></pre>
+<p>After you’ve finished the chapter and verified that the code works properly on the CPU, you can remove or comment out the manual override and rerun the code. If your system has a GPU, you should then see better performance.</p>
+<aside><span class="tag">Note</span>The code in the remainder of this chapter was executed on a Mac Mini with an Apple M4 CPU. Performance comparisons with the Apple Silicon M4 GPU and the NVIDIA H100 GPU are included at the end of the chapter.</aside>
+<p>Before we load the model and put it onto the selected <code>device</code>, we first need to download the weights for Qwen3 0.6B. These files are required to initialize the pretrained model correctly. In the previous section, we called the <code>download_qwen3_small()</code> function with <code>tokenizer_only=True</code> to download only the tokenizer files. Here, we’ll use the same function but set <code>tokenizer_only=False</code> so that the model weights are downloaded as well:</p>
+<pre><code class="language-python">download_qwen3_small<span class="tok-kw">(</span>kind=<span class="tok-st">"base"</span>, tokenizer_only=<span class="tok-kw">False</span>, out_dir=<span class="tok-st">"qwen3"</span><span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python">qwen3-0.6B-base.pth: 100% (1433 MiB / 1433 MiB)
+✓ qwen3/tokenizer-base.json already up-to-date</code></pre>
+<p>(There is a checkmark next to the tokenizer because we already downloaded it in the previous section.)</p>
+<p>Now that we’ve downloaded the model weights, we can instantiate a <code>Qwen3Model</code> class and load the pretrained weights via PyTorch’s <code>load_state_dict</code> method:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> Qwen3Model, QWEN_CONFIG_06_B
+model_path = Path<span class="tok-kw">(</span><span class="tok-st">"qwen3"</span><span class="tok-kw">)</span> / <span class="tok-st">"qwen3-0.6B-base.pth"</span>
+model = Qwen3Model<span class="tok-kw">(</span>QWEN_CONFIG_06_B<span class="tok-kw">)</span>
+model.load_state_dict<span class="tok-kw">(</span>torch.load<span class="tok-kw">(</span>model_path<span class="tok-kw">))</span>
+model.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span></code></pre>
+<p>Note that if the device setting is <code>"cpu"</code>, the <code>model.to(device)</code> operation is skipped because the model already resides in CPU memory by default.</p>
+<p>After executing the preceding code, you should see the following output. (If you are not running the code in an interactive environment like a Jupyter notebook, you will have to run <code>print(model)</code> to see the output.)</p>
+<pre><code class="language-python">Qwen3Model(
+  (tok_emb): Embedding(151936, 1024)
+  (trf_blocks): ModuleList(
+    (0-27): 28 x TransformerBlock(
+      (att): GroupedQueryAttention(
+        (W_query): Linear(in_features=1024, out_features=2048, bias=False)
+        (W_key): Linear(in_features=1024, out_features=1024, bias=False)
+        (W_value): Linear(in_features=1024, out_features=1024, bias=False)
+        (out_proj): Linear(in_features=2048, out_features=1024, bias=False)
+        (q_norm): RMSNorm()
+        (k_norm): RMSNorm()
+      )
+      (ff): FeedForward(
+        (fc1): Linear(in_features=1024, out_features=3072, bias=False)
+        (fc2): Linear(in_features=1024, out_features=3072, bias=False)
+        (fc3): Linear(in_features=3072, out_features=1024, bias=False)
+      )
+      (norm1): RMSNorm()
+      (norm2): RMSNorm()
+    )
+  )
+  (final_norm): RMSNorm()
+  (out_head): Linear(in_features=1024, out_features=151936, bias=False)
+)</code></pre>
+<p>This output is a summary of the Qwen3 0.6B base model architecture, as printed by PyTorch. It highlights the model’s core components: an embedding layer, a stack of 28 transformer blocks, and a final linear projection head. Each transformer block includes a grouped-query attention mechanism and a multilayer feed-forward network, along with normalization layers throughout.</p>
+<p>These components are also illustrated in figure 2.8 for readers familiar with LLM architectures, but a detailed understanding of this architecture is not required for this book. Since we are not modifying the base model itself, but rather building reasoning methods on top of it, you can safely treat the architecture as a black box for now. If you’re interested, you can find more information on these components, such as RMSNorm, in appendix C.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.8.webp" alt="Figure 2.8Overview of the Qwen3 0.6B model architecture, as instantiated earlier. Input text is tokenized and passed thr" loading="lazy" decoding="async" width="1050" height="1308"><figcaption><span class="lbl">Figure 2.8</span>Overview of the Qwen3 0.6B model architecture, as instantiated earlier. Input text is tokenized and passed through an embedding layer, followed by 28 repeated transformer blocks. Each block contains grouped-query attention, feed-forward layers, and RMS normalization. The model ends with a final normalization and linear output layer. Arrows show the data flow through the model.</figcaption></figure>
+<p>We have now loaded a pretrained model that should be capable of generating coherent text. In the next section, we’ll code a text generation function that feeds tokenized data into the model and returns the output in a human-readable format.</p>
+<h2 id="h2-understanding-the-sequential-llm-text-generation-process"><span class="num">2.6</span>Understanding the sequential LLM text generation process</h2>
+<p>Now that we’ve loaded the pretrained LLM, our goal is to write a function that uses the LLM to generate text. This function will form the foundation for reasoning-improving methods that we’ll implement later in the book, as shown in figure 2.9.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.9.webp" alt="Figure 2.9An overview of the four key stages in developing a reasoning model in this book. This section explains the mai" loading="lazy" decoding="async" width="1143" height="505"><figcaption><span class="lbl">Figure 2.9</span>An overview of the four key stages in developing a reasoning model in this book. This section explains the main concept behind text generation in LLMs, which will enable us to implement a text generation function that uses the pretrained LLM.</figcaption></figure>
+<p>You may already know that text generation in LLMs is a sequential process in which LLMs generate one word (or token) at a time. This is often also called <em>autoregressive </em>text generation. Figure 2.10 presents a broad overview, with one generated output token (in the top row) shown at each step as it is fed an input prompt.</p>
+<h3 id="h3-chatbot-interfaces">Chatbot interfaces</h3>
+<div class="plainbox">A chat interface simply wraps the underlying next-token prediction process (shown in figure 2.10) in a conversational loop. The chatbot model still predicts one token at </div>
+<div class="plainbox">a time, but the system feeds the entire dialogue history back into the model so that each new reply feels context aware and coherent from turn to turn. This book focuses on single-turn conversations, where the current answer is independent of previous answers. If you’re interested, you can find an implementation of a chat interface with answer history in appendix G.</div>
+<figure class="fig"><img src="../assets/img/barm-figure-2.10.webp" alt="Figure 2.10Sequential (autoregressive) text generation in LLMs. At each iteration, the model generates the next token ba" loading="lazy" decoding="async" width="1142" height="676"><figcaption><span class="lbl">Figure 2.10</span>Sequential (autoregressive) text generation in LLMs. At each iteration, the model generates the next token based on the input and previously generated tokens, which are cumulatively fed back into the model to produce coherent output.</figcaption></figure>
+<p>If we zoom in on one of figure 2.10’s iterations, we can see that the LLM processes the full input sequence in one forward pass and produces one prediction for each input position. This means that if we have six input tokens, the model returns six corresponding predictions, as illustrated in figure 2.11. The figure makes the position-by-position structure easy to see, but model outputs are not, in general, just the input prompt shifted by one position. Rather, each position produces a distribution over possible next tokens. For text generation, we only use the prediction at the last position, because that’s the one that tells us which new token to append next.</p>
+<p>Before we implement a text generation function that uses the concept shown in figure 2.11 in each iteration of the autoregressive text generation process, let’s look at a code example that further illustrates figure 2.11. We’ll reuse the “Explain large language models.” prompt from section 2.4:</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.11.webp" alt="Figure 2.11The LLM processes the full input sequence and produces one next-token prediction per input position. These pr" loading="lazy" decoding="async" width="849" height="694"><figcaption><span class="lbl">Figure 2.11</span>The LLM processes the full input sequence and produces one next-token prediction per input position. These predictions are conceptually shifted one step ahead because each position predicts the following token. The illustration is position aligned for intuition, but the outputs are not literally the input prompt shifted by one position. During generation, we keep only the final prediction and use it to continue the input prompt one token at a time.</figcaption></figure>
+<pre><code class="language-python">prompt = <span class="tok-st">"Explain large language models."</span>
+input_token_ids_list = tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>
+print<span class="tok-kw">(f</span><span class="tok-st">"Number of input tokens: </span>{len<span class="tok-kw">(</span>input_token_ids_list<span class="tok-kw">)</span>}<span class="tok-st">"</span><span class="tok-kw">)</span>
+input_tensor = torch.tensor<span class="tok-kw">(</span>input_token_ids_list<span class="tok-kw">)</span>
+input_tensor_fmt = input_tensor.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+input_tensor_fmt = input_tensor_fmt.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span>
+<span class="tok-kw">with</span> torch.inference_mode<span class="tok-kw">()</span>:
+    output_tensor = model<span class="tok-kw">(</span>input_tensor_fmt<span class="tok-kw">)</span>
+output_tensor_fmt = output_tensor.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+print<span class="tok-kw">(f</span><span class="tok-st">"Formatted Output tensor shape: </span>{output_tensor_fmt.shape}<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<p>The preceding code produces the following output:</p>
+<pre><code class="language-python">Number of input tokens: 6
+Formatted Output tensor shape: torch.Size([6, 151936])</code></pre>
+<p>As we can see, we feed six input tokens into the model, which returns a</p>
+<p>6×151,936-dimensional matrix. The 6 in this matrix corresponds to the six input tokens. The second dimension, 151,936, corresponds to the vocabulary size that the model supports. For instance, each of the six tokens is represented by a vector with</p>
+<p>151,936 values. We can think of the values in these vectors as scores for each possible word in the vocabulary, where the highest score corresponds to the most likely word or subword (in the 151,936-entry vocabulary) to be chosen as the generated token.</p>
+<h3 id="h3-squeezing-and-unsqueezing-tensors">Squeezing and unsqueezing tensors</h3>
+<div class="plainbox">Tensors are generalized matrices of n dimensions. Many PyTorch functions and model components expect tensors with specific dimensions, so being able to add or remove dimensions is important for making data compatible with these operations. The <code>.squeeze()</code> and <code>.unsqueeze()</code> operations in PyTorch are used to change the shape of a tensor by removing or adding dimensions of size 1. This is often useful for reshaping a tensor to match what a model expects. For example, a model might expect input tensors with two dimensions (e.g., rows and columns) so it can process batches of inputs (see appendix E). But if the input is just a row vector, we can use<code>.unsqueeze(0)</code> to add an extra dimension and make it compatible:</div>
+<pre><code class="language-python">example = torch.tensor<span class="tok-kw">(</span>[<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>]<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>example<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>example.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span></code></pre>
+<div class="plainbox">This returns the following:</div>
+<pre><code class="language-python">tensor([<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>])
+tensor([[<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>]])</code></pre>
+<div class="plainbox">Here, <code>.unsqueeze(0)</code> adds a new dimension at position 0, turning a 1D tensor into a 2D tensor with shape <code>(1, 3)</code>. Conversely, <code>.squeeze(0)</code> removes a dimension of size 1 from position 0:</div>
+<pre><code class="language-python">example = torch.tensor<span class="tok-kw">(</span>[[<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>]]<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>example<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>example.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span></code></pre>
+<div class="plainbox">This returns the following:</div>
+<pre><code class="language-python">tensor([[<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>]])
+tensor([<span class="tok-fn">1</span>, <span class="tok-fn">2</span>, <span class="tok-fn">3</span>])</code></pre>
+<div class="plainbox">This is useful when you want to remove extra dimensions that are not needed.</div>
+<p>To get the next generated word, we extract the last row of this 6×151,936-dimensional matrix, find the token ID corresponding to the largest score value in this row, and convert this token ID back into text via the tokenizer, as illustrated in figure 2.12.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.12.webp" alt="Figure 2.12A closer look at how the raw scores output by an LLM, in a single text generation iteration, are converted in" loading="lazy" decoding="async" width="1141" height="707"><figcaption><span class="lbl">Figure 2.12</span>A closer look at how the raw scores output by an LLM, in a single text generation iteration, are converted into a token ID and its corresponding text representation.</figcaption></figure>
+<p>Let’s see how we can convert the LLM output matrix into the generated text token (shown in figure 2.12) in code.</p>
+<p>Note that for text generation we run the model in inference mode rather than training mode, so PyTorch does not need to track gradients. As shown in figure 2.11, the earlier positions correspond to predictions for tokens that are already inside the prompt. Only the last position predicts the next unseen token that we want to append, which we can obtain via the <code>[-1]</code> index:</p>
+<pre><code class="language-python">last_token = output_tensor_fmt<span class="tok-kw">[</span>-<span class="tok-fn">1</span><span class="tok-kw">]</span>
+print<span class="tok-kw">(</span>last_token<span class="tok-kw">)</span></code></pre>
+<p>Using <code>torch.inference_mode()</code> in the previous step avoids storing gradient information that we do not need during generation. This reduces memory usage and usually improves speed.</p>
+<p>This prints the 151,936 values corresponding to the last token:</p>
+<pre><code class="language-python">tensor<span class="tok-kw">(</span>[ <span class="tok-fn">7.3750</span>, <span class="tok-fn">2.0312</span>, <span class="tok-fn">8.0000</span>, ..., -<span class="tok-fn">2.5469</span>, -<span class="tok-fn">2.5469</span>, -<span class="tok-fn">2.5469</span>],
+       dtype=torch.bfloat16<span class="tok-kw">)</span></code></pre>
+<p>The <code>dtype=torch.bfloat16</code> suffix indicates that these scores are stored in bfloat16, a reduced-precision format commonly used to lower memory usage and improve efficiency in LLM inference. Depending on your hardware and settings, you may instead see a different <code>dtype</code>.</p>
+<p>Then, we can use the <code>argmax</code> function to obtain the position with the largest value score (value) in this tensor:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>torch.argmax<span class="tok-kw">(</span>last_token, dim=-<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True))</span></code></pre>
+<p>The result is</p>
+<pre><code class="language-python">tensor([<span class="tok-fn">20286</span>])</code></pre>
+<p>This returned integer value is the position of the largest value in this vector, and it also corresponds to the token ID of the generated token (<code>last_token</code>), which we can translate back into text via the tokenizer:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>tokenizer.decode<span class="tok-kw">(</span>[<span class="tok-fn">20286</span>]<span class="tok-kw">))</span></code></pre>
+<p>This prints the generated token:</p>
+<pre><code class="language-python"> Large</code></pre>
+<h3 id="h3-max-vs-argmax">max vs. argmax</h3>
+<div class="plainbox">It is helpful to briefly recall how <code>max</code> and <code>argmax</code> work and how they differ, since we will use <code>torch.argmax()</code> later when we select the next token when implementing the text generation function. In this chapter, using <code>argmax</code> corresponds to greedy decoding, where we always pick the single highest-scoring next token. We will discuss alternatives to this later in the book. The <code>torch.max()</code> function returns the largest value in a tensor, whereas <code>torch.argmax()</code> returns the index of that value. For example: </div>
+<pre><code class="language-python">example = torch.tensor<span class="tok-kw">(</span>[-<span class="tok-fn">2</span>, <span class="tok-fn">1</span>, <span class="tok-fn">3</span>, <span class="tok-fn">1</span>]<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>torch.max<span class="tok-kw">(</span>example<span class="tok-kw">))</span>
+print<span class="tok-kw">(</span>torch.argmax<span class="tok-kw">(</span>example<span class="tok-kw">))</span></code></pre>
+<div class="plainbox">This returns: </div>
+<pre><code class="language-python">tensor(<span class="tok-fn">3</span>)
+tensor(<span class="tok-fn">2</span>)</code></pre>
+<div class="plainbox">The maximum value is 3, and it first appears at index 2. We can also use <code>keepdim=True</code> with <code>torch.argmax()</code> to keep the output shape consistent by retaining the reduced dimension: </div>
+<pre><code class="language-python">print<span class="tok-kw">(</span>torch.argmax<span class="tok-kw">(</span>example, keepdim=<span class="tok-kw">True))</span></code></pre>
+<div class="plainbox">This returns: </div>
+<pre><code class="language-python">tensor([<span class="tok-fn">2</span>])</code></pre>
+<div class="plainbox">Here, <code>keepdim=True</code> keeps the result as a 1D tensor with the same number of dimensions as the input, which can be helpful for keeping the shape required by the tokenizer and for concatenation later on in our text generation function. </div>
+<p>To recap, figure 2.10 illustrated the iterative (autoregressive) text generation process in an LLM. Then, figure 2.11 zooms in on one of the iterations in this process. Figure 2.12 then further zooms in on this one iteration and shows how the score matrix (output by an LLM), gets converted into a token ID (and its corresponding text representation).</p>
+<p>While we have seen how to use the LLM to generate a single token, in the next section, we will put these concepts into action and implement a function that applies this concept sequentially to generate coherent output text.</p>
+<h2 id="h2-coding-a-minimal-text-generation-function"><span class="num">2.7</span>Coding a minimal text generation function</h2>
+<p>The previous section explained a single iteration in the basic, sequential text generation process in LLMs. In this section, building on that concept, we will implement a text generation function that uses the pretrained LLM to generate coherent text following a user prompt, as illustrated in figure 2.13 in the chapter overview.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.13.webp" alt="Figure 2.13An overview of the four key stages in developing a reasoning model in this book. In this section, we implemen" loading="lazy" decoding="async" width="1143" height="561"><figcaption><span class="lbl">Figure 2.13</span>An overview of the four key stages in developing a reasoning model in this book. In this section, we implement a text generation function for the pretrained LLM.</figcaption></figure>
+<p>This text generation function, mentioned in figure 2.13, works by first converting the input prompt into token IDs that the model can process. The model then predicts the next most likely token, appends it to the sequence, and reprocesses the extended sequence to generate the next token. This iterative process continues until a stopping condition is met, and the generated token IDs are then decoded back into text.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.14.webp" alt="Figure 2.14An illustration of sequential (autoregressive) text generation in large language models (LLMs), with token ID" loading="lazy" decoding="async" width="1141" height="735"><figcaption><span class="lbl">Figure 2.14</span>An illustration of sequential (autoregressive) text generation in large language models (LLMs), with token IDs shown explicitly. At each iteration, the model generates the next token based on the original input and all previously generated tokens. The predicted token is added to the sequence in both its textual and token ID form.</figcaption></figure>
+<p>Figure 2.14 shows this process step by step, with both the generated token IDs and their corresponding text at each stage. (This figure is similar to figure 2.10 shown at the beginning of the previous section, except figure 2.14 also shows the generated token IDs below their text representation.)</p>
+<p>The <code>generate_text_basic_stream</code> function in listing 2.2 implements the sequential text generation process (figure 2.14) using the <code>argmax</code> function introduced in the previous section.</p>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> generate_text_basic_stream(
+    model,
+    token_ids,
+    max_new_tokens,
+    eos_token_id=<span class="tok-kw">None</span>
+):</code></pre><figcaption><span class="lbl">Listing 2.2</span>A basic text generation function</figcaption></figure>
+<pre><code class="language-python">    model.eval<span class="tok-kw">()</span>
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>max_new_tokens<span class="tok-kw">)</span>:
+        out = model<span class="tok-kw">(</span>token_ids<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+        next_token = torch.argmax<span class="tok-kw">(</span>out, dim=-<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True)</span>
+        <span class="tok-kw">if</span> (eos_token_id <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+                <span class="tok-kw">and</span> torch.all<span class="tok-kw">(</span>next_token == eos_token_id<span class="tok-kw">)</span>):
+            <span class="tok-kw">break</span>
+        <span class="tok-kw">yield</span> next_token
+        token_ids = torch.cat<span class="tok-kw">(</span>[token_ids, next_token], dim=<span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre>
+<p>In essence, the <code>generate_text_basic_stream</code> function in listing 2.2 applies the <code>argmax</code>-based token ID extraction via a <code>for</code> loop for a user-specified number of iterations (<code>max_ new_tokens</code>). It returns the generated token IDs, similar to what’s shown in figure 2.14, which we can then convert back into text.</p>
+<p>Let’s use the function to generate a 100-token response to a simple <code>"Explain</code> <code>large </code></p>
+<pre><code class="language-python">language models in a single sentence." prompt to make sure that the Qwen3Model and</code></pre>
+<p><code>generate_text_basic_stream</code> function work (we get to the reasoning task examples in later chapters).</p>
+<p>Please note that the following code will be slow and can take 1–3 minutes to complete, depending on your computer (we will speed it up in later sections):</p>
+<pre><code class="language-python">prompt = <span class="tok-st">"Explain large language models in a single sentence."</span>
+input_token_ids_tensor = torch.tensor<span class="tok-kw">(</span>
+    tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>,
+    device=device
+    <span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+max_new_tokens = <span class="tok-fn">100</span></code></pre>
+<pre><code class="language-python"><span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_token_ids_tensor,
+    max_new_tokens=max_new_tokens,
+<span class="tok-kw">)</span>:
+    token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+    print<span class="tok-kw">(</span>
+        tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+        end=<span class="tok-st">""</span>,
+        flush=<span class="tok-kw">True</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">)</span></code></pre>
+<p>The generated output text is as follows:</p>
+<pre><code class="language-python"> Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.&lt;|endoftext|&gt;Human language
+is a complex and dynamic system that has evolved over millions of
+years to enable effective communication and social interaction. It is
+composed of a vast array of symbols, including letters, numbers, and
+words, which are used to convey meaning and express thoughts and
+ideas. The evolution of language has</code></pre>
+<p>Note that the output was generated on a CPU. Depending on the device (e.g., CPU versus GPU), the exact wording may vary slightly due to differences in floating-point behavior on different hardware.</p>
+<p>As we can see based on the output, the model follows the instruction quite well by producing a single, clear sentence in response to the prompt. It continues generating additional, off-topic text after the special token <code>&lt;|endoftext|&gt;</code>. This token is used during training to mark the end of a document and separate different samples.</p>
+<aside><span class="tag">Tip</span>The leading whitespace in " Large" (the first output word) is expected because many tokenizers encode words with a preceding space when they follow earlier text. In listing 2.2, tokens are streamed one by one, following the input text, so this leading space appears naturally in the first emitted token. If we want a cleaner output, we can call .lstrip() on the first token or the final assembled string.</aside>
+<p>When using the model for inference (generating text after training), we typically want it to stop as soon as it produces the special token <code>&lt;|endoftext|&gt;</code>. This token is represented by the ID 151643, which we can confirm using</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span><span class="tok-st">"&lt;|endoftext|&gt;"</span><span class="tok-kw">))</span></code></pre>
+<p>For convenience, this token ID is also saved via the <code>tokenizer.eos_token_id</code> attribute. We can pass this ID to the <code>generate_text_basic_stream</code> function to signal when generation should stop:</p>
+<pre><code class="language-python"><span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_token_ids_tensor,
+    max_new_tokens=max_new_tokens,
+    eos_token_id=tokenizer.eos_token_id
+<span class="tok-kw">)</span>:
+    token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+    print<span class="tok-kw">(</span>
+        tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+        end=<span class="tok-st">""</span>,
+        flush=<span class="tok-kw">True</span>
+    <span class="tok-kw">)</span></code></pre>
+<p>The output looks like this:</p>
+<pre><code class="language-python"> Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.</code></pre>
+<p>If we compare this response to the previous response, we can see that the text generation stopped once the end-of-sequence token was encountered.</p>
+<p>You may have noticed that generating the response is relatively slow and might take several seconds up to multiple minutes, depending on the hardware. Before we wrap up and learn how to speed up this function substantially, let’s implement a simple utility function in the next listing that measures the runtime of the text generation process.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> warnings
+<span class="tok-kw">def</span> generate_stats(output_token_ids, tokenizer, start_time,
+                   end_time):
+    total_time = end_time - start_time
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n\n<span class="tok-st">Time: </span>{total_time:.2f}<span class="tok-st"> sec"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>{int<span class="tok-kw">(</span>output_token_ids.numel<span class="tok-kw">()</span> / total_time<span class="tok-kw">)</span>}<span class="tok-st"> tokens/sec"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">for</span> name, backend <span class="tok-kw">in</span> ((<span class="tok-st">"CUDA"</span>, getattr<span class="tok-kw">(</span>torch, <span class="tok-st">"cuda"</span>, <span class="tok-kw">None)</span>),
+                          (<span class="tok-st">"XPU"</span>, getattr<span class="tok-kw">(</span>torch, <span class="tok-st">"xpu"</span>, <span class="tok-kw">None)</span>)):
+        <span class="tok-kw">if</span> backend <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span> <span class="tok-kw">and</span> backend.is_available<span class="tok-kw">()</span>:
+            device_type = output_token_ids.device.type
+            <span class="tok-kw">if</span> device_type != name.lower<span class="tok-kw">()</span>:
+                warnings.warn<span class="tok-kw">(</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"</span>{name}<span class="tok-st"> is available but tensors are on "</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"</span>{device_type}<span class="tok-st">. Memory stats may be 0."</span>
+                <span class="tok-kw">)</span>
+            <span class="tok-kw">if</span> hasattr<span class="tok-kw">(</span>backend, <span class="tok-st">"synchronize"</span><span class="tok-kw">)</span>:
+                backend.synchronize<span class="tok-kw">()</span>
+            max_mem_bytes = backend.max_memory_allocated<span class="tok-kw">()</span>
+            max_mem_gb = max_mem_bytes / (<span class="tok-fn">1024</span> ** <span class="tok-fn">3</span>)
+            print<span class="tok-kw">(f</span><span class="tok-st">"Max </span>{name}<span class="tok-st"> memory allocated: </span>{max_mem_gb:.2f}<span class="tok-st"> GB"</span><span class="tok-kw">)</span>
+            backend.reset_peak_memory_stats<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 2.3</span>Token generation speed and memory usage</figcaption></figure>
+<p>The <code>generate_stats</code> function in listing 2.3 will calculate the total runtime, given a start and end timestamp, the generation speed in terms of tokens per second (tokens/sec), and the GPU memory used. Note that the GPU memory usage is currently only computed for CUDA-supported GPUs (and some newer Intel GPUs via XPU), as PyTorch lacks similar utility functions for CPUs and Apple Silicon GPUs.</p>
+<p>To apply the <code>generate_stats</code> function, we obtain a <code>start_time</code> and <code>end_time</code> stamp immediately before and after running the <code>generate_text_basic_stream</code> function via Python’s <code>time</code> module:</p>
+<pre><code class="language-python"><span class="tok-kw">import</span> time
+start_time = time.time<span class="tok-kw">()</span>
+generated_ids = []
+<span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_token_ids_tensor,
+    max_new_tokens=max_new_tokens,
+    eos_token_id=tokenizer.eos_token_id
+<span class="tok-kw">)</span>:
+    token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+    print<span class="tok-kw">(</span>
+        tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+        end=<span class="tok-st">""</span>,
+        flush=<span class="tok-kw">True</span>
+    <span class="tok-kw">)</span>
+    next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    generated_ids.append<span class="tok-kw">(</span>next_token_id<span class="tok-kw">)</span>
+end_time = time.time<span class="tok-kw">()</span>
+output_token_ids_tensor = torch.cat<span class="tok-kw">(</span>generated_ids, dim=<span class="tok-fn">0</span><span class="tok-kw">)</span>
+generate_stats<span class="tok-kw">(</span>output_token_ids_tensor, tokenizer, start_time, end_time<span class="tok-kw">)</span></code></pre>
+<p>The output, on a Mac Mini M4 CPU, is as follows:</p>
+<pre><code class="language-python">Time: 7.94 sec
+5 tokens/sec
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.</code></pre>
+<p>At five tokens per second, the generation speed is relatively slow. In the next section, we will implement a caching technique that speeds up the generation process 5–6 fold.</p>
+<h3 id="h3-text-generation-and-inference-terminology">Text generation and inference terminology</h3>
+<div class="plainbox">When reading LLM literature or software documentation, you will often see the term inference used where you might expect text generation. In a neural network context, inference means something very specific, namely, taking a model whose parameters are already learned and fixed, running a forward pass, and producing a prediction (for example, generating the next token). Nothing is being estimated or learned during this stage. In the forward pass, we are simply applying a function. </div>
+<div class="plainbox">This is different from inference in statistics, where the goal is to learn unknown information from data. Statistical inference involves estimating parameters, quantifying uncertainty, or testing hypotheses about a population or data-generating process. Note that, while in large language model contexts the model is computing the next-token distribution, and people sometimes say the model is “estimating” or “inferring” the next token, this is not estimation in the statistical sense. At this stage, the model is a fixed function and its parameters are already learned. So when we call the <code>generate_text_basic_stream</code> function, we are not performing statistical inference. We are performing neural network inference, which is just the forward application of a trained model to produce the next-token distribution and select the next generated token from this distribution. </div>
+<h2 id="h2-faster-inference-via-kv-caching"><span class="num">2.8</span>Faster inference via KV caching</h2>
+<p>Now that we have a basic text generation function in place, we can turn our attention to what happens when we actually run it in practice. As you may have noticed, the text generation in the previous section can be a bit slow. That slowdown points us to a key concern: performance during inference.</p>
+<p>When running inference with LLMs, which in this context means generating text from a prompt, runtime performance (efficiency) quickly becomes important, especially for long sequences. While the code in this book emphasizes clarity over speed, real-world systems often use engineering tricks to make inference more efficient.</p>
+<p>This is useful for the later chapters as well, because evaluation and reasoning workflows often require generating many tokens or many candidate answers, so small speedups here compound quickly.</p>
+<p>In the remaining two sections, we will cover two fundamental techniques, KV caching and model compilation, as shown in the overview in figure 2.15, to speed up the text generation.</p>
+<p>As mentioned in figure 2.15, one engineering trick that increases the text generation speed is <em>KV caching, </em>where <em>KV</em> refers to the keys and values used in the model’s attention mechanism. If you are not familiar with these terms, that’s okay. The key idea is that we can cache certain intermediate values and reuse them at each step of text generation, as shown in figure 2.16, which helps speed up inference.</p>
+<p>The key idea of KV caching, as shown in figure 2.16, is to store intermediate values computed in each iteration in a cache. Previously, each new token generated by the network was concatenated to the entire input sequence and fed back into the model repeatedly (indicated by crossed-out boxes in the diagram). This approach was inefficient because all tokens, except the newly generated one, remained identical in subsequent iterations. By using a KV cache, we avoid redundant computation and instead directly retrieve stored intermediate representations.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.15.webp" alt="Figure 2.15An overview of the four key stages in developing a reasoning model in this book. This section builds on pretr" loading="lazy" decoding="async" width="1143" height="559"><figcaption><span class="lbl">Figure 2.15</span>An overview of the four key stages in developing a reasoning model in this book. This section builds on pretrained LLM and the basic text generation function we coded earlier and applies KV caching to speed up execution. An intermediate representation of The LLM stores a representation for the “Explain large language models.” is next token (here, “Large”) and retrieves stored in the KV cache. a representation from previous steps. KV cache Large language models are LLM LLM LLM LLM... iteration 1 iteration 2 iteration 3 iteration 4 Explain large language Explain large language Explain large language Explain large language models. Large models. Large language models. Large models. language models</figcaption></figure>
+<figure class="fig"><img src="../assets/img/barm-figure-2.16.webp" alt="Figure 2.16Illustration of how a KV cache improves efficiency during autoregressive text generation. Instead of reproces" loading="lazy" decoding="async" width="1142" height="672"><figcaption><span class="lbl">Figure 2.16</span>Illustration of how a KV cache improves efficiency during autoregressive text generation. Instead of reprocessing the entire input sequence at each step, the KV cache stores intermediate representations so that the LLM can reuse them to generate the next token. This eliminates the need to concatenate the generated token with prior inputs in each subsequent iteration.</figcaption></figure>
+<p>In rough terms, generating <em>n</em> new tokens without KV caching requires repeatedly recomputing work over an increasingly long sequence, which adds up to about O(<em>n</em>2) total decoding work. Here, O(<em>n</em>2) means the total work grows roughly with the square of the output length. With KV caching, after the initial pass, each new step processes only the newly added token, reducing this to roughly O(<em>n</em>), which means the total work grows approximately in direct proportion to the number of generated tokens.</p>
+<p>As mentioned earlier, the nonreasoning focused LLM details like KV caching, which we used to improve the token generation speed, are outside the scope of this book, and they are not required for the topics covered later in this book. However, interested readers can find more information on the mechanics of KV caching in my freely available article: <em>Understanding and Coding the KV Cache in LLMs from Scratch </em>(<a href="https://magazine.sebastianraschka.com/p/coding-the-kv-cache-in-llms">https://magazine.sebastianraschka.com/p/coding-the-kv-cache-in-llms</a>).</p>
+<p>Following is a modified version of the <code>generate_text_basic_stream</code> function that incorporates a KV cache, which is almost identical to the basic text generation function in listing 2.2, except for the KV cache-related change highlighted via the comments:</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> KVCache
+@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> generate_text_basic_stream_cache(
+    model,
+    token_ids,
+    max_new_tokens,
+    eos_token_id=<span class="tok-kw">None</span>
+):
+    model.eval<span class="tok-kw">()</span>
+    cache = KVCache<span class="tok-kw">(</span>n_layers=model.cfg<span class="tok-kw">[</span><span class="tok-st">"n_layers"</span><span class="tok-kw">])</span>
+    model.reset_kv_cache<span class="tok-kw">()</span>
+    out = model<span class="tok-kw">(</span>token_ids, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>max_new_tokens<span class="tok-kw">)</span>:
+        next_token = torch.argmax<span class="tok-kw">(</span>out, dim=-<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True)</span>
+        <span class="tok-kw">if</span> (eos_token_id <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+                <span class="tok-kw">and</span> torch.all<span class="tok-kw">(</span>next_token == eos_token_id<span class="tok-kw">)</span>):
+            <span class="tok-kw">break</span>
+        <span class="tok-kw">yield</span> next_token
+        out = model<span class="tok-kw">(</span>next_token, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]</code></pre><figcaption><span class="lbl">Listing 2.4</span>A basic text generation function with KV cache</figcaption></figure>
+<p>The <code>generate_text_basic_stream_cache</code> function in listing 2.4 differs only slightly from the <code>generate_text_basic_stream</code> function in listing 2.2. The main difference is the introduction of a <code>KVCache</code> object.</p>
+<p>During the first iteration, the model is given the full input token sequence as before, using <code>model(token_ids,</code> <code>cache=cache)</code>. Behind the scenes, the KV cache stores the attention keys and values computed for all these input tokens, so they do not need to be recomputed in later iterations.</p>
+<p>In the following iterations, we no longer need to pass the entire sequence. Instead, we only provide the <code>next_token</code> to the model using <code>model(next_token,</code> <code>cache=cache)</code>. The model then retrieves the necessary context from the previously stored KV cache.</p>
+<p>Let’s time this function to see whether it provides any performance benefits:</p>
+<pre><code class="language-python">start_time = time.time<span class="tok-kw">()</span>
+generated_ids = []
+<span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_token_ids_tensor,
+    max_new_tokens=max_new_tokens,
+    eos_token_id=tokenizer.eos_token_id
+<span class="tok-kw">)</span>:
+    token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+    print<span class="tok-kw">(</span>
+        tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+        end=<span class="tok-st">""</span>,
+        flush=<span class="tok-kw">True</span>
+    <span class="tok-kw">)</span>
+    next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    generated_ids.append<span class="tok-kw">(</span>next_token_id<span class="tok-kw">)</span>
+end_time = time.time<span class="tok-kw">()</span>
+output_token_ids_tensor = torch.cat<span class="tok-kw">(</span>generated_ids, dim=<span class="tok-fn">0</span><span class="tok-kw">)</span>
+generate_stats<span class="tok-kw">(</span>output_token_ids_tensor, tokenizer, start_time, end_time<span class="tok-kw">)</span></code></pre>
+<p>The output is</p>
+<pre><code class="language-python">Time: 1.40 sec
+29 tokens/sec
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.</code></pre>
+<p>As we can see, this approach is significantly faster, generating 29 tokens per second compared to just 5 tokens per second previously (measured on a Mac Mini M4 CPU). We also see that the generated text is the same as before, which is an important sanity check to ensure that the KV cache is implemented and used correctly.</p>
+<p>In the next section, we will learn about another technique we can use to further improve the generation speed, which will come in handy when we evaluate the model in the upcoming chapters. Faster generation allows us to run more evaluations in less time and makes it easier to compare different models or settings efficiently.</p>
+<h2 id="h2-faster-inference-via-pytorch-model-compilation"><span class="num">2.9</span>Faster inference via PyTorch model compilation</h2>
+<p>In the previous section, we covered KV caching as a technique to improve runtime efficiency as shown in the overview in figure 2.17.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-2.17.webp" alt="Figure 2.17An overview of the four key stages in developing a reasoning model in this book. This section builds on pretr" loading="lazy" decoding="async" width="1143" height="559"><figcaption><span class="lbl">Figure 2.17</span>An overview of the four key stages in developing a reasoning model in this book. This section builds on pretrained LLM and the basic text generation function we coded earlier, including KV caching, and adds model compilation to speed up the execution speed even further.</figcaption></figure>
+<p>As shown in figure 2.17, in this remaining section of this chapter, we will apply another technique that can substantially speed up model inference: model compilation using <code>torch.compile</code>. In simple terms, <code>torch.compile</code> analyzes the model’s internal computation graph and tries to turn groups of operations into more optimized kernels, which reduces Python overhead and other execution inefficiencies. This can improve runtime performance during text generation, especially when we call the same model code repeatedly in a loop.</p>
+<p>That will matter later when we run larger evaluations and more elaborate reasoning workflows, where even modest per-step speedups can save substantial total runtime. We can compile the model as follows:</p>
+<pre><code class="language-bash">major, minor = map<span class="tok-kw">(</span>int, torch.__version__.split<span class="tok-kw">(</span><span class="tok-st">"."</span><span class="tok-kw">)</span>[:<span class="tok-fn">2</span>]<span class="tok-kw">)</span>
+<span class="tok-kw">if</span> (major, minor) &gt;= (<span class="tok-fn">2</span>, <span class="tok-fn">8</span>):
+    <span class="tok-cm"># This avoids retriggering model recompilations</span>
+    <span class="tok-cm"># in PyTorch 2.8 and newer</span>
+    <span class="tok-cm"># if the model contains code like self.pos = self.pos + 1</span>
+    torch._dynamo.config.allow_unspec_int_on_nn_module = <span class="tok-kw">True</span>
+model_compiled = torch.compile<span class="tok-kw">(</span>model<span class="tok-kw">)</span></code></pre>
+<p>If you are using a Mac with Apple Silicon and encounter an <code>InductorError</code>, please make sure to use PyTorch 2.9 or newer.</p>
+<p>It is worth noting that the first execution using the compiled model may be slower than usual due to the initial compilation and optimization steps. To better measure the performance improvement, we will repeat the text generation process multiple times.</p>
+<p>To begin, we will test this using the noncached version of the generation function. The code in listing 2.5 is similar to what we used before except that we run it three times in a row. The code execution may take a few minutes to finish, depending on the system.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">for</span> i <span class="tok-kw">in</span> range<span class="tok-kw">(</span><span class="tok-fn">3</span><span class="tok-kw">)</span>:</code></pre><figcaption><span class="lbl">Listing 2.5</span>Generating text with the compiled model</figcaption></figure>
+<pre><code class="language-python">    start_time = time.time<span class="tok-kw">()</span>
+    generated_ids = []
+    <span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream<span class="tok-kw">(</span>
+        model=model_compiled,
+        token_ids=input_token_ids_tensor,
+        max_new_tokens=max_new_tokens,
+        eos_token_id=tokenizer.eos_token_id
+    <span class="tok-kw">)</span>:
+        token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+        print<span class="tok-kw">(</span>
+            tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+            end=<span class="tok-st">""</span>,
+            flush=<span class="tok-kw">True</span>
+        <span class="tok-kw">)</span>
+        next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+        generated_ids.append<span class="tok-kw">(</span>next_token_id<span class="tok-kw">)</span>
+    end_time = time.time<span class="tok-kw">()</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">if</span> i == <span class="tok-fn">0</span>:
+        print<span class="tok-kw">(</span><span class="tok-st">"</span>\n\n<span class="tok-st">Warm-up run"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n\n<span class="tok-st">Timed run </span>{i}<span class="tok-st">:"</span><span class="tok-kw">)</span>
+    output_token_ids_tensor = torch.cat<span class="tok-kw">(</span>generated_ids, dim=<span class="tok-fn">0</span><span class="tok-kw">)</span>
+    generate_stats<span class="tok-kw">(</span>output_token_ids_tensor, tokenizer, start_time, end_time<span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n{<span class="tok-fn">30</span>*<span class="tok-st">'-'</span>}\n<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python"> Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to</code></pre>
+<pre><code class="language-python">perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.
+Warm-up run
+Time: 11.68 sec
+3 tokens/sec
+------------------------------
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.
+Timed run 1:
+Time: 6.78 sec
+6 tokens/sec
+------------------------------
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.
+Timed run 2:
+Time: 6.80 sec
+6 tokens/sec
+------------------------------</code></pre>
+<p>As we can see from the results, the compiled model achieves a slight improvement in speed, with around 6 tokens per second compared to the previous 5 tokens per second.</p>
+<p>Next, let’s see how the KV cache version performs in comparison, using the same code as before except for swapping <code>generate_text_basic_stream</code> with <code>generate_text_ </code></p>
+<pre><code class="language-python">basic_stream_cache.</code></pre>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">for</span> i <span class="tok-kw">in</span> range<span class="tok-kw">(</span><span class="tok-fn">3</span><span class="tok-kw">)</span>:
+    start_time = time.time<span class="tok-kw">()</span>
+    generated_ids = []
+    <span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+        model=model_compiled,
+        token_ids=input_token_ids_tensor,
+        max_new_tokens=max_new_tokens,
+        eos_token_id=tokenizer.eos_token_id
+    <span class="tok-kw">)</span>:
+        token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">()</span>
+        print<span class="tok-kw">(</span>
+            tokenizer.decode<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>,
+            end=<span class="tok-st">""</span>,
+            flush=<span class="tok-kw">True</span>
+        <span class="tok-kw">)</span>
+        next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+        generated_ids.append<span class="tok-kw">(</span>next_token_id<span class="tok-kw">)</span>
+    end_time = time.time<span class="tok-kw">()</span>
+    <span class="tok-kw">if</span> i == <span class="tok-fn">0</span>:
+        print<span class="tok-kw">(</span><span class="tok-st">"</span>\n\n<span class="tok-st">Warm-up run"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n\n<span class="tok-st">Timed run </span>{i}<span class="tok-st">:"</span><span class="tok-kw">)</span>
+    output_token_ids_tensor = torch.cat<span class="tok-kw">(</span>generated_ids, dim=<span class="tok-fn">0</span><span class="tok-kw">)</span>
+    generate_stats<span class="tok-kw">(</span>
+        output_token_ids_tensor, tokenizer, start_time, end_time
+    <span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n{<span class="tok-fn">30</span>*<span class="tok-st">'-'</span>}\n<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 2.6</span>Generating text with the compiled model using a KV cache</figcaption></figure>
+<p>The output is as follows:</p>
+<pre><code class="language-python"> Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.
+Warm-up run
+Time: 8.07 sec
+5 tokens/sec
+------------------------------
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing
+articles, and even creating creative content.
+Timed run 1:
+Time: 0.60 sec
+68 tokens/sec
+------------------------------
+ Large language models are artificial intelligence systems that can
+understand, generate, and process human language, enabling them to
+perform a wide range of tasks, from answering questions to writing</code></pre>
+<pre><code class="language-python">articles, and even creating creative content.
+Timed run 2:
+Time: 0.60 sec
+68 tokens/sec
+------------------------------</code></pre>
+<p>As we can see based on the outputs, the model generation speed improved from 29 tokens per second for the uncompiled model with KV cache to 68 tokens per second when the same model is compiled (on a Mac Mini M4 CPU), which is more than a two-fold speed-up.</p>
+<p>If you don’t see any improvement, try running <code>torch.compile</code> with the <code>"max-autotune"</code> mode instead of the default settings. For instance, replace</p>
+<pre><code class="language-python">model = torch.compile<span class="tok-kw">(</span>model<span class="tok-kw">)</span></code></pre>
+<p>with</p>
+<pre><code class="language-python">model = torch.compile<span class="tok-kw">(</span>model, mode=<span class="tok-st">"max-autotune"</span><span class="tok-kw">)</span></code></pre>
+<h3 id="h3-exercise-2-2-rerunning-code-on-non-cpu-devices">Exercise 2.2: Rerunning code on non-CPU devices</h3>
+<div class="plainbox">If you have access to a GPU, rerun the code in this chapter on a GPU device and compare the runtimes to the CPU runtimes. </div>
+<p>In case you are curious about how the different model configurations compare on an Apple Silicon GPU and a high-end NVIDIA GPU, see table 2.1.</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table 2.1</span>Token generation speeds and GPU memory usage for different model configurations on different hardware</caption><thead><tr><th>Mode</th><th>Hardware</th><th>Tokens/sec</th><th>GPU memory</th></tr></thead><tbody><tr><td>Regular</td><td>Mac Mini M4 CPU</td><td>5</td><td>-</td></tr><tr><td>Regular compiled</td><td>Mac Mini M4 CPU</td><td>6</td><td>-</td></tr><tr><td>KV cache</td><td>Mac Mini M4 CPU</td><td>28</td><td>-</td></tr><tr><td>KV cache compiled</td><td>Mac Mini M4 CPU</td><td>68</td><td>-</td></tr><tr><td>Regular</td><td>Mac Mini M4 GPU</td><td>27</td><td>-</td></tr><tr><td>Regular compiled</td><td>Mac Mini M4 GPU</td><td>43</td><td>-</td></tr><tr><td>KV cache</td><td>Mac Mini M4 GPU</td><td>41</td><td>-</td></tr><tr><td>KV cache compiled</td><td>Mac Mini M4 GPU</td><td>71</td><td>-</td></tr><tr><td>Regular</td><td>NVIDIA H100 GPU</td><td>51</td><td>1.55 GB</td></tr><tr><td>Regular compiled</td><td>NVIDIA H100 GPU</td><td>164</td><td>1.81 GB</td></tr><tr><td>KV cache</td><td>NVIDIA H100 GPU</td><td>48</td><td>1.52 GB</td></tr><tr><td>KV cache compiled</td><td>NVIDIA H100 GPU</td><td>141</td><td>1.81 GB</td></tr></tbody></table></div>
+<p>As shown in table 2.1, the NVIDIA GPU delivers the best performance, which is expected. The CPU still performs surprisingly well once a KV cache and a compiled model are enabled. However, there are a few important details that explain why the GPU gains are not larger for this particular setup.</p>
+<p>First, the model in this chapter is not optimized for GPUs. The implementation aims for a good balance between memory usage and compute speed because memory is the main bottleneck for most readers. A GPU-optimized variant would preallocate the full K and V tensors up to the maximum context length (in this case, 40 thousand tokens). This preallocation avoids repeated concatenation via <code>torch.cat</code>, but it also increases memory consumption.</p>
+<p>With a large context size, preallocating, for example, 40 thousand entries for both K and V adds a noticeable footprint. Another approach would be to let users specify a fixed context size at construction time, but that introduces extra configuration overhead. The KV cache here grows on demand via <code>torch.cat</code>, which is simpler and more memory friendly, although concatenating non-preallocated tensors is a bit slower on GPUs.</p>
+<p>I included a GPU-optimized version in the bonus materials, where the KV cache variant is slightly faster than the regular version, but it uses more memory (see <a href="https://github.com/rasbt/reasoning-from-scratch/tree/main/ch02/03_optimized-LLM">https://github.com/rasbt/reasoning-from-scratch/tree/main/ch02/03_optimized-LLM</a>).</p>
+<p>Second, the model used for bench marking is small. Larger models benefit much more from KV caching and from GPU-optimized memory layouts. The same holds for batched inference, where GPUs can better saturate their compute units. With a larger model or a GPU-focused implementation, the performance gap in favor of the NVIDIA GPU would be more pronounced.</p>
+<p>All examples were run using a single prompt (i.e., a batch size of 1). For readers interested in how performance scales with multiple inputs, batched inference is discussed in appendix E.</p>
+<h3 id="h3-summary-2">Summary</h3>
+<ul><li>Using LLMs to generate text involves multiple key steps:</li></ul>
+<ul><li> Setting up the coding environment to run LLM code and install necessary dependencies</li></ul>
+<ul><li> Loading a pretrained base LLM (such as Qwen3 0.6B), which will be extended with reasoning capabilities in later chapters</li></ul>
+<ul><li> Initializing and using a tokenizer, which converts text input into token IDs and decodes output back to human-readable form</li></ul>
+<ul><li>Text generation in LLMs follows a sequential (autoregressive) process, where the model generates one token at a time by predicting the next most likely token. The speed and efficiency of text generation can be improved through</li></ul>
+<ul><li> KV caching, which stores intermediate states to avoid recomputing previously encountered input tokens at each step</li></ul>
+<ul><li> Model compilation using <code>torch.compile</code>, which optimizes runtime performance</li></ul>
+<ul><li>This chapter lays the technical foundation for reasoning capabilities in upcoming chapters by implementing a functional, efficient text generation pipeline using a pretrained base LLM.</li></ul>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

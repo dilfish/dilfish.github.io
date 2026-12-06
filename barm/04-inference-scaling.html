@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>4. 推理时扩展 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="04-inference-scaling.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>4. 推理时扩展</h1>
+<p class="orig">Improving reasoning with inference-time scaling</p>
+<p class="summary">This chapter covers</p>
+<ul><li>Prompting an LLM to explain its reasoning to improve answer accuracy</li><li>Modifying the text generation function to produce diverse responses</li><li>Improving reasoning reliability by sampling multiple responses</li></ul>
+<p>Reasoning performance and answer accuracy can be improved without retraining or modifying the model itself. As shown in the overview in figure 4.1, this chapter covers two inference-time-scaling methods. These methods operate during inference, when the model generates text. As you’ll see later in this chapter, both methods more than double the accuracy of the base model used in previous chapters.</p>
+<p>We’ll first look at what inference-time scaling is, before we discuss the inference methods shown in figure 4.1.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.1.webp" alt="Figure 4.1A model of the topics covered in this book. This chapter focuses on inference-time-scaling techniques, which i" loading="lazy" decoding="async" width="1143" height="695"><figcaption><span class="lbl">Figure 4.1</span>A model of the topics covered in this book. This chapter focuses on inference-time-scaling techniques, which improve reasoning without additional training (stage 3). In particular, it extends the text generation function and implements a voting-based method to improve answer accuracy. The next chapter will introduce another inference-time-scaling approach where the model iteratively refines its own answers.</figcaption></figure>
+<h2 id="h2-introduction-to-inference-time-scaling"><span class="num">4.1</span>Introduction to inference-time scaling</h2>
+<p>There are two main strategies to improve reasoning:</p>
+<ul><li>Increasing training compute</li></ul>
+<ul><li>Increasing inference compute (also known as inference-time scaling or test-time scaling)</li></ul>
+<aside><span class="tag">Note</span>In machine learning and AI, “compute” refers to the computational resources required to train or run a model.</aside>
+<p>These two approaches are illustrated in figure 4.2, and the plots make it look like we can improve reasoning either by increasing training-time compute <em>or</em> inference-time compute. In reality, LLMs are usually designed to improve reasoning by combining heavy training-time compute (a topic of future chapters) <em>and</em> increased inference-time compute (the topic of this chapter).</p>
+<p><em>Inference-time compute scaling</em> (also called <em>inference-time scaling</em> or <em>test-time compute scaling</em>) means increasing computation at answer-generation time, after the model has already been trained, to improve the quality of its response. Instead of changing the model’s weights, we let the trained model do more work per question, such as by generating more tokens and “thinking” longer, sampling multiple answers, or successively refining its answer.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.2.webp" alt="Figure 4.2Comparing inference-time scaling (discussed in this chapter) and training-time scaling (discussed in chapters " loading="lazy" decoding="async" width="1143" height="656"><figcaption><span class="lbl">Figure 4.2</span>Comparing inference-time scaling (discussed in this chapter) and training-time scaling (discussed in chapters 6-8). Both approaches improve accuracy by using more compute, but inference-time scaling does this on the fly, without changing the model’s weight parameters. The plots are inspired by OpenAI’s article introducing its first reasoning model (https://openai.com/index/learning-to-reason-with-llms/).</figcaption></figure>
+<p>In this book, we’ll focus on three practical and foundational inference-time techniques (illustrated in figure 4.3):</p>
+<ul><li>Method 1: Extending the <em>chain-of-thought</em> response to prompt the model to explain its reasoning. This simple technique can substantially improve accuracy. </li></ul>
+<ul><li>Method 2: Parallel sampling via <em>self-consistency</em>, where the model generates multiple responses and selects the most frequent one.</li></ul>
+<ul><li>Method 3: Iterative <em>self-refinement</em>, where the model reviews and improves its own reasoning and answers across multiple steps.</li></ul>
+<p>These methods fall under the category of inference-time scaling because they cause the model to generate more tokens, which increases compute requirements during inference. They improve accuracy while making inference more expensive, which is a common theme of inference-time-scaling techniques. In this chapter, we’ll discuss the first two methods; the third will be covered in chapter 5.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.3.webp" alt="Figure 4.3Three inference-time methods to improve reasoning. The first modifies the prompt to encourage step-by-step rea" loading="lazy" decoding="async" width="1143" height="956"><figcaption><span class="lbl">Figure 4.3</span>Three inference-time methods to improve reasoning. The first modifies the prompt to encourage step-by-step reasoning, and the second samples multiple answers and selects the most frequent one. Those two approaches are discussed in this chapter. The third method, in which the model iteratively refines its own response, is introduced in the next chapter.</figcaption></figure>
+<p>The first method improves answer accuracy by prompting the model to explain its reasoning, a simple yet highly effective approach.</p>
+<p>The second method samples multiple responses for the same input and selects the most frequent one. We’ll do this by extending the text generation function introduced in the previous chapter and implementing <em>self-consistency</em>, a voting-based inference-time-scaling technique.</p>
+<p>In total, I evaluated more than ten different inference-time-scaling techniques across thousands of experiments. I chose the three methods illustrated in figure 4.3 because they combine three desirable properties: they improve accuracy on the model used here, they represent the main practical paradigms of inference-time scaling, and they are simple enough to implement from scratch without too much extra machinery. They also cover the two main patterns: generating longer responses and generating multiple responses.</p>
+<p>Longer responses that include reasoning and explanations (methods 1 and 3) are what we typically expect from reasoning models. Parallel sampling (method 2) is also widely used in production systems, such as Claude 4 (as described in the May 2025 introduction of Claude 4: <a href="https://www.anthropic.com/news/claude-4">https://www.anthropic.com/news/claude-4</a>).</p>
+<h2 id="h2-loading-a-pretrained-model"><span class="num">4.2</span>Loading a pretrained model</h2>
+<p>Before we begin implementing inference-time-scaling methods, we’ll load the pretrained base model and tokenizer. The following code is similar to the code we used in the previous chapter.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> get_device
+<span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+     load_model_and_tokenizer
+)
+device = get_device<span class="tok-kw">()</span>
+device = torch.device<span class="tok-kw">(</span>"cpu"<span class="tok-kw">)</span>
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model="base",
+    device=device,
+    use_compile=<span class="tok-kw">False</span>
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.1</span>Load tokenizer and base model</figcaption></figure>
+<p>Since the code in this chapter is cheap to run, I recommend running it on the <code>"cpu"</code> device the first time to get the same results that are shown in this chapter (running it on a GPU can subtly alter the results).</p>
+<p>Let’s try the model on a prompt from the MATH-500 dataset, which we worked with in the previous chapter:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> render_prompt
+raw_prompt = (
+    "Half the value of $3x-<span class="tok-fn">9</span>$ <span class="tok-kw">is</span> $x+<span class="tok-fn">37</span>$. "
+    "What <span class="tok-kw">is</span> the value of $x$?"
+)
+prompt = render_prompt<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span></code></pre>
+<p>The formatted prompt is as follows:</p>
+<pre><code class="language-python">You are a helpful math assistant.
+Answer the question and write the final result on a new line as:
+\boxed{ANSWER}
+Question:
+Half the value of $3x-9$ is $x+37$. What is the value of $x$?
+Answer:</code></pre>
+<p>We can use the preceding prompt as input to the <code>generate_text_stream_concat</code> function we defined in the previous chapter.</p>
+<p>We want to compare several inference-time-scaling strategies, so we’ll make a small modification to the text generation wrapper that will let us swap in different generation functions and settings without changing the surrounding prompt-handling and output code. The changes are highlighted in the code comments in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> generate_text_basic_stream_cache</code></pre><figcaption><span class="lbl">Listing 4.2</span>Modified generate_text_stream_concat function</figcaption></figure>
+<pre><code class="language-python"><span class="tok-kw">def</span> generate_text_stream_concat_flex(
+    model, tokenizer, prompt, device, max_new_tokens,
+    verbose=<span class="tok-kw">False</span>,
+    generate_func=<span class="tok-kw">None</span>,</code></pre>
+<pre><code class="language-python">    **generate_kwargs</code></pre>
+<pre><code class="language-python">):
+    <span class="tok-kw">if</span> generate_func <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+        generate_func = generate_text_basic_stream_cache
+    input_ids = torch.tensor<span class="tok-kw">(</span>
+        tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>, device=device
+        <span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    generated_ids = []
+    <span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_func<span class="tok-kw">(</span>
+        model=model,
+        token_ids=input_ids,
+        max_new_tokens=max_new_tokens,
+        eos_token_id=tokenizer.eos_token_id,
+        **generate_kwargs,
+    <span class="tok-kw">)</span>:
+        next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+        generated_ids.append<span class="tok-kw">(</span>next_token_id.item<span class="tok-kw">())</span>
+        <span class="tok-kw">if</span> verbose:
+            print<span class="tok-kw">(</span>
+                tokenizer.decode<span class="tok-kw">(</span>next_token_id.tolist<span class="tok-kw">())</span>,
+                end="",
+                flush=<span class="tok-kw">True</span>
+            <span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> tokenizer.decode<span class="tok-kw">(</span>generated_ids<span class="tok-kw">)</span></code></pre>
+<p>In short, the preceding <code>generate_text_stream_concat_flex</code> function is similar to the <code>generate_text_stream_concat</code> function from the previous chapter, except that we can now pass the text generation function (such as <code>generate_text_basic_stream_cache</code>) as an argument instead of hardcoding it. The practical benefit is that the outer wrapper can keep handling the prompt encoding, streaming, and decoding in one place, while the inner generation step can be replaced with different decoding strategies. This makes it easier to compare methods fairly, because we are changing only the generation logic rather than the entire pipeline. In future sections, we’ll swap the <code>generate_ text_basic_stream_cache</code> function for more advanced functions.</p>
+<p>The use of the <code>generate_text_basic_stream_cache</code> function is also similar to before, except that we can now pass the function explicitly:</p>
+<pre><code class="language-python">response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_basic_stream_cache
+<span class="tok-kw">)</span></code></pre>
+<p>This is the generated output:</p>
+<pre><code class="language-python">\boxed{20}</code></pre>
+<p>Note that this answer is wrong; the correct solution is 83. In the remainder of this chapter and the next, we’ll implement inference-time-scaling methods to get the model to generate the correct answer.</p>
+<h2 id="h2-generating-better-responses-with-chain-of-thought-prompting"><span class="num">4.3</span>Generating better responses with chain-of-thought prompting</h2>
+<p>We’ve loaded the pretrained base model and set up the text generation function; now we’ll focus on improving model output through so-called <em>chain-of-thought </em>prompting. This prompting technique is classic, simple, and effective. It modifies the input prompt to encourage the LLM to generate an explanation, or a chain of thought (also called a reasoning chain), as illustrated in figure 4.4.</p>
+<p>The simplest way to try chain-of-thought prompting is to append an extra instruction that asks the model to reason step by step. There are multiple ways to phrase this. For example, the original paper on the topic used <code>"Let's</code> <code>think</code> <code>step</code> <code>by</code> <code>step."</code> (<a href="https://arxiv.org/abs/2205.11916">https://arxiv.org/abs/2205.11916</a>), but different phrasings may work better depending on the model and task. Here, we’ll use <code>"Explain</code> <code>step</code> <code>by</code> <code>step."</code> because it worked well in my experiments for this chapter, and it keeps the example simple:</p>
+<pre><code class="language-python">prompt_cot = prompt + " \n\nExplain step by step."
+response_cot = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt_cot, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+<span class="tok-kw">)</span></code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-4.4.webp" alt="Figure 4.4Our first inference-time method, chain-of-thought prompting, modifies the prompt to encourage the model to exp" loading="lazy" decoding="async" width="1143" height="689"><figcaption><span class="lbl">Figure 4.4</span>Our first inference-time method, chain-of-thought prompting, modifies the prompt to encourage the model to explain its reasoning, step by step, before producing a final answer.</figcaption></figure>
+<p>The response is now as follows:</p>
+<pre><code class="language-bash"> To solve the problem, we need to find the value of \( x \) such that
+half the value of \( 3x - 9 \) is equal to \( x + 37 \).
+# ...</code></pre>
+<pre><code class="language-bash">### Step 3: Solve for \( x \)
+Subtract \( 2x \) from both sides to isolate \( x \):
+\[
+3x - 2x - 9 = 74
+\]
+Simplify:
+\[
+x - 9 = 74
+\]
+Add 9 to both sides to solve for \( x \):
+\[
+x = 74 + 9
+\]
+\[
+x = 83
+\]
+### Final Answer:
+\[
+\boxed{83}
+\]</code></pre>
+<p>As you can see, the model now writes a lengthy step-by-step explanation and, in this case, arrives at the correct answer.</p>
+<p>This simple chain-of-thought prompt is a good demonstration of the inference-time-scaling tradeoff. While the model now answers correctly, it expends many more tokens than before. As discussed in chapter 2, LLMs generate text one token at a time, and each additional token requires another forward pass through the model. So these intermediate reasoning steps do not just make the answer longer; they also directly increase latency, compute cost, and often API cost.</p>
+<p>Note that while the model generated the correct answer in this case, not all problems benefit from chain-of-thought prompting. On simple problems, it can sometimes even degrade the model’s performance, as the model might generate erroneous explanations and mislead itself. This phenomenon is known as “overthinking.”</p>
+<p>Lastly, not every model benefits from the “Explain step by step” (or similar) instruction. In this case, we used a simple base model that doesn’t always generate explanations, so chain-of-thought prompting can help. Trained reasoning models, such as the “reasoning” variant of the Qwen3 model we used in the previous chapter, already write explanations alongside their responses and don’t need or benefit from this type of chain-of-thought prompting.</p>
+<h3 id="h3-why-chain-of-thought-can-improve-accuracy">Why chain-of-thought can improve accuracy</h3>
+<div class="plainbox">Chain-of-thought prompting asks the model to write out the intermediate steps that lead to a final answer. This helps in two practical ways. First, walking through the steps gives the model more opportunities to correct itself. Second, step-by-step reasoning matches the way many training examples are written. For instance, large math and logic datasets often contain detailed solutions, so asking for a chain of thought aligns the model with patterns it has already learned. At the same time, chain-of-thought reasoning is no guarantee of correctness. It can still produce faulty reasoning, and for very simple problems it may even introduce unnecessary steps that lead to more mistakes. In other words, chain-of-thought can improve accuracy on many reasoning tasks, but it is not universally beneficial. Overall, chain-of-thought prompting does not provide the model with new knowledge, but it changes how the model uses its existing knowledge. Often, this shift can lead to more reliable answers. This is especially true for math, code, logic, and other multistep problems.</div>
+<h3 id="h3-exercise-4-1-using-chain-of-thought-prompting-on-math-500">Exercise 4.1: Using chain-of-thought prompting on MATH-500</h3>
+<div class="plainbox">Modify the <code>evaluate_math500_stream</code> function from listing 3.15 to see whether chain-of-thought prompting improves the MATH-500 accuracy of the base model.</div>
+<h2 id="h2-controlling-output-diversity-with-temperature-scaling"><span class="num">4.4</span>Controlling output diversity with temperature scaling</h2>
+<p>The previous section gave a brief taste of inference-time scaling by extending the model’s answer via chain-of-thought prompting. Chain-of-thought prompting can be seen as a sequential technique because it extends the number of next-token prediction steps.</p>
+<p>In the remainder of this chapter, we’ll implement a self-consistency technique (also called <em>self-consistency sampling</em>) that generates multiple answers, as illustrated in figure 4.5. This technique was formally described in the Google Research paper “Self-Consistency Improves Chain of Thought Reasoning in Language Models” (<a href="https://arxiv.org/abs/2203.11171">https://arxiv.org/abs/2203.11171</a>).</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.5.webp" alt="Figure 4.5Self-consistency sampling, our second inference-time method, generates multiple answers and selects the most f" loading="lazy" decoding="async" width="1141" height="721"><figcaption><span class="lbl">Figure 4.5</span>Self-consistency sampling, our second inference-time method, generates multiple answers and selects the most frequent one. This method relies on temperature scaling, which influences how the model samples its next token.</figcaption></figure>
+<p>Since the multiple answers generated with this technique are independent of each other, this can be implemented through parallel sampling (if you have the necessary resources, such as multiple GPUs), which won’t increase the time for the user to get an answer. (Chain-of-thought prompting can be combined with this technique, but more on that later.)</p>
+<p>Before we implement self-consistency sampling (step 5 in figure 4.5), we first need to extend the text generation function so that it can produce different answers for the same prompt. To achieve this, we’ll implement two techniques that allow the model to sample different responses: <em>temperature scaling</em> (step 3) and <em>top-p filtering</em> (step 4).</p>
+<p>Temperature scaling is the main focus of this section; it will be one of the key controls for output diversity in the rest of this chapter, and it forms the basis for the top-<em>p</em> filtering method that follows. First, though, we’ll look at how the next token is sampled in an LLM. These low-level sampling controls may seem overly technical, but they are what will let us generate diverse candidate answers for self-consistency sampling.</p>
+<h3 id="h3-understanding-the-process-of-selecting-the-next-token"><span class="num">4.4.1</span>Understanding the process of selecting the next token</h3>
+<p>Let’s take a closer look at the text generation process we’ve implemented so far and see how the next-token selection process works under the hood. This will help you understand the motivation behind temperature scaling.</p>
+<p>Suppose we have the following simple prompt:</p>
+<pre><code class="language-python">ex_prompt = "The capital of Germany <span class="tok-kw">is</span>"
+response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, ex_prompt, device,
+    max_new_tokens=<span class="tok-fn">1</span>, verbose=<span class="tok-kw">True</span>
+<span class="tok-kw">)</span></code></pre>
+<p>The model’s response is <code>" Berlin"</code>. This looks relatively simple, but multiple steps are happening under the hood, as illustrated in figure 4.6.</p>
+<p>When generating text, the inputs are first converted into token IDs (as discussed in chapter 2):</p>
+<pre><code class="language-python">input_token_ids = torch.tensor<span class="tok-kw">(</span>
+    tokenizer.encode<span class="tok-kw">(</span>ex_prompt<span class="tok-kw">)</span>, device=device
+<span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>input_token_ids<span class="tok-kw">)</span></code></pre>
+<p>In this case, these are the token IDs:</p>
+<pre><code class="language-python">tensor([[ 785, 6722, 315, 9856, 374]])</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-4.6.webp" alt="Figure 4.6How an LLM generates the next token. As in all process diagrams in this book, the flow runs from bottom to top" loading="lazy" decoding="async" width="1143" height="705"><figcaption><span class="lbl">Figure 4.6</span>How an LLM generates the next token. As in all process diagrams in this book, the flow runs from bottom to top. The model converts the input into token IDs, computes scores for all possible next tokens, and selects the one with the highest score as the next output.</figcaption></figure>
+<p>In the second step in figure 4.6, we get the scores for the output token we want to generate. These output scores are also called <em>logits</em>. An LLM generates one output token for each input token, but we are interested only in the last token, which we select via the <code>[:,</code> <code>-1]</code> tensor indexing. This last token corresponds to the token we want to generate:</p>
+<pre><code class="language-python"><span class="tok-kw">with</span> torch.inference_mode<span class="tok-kw">()</span>:
+    next_token_logits = model<span class="tok-kw">(</span>input_token_ids<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+print<span class="tok-kw">(</span>next_token_logits.shape<span class="tok-kw">)</span></code></pre>
+<p>The printed output shape is <code>[1,</code> <code>151936]</code>, where <code>151936</code> is the vocabulary size for this tokenizer and model. The vocabulary includes all the unique tokens the tokenizer can handle and the LLM can generate.</p>
+<p>To obtain the next generated token (<code>" Berlin"</code> in this example), we have to find the vocabulary entry associated with the largest score (step 3 in figure 4.6):</p>
+<pre><code class="language-python">max_token_id = torch.argmax<span class="tok-kw">(</span>next_token_logits<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>f"Token ID: {max_token_id}"<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>f"Decoded token: '{tokenizer.decode<span class="tok-kw">(</span>[max_token_id]<span class="tok-kw">)</span>}'"<span class="tok-kw">)</span></code></pre>
+<p>The output follows:</p>
+<pre><code class="language-python">Token ID: 19846
+Decoded token: ' Berlin'</code></pre>
+<p>We’ve now covered the three main steps in generating the next token. Before we move on to the next section, let’s take a closer look at the score distribution of the <code>next_ token_logits</code> tensor we passed to the <code>torch.argmax</code> function to obtain the token IDs. We’ll plot it in Matplotlib.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> matplotlib.pyplot <span class="tok-kw">as</span> plt
+<span class="tok-kw">def</span> plot_scores_bar(
+    next_token_logits, start=<span class="tok-fn">19_800</span>, end=<span class="tok-fn">19_900</span>,
+    arrow=<span class="tok-kw">True</span>, ylabel="Logit value"
+):
+    x = torch.arange<span class="tok-kw">(</span>start, end<span class="tok-kw">)</span>
+    logits_section = next_token_logits<span class="tok-kw">[</span><span class="tok-fn">0</span>, start:end<span class="tok-kw">]</span>.float<span class="tok-kw">()</span>.cpu<span class="tok-kw">()</span>
+    plt.bar<span class="tok-kw">(</span>x, logits_section<span class="tok-kw">)</span>
+    plt.xlabel<span class="tok-kw">(</span>"Vocabulary index"<span class="tok-kw">)</span>
+    plt.ylabel<span class="tok-kw">(</span>ylabel<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> arrow:
+        max_idx = torch.argmax<span class="tok-kw">(</span>logits_section<span class="tok-kw">)</span>
+        plt.annotate<span class="tok-kw">(</span>
+            "Berlin",
+            xy=(x<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span>, logits_section<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span>),
+            xytext=(x<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span> - <span class="tok-fn">25</span>, logits_section<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span> - <span class="tok-fn">2</span>),
+            arrowprops={
+                "facecolor": "black", "arrowstyle": "-&gt;", "lw": <span class="tok-fn">1.5</span>
+            },
+            fontsize=<span class="tok-fn">10</span>,
+        <span class="tok-kw">)</span>
+    plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span>
+    plt.tight_layout<span class="tok-kw">()</span>
+    plt.show<span class="tok-kw">()</span>
+plot_scores_bar<span class="tok-kw">(</span>next_token_logits<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.3</span>Plotting the next-token logit scores</figcaption></figure>
+<p>We are restricting the plot to the 100 vocabulary index tokens between 19,800 and 19,900, rather than plotting the scores for all 151,936 entries, which would make the plot too crowded. I selected this range because it contains the entry with the highest score. The resulting plot is shown in figure 4.7.</p>
+<p>The plot in figure 4.7 shows the 100 logit values (scores) for vocabulary indices 19,800–19,899. The values range approximately from –8 to 20, and the value 20 corresponds to the vocabulary index for the token <code>" Berlin"</code>.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.7.webp" alt="Figure 4.7Next-token logits for a 100-token slice of a language model’s much larger vocabulary. Each bar represents one " loading="lazy" decoding="async" width="781" height="582"><figcaption><span class="lbl">Figure 4.7</span>Next-token logits for a 100-token slice of a language model’s much larger vocabulary. Each bar represents one possible token’s score within this slice, with"Berlin" having the highest logit value and being selected as the next token.</figcaption></figure>
+<h3 id="h3-rescaling-token-scores-logits-via-a-temperature-parameter"><span class="num">4.4.2</span>Rescaling token scores (logits) via a temperature parameter</h3>
+<p>Now that you know how the model selects its next token, we can introduce the concept of temperature. Temperature, or, more precisely, the temperature parameter, rescales the logits, which makes the corresponding probability distribution sharper or flatter and thereby affects how the next token is selected.</p>
+<p>As shown in figure 4.8, this section focuses on rescaling the next-token logits with a temperature parameter before using them for sampling. Rescaling here means adjusting the magnitude of the scores so the sampling step becomes more or less sensitive to differences in the scores.</p>
+<p>The code for implementing the temperature rescaling step (step 3.2 in figure 4.8), is relatively short and simple. In essence, the following code rescales the logit values before converting them to probabilities (discussed in the next section).</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> scale_logits_by_temperature(logits, temperature):
+    <span class="tok-kw">if</span> temperature &lt;= <span class="tok-fn">0</span>:
+        <span class="tok-kw">raise</span> ValueError<span class="tok-kw">(</span>"Temperature must be positive"<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> logits / temperature</code></pre><figcaption><span class="lbl">Listing 4.4</span>Rescaling next-token scores via temperature scaling</figcaption></figure>
+<p>In practice, temperature values are expected to be positive numbers, so we raise an error if the temperature is zero or less. We will add more temperature-scaling safeguards later, when we add temperature scaling to our text generation function.</p>
+<p>For all other values, the logits are divided by the temperature. A temperature of 1.0 means no change, because dividing a number by 1 leaves it unchanged. A temperature lower than 1.0 makes the distribution sharper, which makes the model more confident when it selects the next token. Temperatures higher than 1.0 flatten the logit distribution, which can make sampling (step 3.4 in figure 4.8) more diverse. In other words, higher temperatures reduce the probability gap between the top token and lower-ranked tokens, increasing the chance that sampling will pick a non-maximum token.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.8.webp" alt="Figure 4.8In this section, we’ll implement the core part of temperature scaling (step 3.2), which adjusts the next-token" loading="lazy" decoding="async" width="1141" height="662"><figcaption><span class="lbl">Figure 4.8</span>In this section, we’ll implement the core part of temperature scaling (step 3.2), which adjusts the next-token scores. This lets us control how confidently the model selects its next token in later steps.</figcaption></figure>
+<p>Let’s see this <code>scale_logits_by_temperature</code> function in action. We’ll try it out with relatively extreme temperature values of 0.5 and 5.0 for a stronger effect.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> plot_logits_with_temperature(
+    next_token_logits, start=<span class="tok-fn">19_800</span>, end=<span class="tok-fn">19_900</span>,
+    temps=(<span class="tok-fn">0.5</span>, <span class="tok-fn">5.0</span>),
+):
+    x = torch.arange<span class="tok-kw">(</span>start, end<span class="tok-kw">)</span>
+    logits_orig = next_token_logits<span class="tok-kw">[</span><span class="tok-fn">0</span>, start:end<span class="tok-kw">]</span>.float<span class="tok-kw">()</span>.cpu<span class="tok-kw">()</span>
+    logits_scaled = [
+        scale_logits_by_temperature<span class="tok-kw">(</span>logits_orig, T<span class="tok-kw">)</span> <span class="tok-kw">for</span> T <span class="tok-kw">in</span> temps
+    ]
+    plt.plot<span class="tok-kw">(</span>x, logits_orig, label="Original logits", lw=<span class="tok-fn">2</span><span class="tok-kw">)</span>
+    plt.plot<span class="tok-kw">(</span>
+        x, logits_scaled<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span>,
+        label=f"T={temps<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span>} (sharper)", ls="--", lw=<span class="tok-fn">1</span>
+    <span class="tok-kw">)</span>
+    plt.plot<span class="tok-kw">(</span>
+        x, logits_scaled<span class="tok-kw">[</span><span class="tok-fn">1</span><span class="tok-kw">]</span>,
+        label=f"T={temps<span class="tok-kw">[</span><span class="tok-fn">1</span><span class="tok-kw">]</span>} (flatter)", ls=":", lw=<span class="tok-fn">3</span>
+    <span class="tok-kw">)</span>
+    <span class="tok-cm"># Highlight max logit</span>
+    max_idx = torch.argmax<span class="tok-kw">(</span>logits_orig<span class="tok-kw">)</span>
+    plt.annotate<span class="tok-kw">(</span>
+        "Berlin",
+        xy=(x<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span>, logits_orig<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span>),
+        xytext=(x<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span> - <span class="tok-fn">25</span>, logits_orig<span class="tok-kw">[</span>max_idx<span class="tok-kw">]</span> + <span class="tok-fn">2</span>),
+        arrowprops={"facecolor": "black", "arrowstyle": "-&gt;", "lw": <span class="tok-fn">1.5</span>},
+        fontsize=<span class="tok-fn">12</span>,
+    <span class="tok-kw">)</span>
+    plt.xlabel<span class="tok-kw">(</span>"Vocabulary index"<span class="tok-kw">)</span>
+    plt.ylabel<span class="tok-kw">(</span>"Logit value"<span class="tok-kw">)</span>
+    plt.legend<span class="tok-kw">()</span>
+    plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span>
+    plt.tight_layout<span class="tok-kw">()</span>
+    plt.show<span class="tok-kw">()</span>
+plot_logits_with_temperature<span class="tok-kw">(</span>
+    next_token_logits,
+    temps=(<span class="tok-fn">0.5</span>, <span class="tok-fn">5.0</span>)
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.5</span>Plotting the temperature-rescaled logits</figcaption></figure>
+<p>As shown in figure 4.9, the larger temperature (5.0) yields a much flatter score distribution, while the smaller temperature (0.5) yields a much sharper one.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.9.webp" alt="Figure 4.9The effect of temperature scaling on logits. Lower temperatures make the distribution sharper, while higher te" loading="lazy" decoding="async" width="780" height="583"><figcaption><span class="lbl">Figure 4.9</span>The effect of temperature scaling on logits. Lower temperatures make the distribution sharper, while higher temperatures flatten it. (Note that this visualization is shown as a line plot for readability; a bar plot would more accurately represent the individual vocabulary scores.)</figcaption></figure>
+<p>The plotting code in listing 4.5 is very similar to the plotting code in listing 4.3. In addition to applying temperature scaling, we are now using a line plot (<code>plt.plot</code>) instead of a bar plot (<code>plt.bar</code>). Although a bar plot is technically a better choice for the discrete vocabulary indices on the <em>x</em>-axis, a line plot makes it easier to visualize and compare the rescaled logits in this case.</p>
+<p>The important point is not the absolute height of a logit by itself, but how the differences between logits change. If a token such as <code>"Berlin"</code> stands out more strongly than the alternatives, it is more likely to be selected later. If the differences shrink, lower-ranked tokens become more likely to be selected. The next section will illustrate this by converting the logits into probabilities.</p>
+<h3 id="h3-why-temperature">Why temperature?</h3>
+<div class="plainbox">The term temperature comes from physics, where temperature controls how much randomness or movement there is in a system. In LLMs, we use the same idea to control how confidently or creatively the model chooses its next token, as you’ll see in the following sections.</div>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="04a-temperature-math.html"><b>4.4 温度缩放与 softmax 采样</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-sampling-the-next-token-from-a-probability-distribution"><span class="num">4.4.3</span>Sampling the next token from a probability distribution</h3>
+<p>In the previous section, we rescaled the logit values with different temperature values. This lets us influence how the model selects the next token. Before we get to the next-token sampling portion in the next section, we’ll add one more intermediate step: converting the rescaled logits into probability scores, as shown in figure 4.10.</p>
+<p>To demonstrate how rescaled logits are converted into probability scores (step 3.3 of figure 4.10), we’ll use a temperature of 5.0, which will make it easier to visualize the resulting probabilities in a plot. The <code>" Berlin"</code> token, for example, has such a high logit value that it would otherwise dominate the scale, making it difficult to see the probabilities of the surrounding tokens.</p>
+<p>The conversion from rescaled logits to probability scores can be done with a single function call, <code>torch.softmax</code>, as shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python">rescaled_logits = scale_logits_by_temperature<span class="tok-kw">(</span>next_token_logits, <span class="tok-fn">5.0</span><span class="tok-kw">)</span>
+next_token_probas = torch.softmax<span class="tok-kw">(</span>
+    rescaled_logits, dim=-<span class="tok-fn">1</span>
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.6</span>Sampling the next token from a probability distribution Step 3.2: Rescale next-token scores</figcaption></figure>
+<p>This <code>torch.softmax</code> function normalizes the logit values to the range from 0 to 1, such that they sum to 1. We can confirm that with the following code:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>"Probability sum:", torch.sum<span class="tok-kw">(</span>next_token_probas<span class="tok-kw">))</span></code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-4.10.webp" alt="Figure 4.10Overview of the sampling process for generating tokens. Here, we focus on steps 3.3 and 3.4, where the next-t" loading="lazy" decoding="async" width="1141" height="675"><figcaption><span class="lbl">Figure 4.10</span>Overview of the sampling process for generating tokens. Here, we focus on steps 3.3 and 3.4, where the next-token scores are converted into a probability distribution. The next token will be sampled based on that distribution.</figcaption></figure>
+<p>Additionally, let’s visualize the converted scores by reusing the <code>plot_scores_bar</code> function from listing 4.3:</p>
+<pre><code class="language-python">plot_scores_bar<span class="tok-kw">(</span>
+    next_token_probas, arrow=<span class="tok-kw">False</span>, ylabel="Probability value"
+<span class="tok-kw">)</span></code></pre>
+<p>The resulting plot, now with the probability values on the <em>y</em>-axis, is shown in figure 4.11, where we can see that token ID 19,846 (<code>" Berlin"</code>) has the highest value in this selected vocabulary range. The probability is 0.0003, which we can confirm with the following code:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>"Token ID <span class="tok-fn">19</span>,<span class="tok-fn">846</span> probability:", next_token_probas<span class="tok-kw">[</span>:, <span class="tok-fn">19846</span><span class="tok-kw">])</span></code></pre>
+<p>Note that while this 0.0003 value is relatively small, there is no larger value outside the selected vocabulary range in this plot. For instance, using the following code, we can confirm that 0.0003 is indeed the largest value:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>"Highest probability:", max<span class="tok-kw">(</span>next_token_probas.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)))</span></code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-4.11.webp" alt="Figure 4.11Token probabilities obtained by applying the softmax function to the rescaled logits. The token with the high" loading="lazy" decoding="async" width="782" height="582"><figcaption><span class="lbl">Figure 4.11</span>Token probabilities obtained by applying the softmax function to the rescaled logits. The token with the highest probability (corresponding to" Berlin", but with the label omitted for code simplicity) is selected as the next output.</figcaption></figure>
+<p>We can interpret this score as the model’s confidence. This means that the model is more confident in choosing <code>" Berlin"</code> (19,846) as the next token than any other token. The reason the value is so small is that we are using a high temperature, which makes it easier to plot this value next to the other token values. If we change the temperature from 5 to 0.5, the probability score increases from 0.0003 to 0.3398, and the probability scores of the other tokens become even closer to 0.</p>
+<h3 id="h3-the-softmax-function-under-the-hood">The softmax function under the hood</h3>
+<div class="plainbox">The softmax function converts a vector of raw scores (logits) into a probability distribution where each value lies between 0 and 1 and all values sum to 1. This conversion makes the values easier to interpret and to sample from later. If you are familiar with mathematical notation, the formula behind the softmax funcsoftmax(zᵢ) = exp(zᵢ) / Σⱼ exp(zⱼ) tion is</div>
+<ul><li>z = [z₁, z₂, …, zₙ],</li></ul>
+<div class="plainbox">Here, z is a vector of real-valued inputs where</div>
+<ul><li>n is the number of elements in the vector.</li><li>i is the index of the current element (1 ≤ i ≤ n).</li><li>j is the index used to sum over all elements (1 ≤ j ≤ n).</li></ul>
+<div class="plainbox">This produces a normalized probability for each element zᵢ, such that Σᵢ softmax(zᵢ) = 1 In code, the softmax function can be implemented in three lines:</div>
+<pre><code class="language-python"><span class="tok-kw">def</span> softmax_with_temperature(logits, temperature):
+    scaled_logits = logits / temperature
+    <span class="tok-kw">return</span> torch.softmax<span class="tok-kw">(</span>scaled_logits, dim=<span class="tok-fn">0</span><span class="tok-kw">)</span></code></pre>
+<div class="plainbox">In practice, I prefer to use the <code>torch.softmax</code> function because it has some additional numerical stability improvements to handle very small and very large values more reliably.</div>
+<p>The purpose of converting the logits into these probability scores is that they are somewhat more interpretable, and we can now sample from them using a <code>torch.multinomial</code> function. For instance, if we draw a sample from this probability distribution, we have a 0.03% chance of getting <code>" Berlin"</code> with our temperature setting of 5.0 (and a 33.98% chance of getting <code>" Berlin"</code> with a temperature of 0.5).</p>
+<p>The sampling process, corresponding to step 3.4 in figure 4.10, can be implemented as follows:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>
+    "Sampled token:",
+    torch.multinomial<span class="tok-kw">(</span>next_token_probas.cpu<span class="tok-kw">()</span>, num_samples=<span class="tok-fn">1</span><span class="tok-kw">)</span>
+<span class="tok-kw">)</span></code></pre>
+<p>This code returns token ID 65,094, which corresponds to the word <code>" mistress"</code>. Note that the word doesn’t make sense in our context, <code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is"</code>. In this case, it was selected randomly because of the high-temperature setting, which encourages sampling tokens other than <code>" Berlin"</code>.</p>
+<p>The <code>torch.multinomial</code> function samples vocabulary indices in proportion to their probabilities. In other words, vocabulary indices with higher probabilities are more likely to be sampled. If we repeated the sampling a very large number of times, we would sample the vocabulary index corresponding to the token <code>" Berlin"</code> with a probability of 0.03%, given a temperature of 5.</p>
+<p>Before we look at some additional examples, note that we specified a random seed to make the code in this chapter reproducible. The <code>torch.multinomial()</code> function may still yield different results on CUDA and MPS devices and may even crash when drawing larger numbers of samples (I observed this issue in PyTorch 2.9 on both CUDA and MPS devices), which is why we are running the sampling on the CPU via <code>.cpu()</code>.</p>
+<p>Let’s now sample some more next-token candidates to get a more representative sample.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> count_samples(probas, num_samples=<span class="tok-fn">1000</span>, threshold=<span class="tok-fn">1</span>, tokenizer=<span class="tok-kw">None</span>):
+    samples = torch.multinomial<span class="tok-kw">(</span>
+        probas.cpu<span class="tok-kw">()</span>, num_samples=num_samples, replacement=<span class="tok-kw">True</span>
+    <span class="tok-kw">)</span>
+    counts = torch.bincount<span class="tok-kw">(</span>samples.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>, minlength=<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    <span class="tok-kw">for</span> i, c <span class="tok-kw">in</span> enumerate<span class="tok-kw">(</span>counts<span class="tok-kw">)</span>:
+        <span class="tok-kw">if</span> c &gt; threshold:
+            <span class="tok-kw">if</span> tokenizer <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+                print<span class="tok-kw">(</span>f"Vocab index {i}: {c.item<span class="tok-kw">()</span>}x"<span class="tok-kw">)</span>
+            <span class="tok-kw">else</span>:
+                print<span class="tok-kw">(</span>f"'{tokenizer.decode<span class="tok-kw">(</span>[i]<span class="tok-kw">)</span>}': {c.item<span class="tok-kw">()</span>}x"<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.7</span>Sampling multiple next-token candidates Draw samples according to probabilities.</figcaption></figure>
+<p>This <code>count_samples</code> function in listing 4.7 samples token indices from a probability distribution and counts how often each token is drawn. It uses <code>torch.multinomial to randomly select </code><code>num_samples</code><code> indices in proportion to their probabilities. The replacement=True</code> setting allows us to draw the same token multiple times.</p>
+<p>Then, <code>torch.bincount</code> counts how often each index appears. It prints only tokens that occur more than a specified threshold so it doesn’t clutter the output with less frequently drawn tokens.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节「多项式抽样」的数学推导（<code>P(x_i) = p_i</code> 的定义、<code>torch.multinomial</code> 的语义、以及 435/1000 那次实验的定量检验）在 <a href="04c-multinomial-math.html"><b>4.6 多项式抽样</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-multinomial-sampling">Multinomial sampling</h3>
+<div class="plainbox">Multinomial sampling is the procedure used to pick the next token, given a probability distribution over the vocabulary, such as the softmax probability scores. In multinomial sampling, instead of always selecting the most likely token (known as greedy decoding), we draw one token at random, with tokens of higher probability being more likely to be selected. This randomness is important for generating diverse responses, which we’ll later use in self-consistency sampling. To illustrate this further, we can think of the probability scores as a set of weighted choices. For example, a token with probability 0.40 is four times as likely to appear as one with probability 0.10, but both remain possible outcomes. Suppose the model assigns the following probabilities:</div>
+<ul><li>“Berlin”: 0.70</li><li>“Munich”: 0.20</li><li>“Hamburg”: 0.10</li></ul>
+<div class="plainbox">Greedy decoding would always return “Berlin.” Multinomial sampling instead draws one token according to these weights. Across a very large number of draws, “Berlin” will appear most often (70% of the time), “Munich” sometimes (20% of the time), and “Hamburg” only occasionally (10% of the time). This variability is what allows us to generate multiple candidate answers for self-consistency in later sections.</div>
+<aside><span class="tag">Note</span>This count_samples function is meant for illustration only. In real text generation, we only draw one token at a time. This function takes a large number of samples from the distribution to show how often each token is selected, making the underlying probabilities easier to visualize and understand.</aside>
+<p>First, let’s run the <code>count_samples</code> function on the probability scores that we obtained by applying a temperature of 5:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+count_samples<span class="tok-kw">(</span>next_token_probas, tokenizer=tokenizer<span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python">'}': 2x
+' &lt;/': 2x
+' represent': 2x
+' Inf': 2x
+'()*': 2x
+' beside': 2x
+' Kob': 2x
+'': 2x</code></pre>
+<p>As you can see, even though the default sample size is 1,000, none of the sampled tokens appear more than twice. Also, all of these are nonsense tokens in the context of the <code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is"</code> query. The reason for these nonsensical results is that we used a temperature value that is much too high.</p>
+<p>Let’s try a lower temperature value of 0.35, which sharpens the score distribution and makes it more likely to select a meaningful next token:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+probas_lowT = torch.softmax<span class="tok-kw">(</span>
+    scale_logits_by_temperature<span class="tok-kw">(</span>next_token_logits, <span class="tok-fn">0.35</span><span class="tok-kw">)</span>, dim=-<span class="tok-fn">1</span>
+<span class="tok-kw">)</span></code></pre>
+<p>In this case, we see the following output:</p>
+<pre><code class="language-python">' __': 158x
+' Berlin': 435x
+' ____': 169x
+' ______': 209x
+' Munich': 3x
+' Hamburg': 3x
+' _____': 18x</code></pre>
+<p>This output makes much more sense as a set of next-token candidates for our <code>"The capital</code> <code>of</code> <code>Germany</code> <code>is"</code> query. Out of the 1,000 samples, the <code>" Berlin"</code> token was drawn 435 times. You can check via <code>print(probas_lowT[0,</code> <code>19_846])</code> that the probability of drawing this token is approximately 42% at the temperature value 0.35. To make it even more likely that <code>" Berlin"</code> will be sampled, we could further reduce the temperature.</p>
+<p>Notice that some of the other, rarer candidates also make sense. For example, both<code>" Munich"</code> and <code>" Hamburg"</code> are big cities in Germany, so they are not completely unrelated to the query. The underscore responses (<code>" ____"</code>) are likely due to the model having seen text in the form of a quiz with a placeholder; e.g., <code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code></p>
+<pre><code class="language-python">is ____".</code></pre>
+<p>You may wonder, if <code>" Berlin"</code> is the correct answer, what’s the point of making the model occasionally give the wrong answer by adding this temperature rescaling and multinomial sampling? For different kinds of queries, introducing randomness during sampling helps the model explore alternative responses instead of always choosing the single most likely token. This variability can be useful for creative or open-ended tasks, where there may be multiple valid completions.</p>
+<p>Specifically, in reasoning tasks, we can use this sampling diversity through techniques such as self-consistency (discussed in section 4.6), which generate multiple candidate answers and compare them to improve answer accuracy.</p>
+<h3 id="h3-adding-temperature-scaling-to-the-text-generation-function"><span class="num">4.4.4</span>Adding temperature scaling to the text generation function</h3>
+<p>Before we introduce another improvement to the text generation process by adding a token-probability selection filter, let’s add the temperature-scaling modification to the text generation function so we can more readily generate new tokens with the model.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> KVCache
+@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> generate_text_temp_stream_cache(
+    model,
+    token_ids,
+    max_new_tokens,
+    eos_token_id=<span class="tok-kw">None</span>,
+    temperature=<span class="tok-fn">0</span>.
+):
+    model.eval<span class="tok-kw">()</span>
+    cache = KVCache<span class="tok-kw">(</span>n_layers=model.cfg<span class="tok-kw">[</span>"n_layers"<span class="tok-kw">])</span>
+    model.reset_kv_cache<span class="tok-kw">()</span>
+    out = model<span class="tok-kw">(</span>token_ids, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>max_new_tokens<span class="tok-kw">)</span>:
+        <span class="tok-cm">########################################</span>
+        <span class="tok-cm"># NEW:</span>
+        orig_device = token_ids.device
+        <span class="tok-kw">if</span> temperature <span class="tok-kw">is</span> <span class="tok-kw">None</span> <span class="tok-kw">or</span> temperature == <span class="tok-fn">0.0</span>:
+            next_token = torch.argmax<span class="tok-kw">(</span>out, dim=-<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True)</span>
+        <span class="tok-kw">else</span>:
+            logits = scale_logits_by_temperature<span class="tok-kw">(</span>out, temperature<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.8</span>Text generation with temperature scaling</figcaption></figure>
+<pre><code class="language-bash">            probas = torch.softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+            next_token = torch.multinomial<span class="tok-kw">(</span>probas.cpu<span class="tok-kw">()</span>, num_samples=<span class="tok-fn">1</span><span class="tok-kw">)</span>
+            next_token = next_token.to<span class="tok-kw">(</span>orig_device<span class="tok-kw">)</span>
+        <span class="tok-cm">#########################################</span>
+        <span class="tok-kw">if</span> (eos_token_id <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+                <span class="tok-kw">and</span> torch.all<span class="tok-kw">(</span>next_token == eos_token_id<span class="tok-kw">)</span>):
+            <span class="tok-kw">break</span>
+        <span class="tok-kw">yield</span> next_token
+        out = model<span class="tok-kw">(</span>next_token, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+The generate_text_temp_stream_cache in listing 4.8 is similar to the generate_text_</code></pre>
+<p><code>stream_cache</code> from chapter 2. What’s new is that it now includes temperature rescaling and sampling (below the <code># New</code> comment indicator in the code).</p>
+<p>The following code shows how temperature scaling and sampling are integrated into the token-generation loop itself. This function can be passed into the more flexible <code>generate_text_stream_concat_flex</code> wrapper introduced in listing 4.2, which keeps the outer prompt-handling code unchanged while letting us swap in different decoding strategies:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_temp_stream_cache,
+    temperature=<span class="tok-fn">1.1</span>
+<span class="tok-kw">)</span></code></pre>
+<p>The output is <code>\boxed{$x</code> <code>=</code> <code>\frac{90}{7}$}</code>. The correct answer is 83, so the model is still wrong, but this was meant as a demonstration to show that we can tweak the answer by using temperature scaling and sampling.</p>
+<h3 id="h3-choosing-temperature-settings">Choosing temperature settings</h3>
+<div class="plainbox">In practice, temperature selection depends on the goal. A temperature of 0.0 corresponds to greedy decoding, where we always pick the highest-probability token. Small nonzero values such as 0.3–0.8 are often useful when we want a bit more diversity without making the output too erratic. Much higher values make the model explore more broadly, which can be useful for creative generation or broad search, but often hurts reliability on tasks where we want the single most likely answer.</div>
+<p>In the next section, we’ll improve the sampling process.</p>
+<h2 id="h2-balancing-diversity-and-coherence-with-top-p-sampling"><span class="num">4.5</span>Balancing diversity and coherence with top-p sampling</h2>
+<p>You’ve seen how temperature scaling and sampling (via <code>torch.multinomial</code>) can increase the diversity of the LLM responses, for better or for worse. Specifically, you saw that this approach may end up sampling tokens that are unrelated to the user query.</p>
+<p>We’ll now improve the sampling process by adding a top-<em>p</em> filter (figure 4.12) so that very low-confidence tokens are not sampled by accident. The top-<em>p</em> sampling process described in this section is also known as <em>nucleus sampling</em>.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.12.webp" alt="Figure 4.12Overview of the top-p filtering process. The filter keeps only the highest-probability tokens by sorting them" loading="lazy" decoding="async" width="1142" height="760"><figcaption><span class="lbl">Figure 4.12</span>Overview of the top-p filtering process. The filter keeps only the highest-probability tokens by sorting them, applying a cumulative cutoff, selecting the top-p subset, and renormalizing the result.</figcaption></figure>
+<p>Figure 4.12 summarizes the four steps that make up the top-<em>p</em> filter: sorting the token probabilities, computing their cumulative sum, selecting the subset that satisfies the top-<em>p</em> cutoff, and renormalizing the remaining probabilities so that they again form a valid distribution. The renormalization step is necessary, because once we remove all low-probability tokens, the remaining probabilities no longer sum to one. To sample correctly, we need to rescale the remaining values so that they represent a proper probability distribution.</p>
+<p>We’ll now walk through steps 4.1 through 4.4 from figure 4.12 in detail.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="04b-topp-math.html"><b>4.5 top-p（nucleus）过滤</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-selecting-a-subset-of-top-p-tokens"><span class="num">4.5.1</span>Selecting a subset of top-p tokens</h3>
+<p>Before we implement the top-<em>p</em> filter, let’s introduce a simple toy dataset that will make the temperature-scaling and -sampling process easier to illustrate. To start, let’s assume the model’s and tokenizer’s vocabularies have only 10 entries, rather than 151,936.</p>
+<figure class="listing"><pre><code class="language-python">toy_logits = torch.tensor<span class="tok-kw">(</span>
+    [-<span class="tok-fn">0.7</span>, -<span class="tok-fn">3.0</span>, <span class="tok-fn">0.1</span>, -<span class="tok-fn">1.2</span>, <span class="tok-fn">2.0</span>, -<span class="tok-fn">1.0</span>, -<span class="tok-fn">0.5</span>, -<span class="tok-fn">2.0</span>, <span class="tok-fn">0.3</span>, <span class="tok-fn">1.5</span>]
+<span class="tok-kw">)</span>
+toy_logits_scaled = scale_logits_by_temperature<span class="tok-kw">(</span>toy_logits, <span class="tok-fn">1.0</span><span class="tok-kw">)</span>
+toy_probas = torch.softmax<span class="tok-kw">(</span>toy_logits_scaled, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+plt.bar<span class="tok-kw">(</span>
+    torch.arange<span class="tok-kw">(</span>len<span class="tok-kw">(</span>toy_probas<span class="tok-kw">))</span>, toy_probas,
+    alpha=<span class="tok-fn">0.5</span>
+<span class="tok-kw">)</span>
+plt.ylim<span class="tok-kw">(</span>[<span class="tok-fn">0</span>, <span class="tok-fn">1</span>]<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Vocabulary index"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Probability"<span class="tok-kw">)</span>
+plt.show<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 4.9</span>Temperature scaling and sampling with toy data</figcaption></figure>
+<p>Note that the <code>toy_logits</code> variable holds example values for the next-token logit scores from the <code>model(token_ids,</code> <code>cache=cache)[:,</code> <code>-1]</code> call in listing 4.8, assuming that the vocabulary size is 10.</p>
+<p>The resulting bar plot in figure 4.13 shows the next-token logit scores after they are rescaled to probabilities.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.13.webp" alt="Figure 4.13Example of token probabilities before top-p filtering. The distribution includes many low-probability tokens," loading="lazy" decoding="async" width="705" height="542"><figcaption><span class="lbl">Figure 4.13</span>Example of token probabilities before top-p filtering. The distribution includes many low-probability tokens, which will later be truncated by applying a cumulative probability threshold.</figcaption></figure>
+<p>So far, this is basically a recap of the previous section. Now we’ll add the first two top-<em>p</em> filtering steps (steps 4.1 and 4.2) illustrated in figure 4.12. This involves sorting the probability scores in descending order and computing the cumulative sum.</p>
+<figure class="listing"><pre><code class="language-python">sorted_probas, sorted_idx = torch.sort<span class="tok-kw">(</span>toy_probas, descending=<span class="tok-kw">True)</span>
+cumsum = torch.cumsum<span class="tok-kw">(</span>sorted_probas, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+plt.bar<span class="tok-kw">(</span>
+    torch.arange<span class="tok-kw">(</span>len<span class="tok-kw">(</span>sorted_probas<span class="tok-kw">))</span>, sorted_probas,
+        alpha=<span class="tok-fn">0.5</span>
+<span class="tok-kw">)</span>
+plt.step<span class="tok-kw">(</span>
+    torch.arange<span class="tok-kw">(</span>len<span class="tok-kw">(</span>cumsum<span class="tok-kw">))</span>, cumsum,
+    where="mid", color="C1", label="Cumulative sum"
+<span class="tok-kw">)</span>
+plt.ylim<span class="tok-kw">(</span>[<span class="tok-fn">0</span>, <span class="tok-fn">1</span>]<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Token rank <span class="tok-kw">(</span>sorted by probability<span class="tok-kw">)</span>"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Probability"<span class="tok-kw">)</span>
+plt.show<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 4.10</span>Computing the cumulative probability sum</figcaption></figure>
+<p>The <code>torch.cumsum</code> function used in listing 4.10 computes the cumulative sum of elements along a given dimension. In this example, it takes the sorted token probabilities and adds them up step by step, so that each position in the result represents the total probability accumulated up to that token.</p>
+<p>For instance, the first element equals the highest probability, the second equals the sum of the top two, and so on, until the final value reaches 1. This is best explained by looking at the cumulative step plot produced by the code in listing 4.10 and shown in figure 4.14.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.14.webp" alt="Figure 4.14Visualization of sorted token probabilities and their cumulative sum. This step prepares for top-p filtering " loading="lazy" decoding="async" width="705" height="542"><figcaption><span class="lbl">Figure 4.14</span>Visualization of sorted token probabilities and their cumulative sum. This step prepares for top-p filtering by showing how probabilities accumulate when ordered from highest to lowest, which helps determine where to set the cutoff threshold.</figcaption></figure>
+<p>Now that we have the cumulative probability sum, we can implement the core top-<em>p</em> filtering step. The <em>p</em> in top-<em>p</em> stands for <em>probability</em>, and top-<em>p</em> can be translated as “keep the smallest set of tokens whose cumulative probability stays below or equal to <em>p</em>.” The following listing shows a simple implementation of top-<em>p</em> filtering.</p>
+<figure class="listing"><pre><code class="language-python">top_p = <span class="tok-fn">0.8</span>
+keep_mask = cumsum &lt;= top_p
+n_kept = torch.sum<span class="tok-kw">(</span>keep_mask<span class="tok-kw">)</span>.item<span class="tok-kw">()</span>
+print<span class="tok-kw">(</span>"Cumulative sum:", cumsum<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>"Tokens kept:", n_kept<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.11</span>A simple-top-p filtering rule</figcaption></figure>
+<p>In code, this is implemented as <code>keep_mask</code> <code>=</code> <code>cumsum</code> <code>&lt;=</code> <code>top_p</code>, which marks all tokens whose cumulative probability mass does not yet exceed the threshold <em>p</em> (here defined as <code>top_p=0.8</code>). The number of retained tokens is then computed and assigned to the variable <code>n_kept</code>. The output follows:</p>
+<pre><code class="language-python">Cumulative sum: tensor([0.4538, 0.7290, 0.8119, 0.8798,
+0.9170, 0.9475, 0.9701, 0.9886, 0.9969, 1.0000])
+Tokens kept: 2</code></pre>
+<p>Looking at the returned cumulative probabilities, the second entry (<code>0.7290</code>) is just below the top-<em>p</em> threshold of <code>0.8</code>, and the third entry (<code>0.8119</code>) exceeds it, which is why only the first two tokens are kept.</p>
+<p>A more common variant of top-<em>p</em> filtering includes the token that exceeds the threshold, as shown in the next listing.</p>
+<figure class="listing"><pre><code class="language-python">keep_mask = (cumsum - sorted_probas) &lt; top_p
+n_kept = keep_mask.sum<span class="tok-kw">()</span>.item<span class="tok-kw">()</span>
+print<span class="tok-kw">(</span>"Tokens kept:", n_kept<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.12</span>A common top-p filtering variant</figcaption></figure>
+<p>This code returns 3 as the number of tokens kept. This follows the definition of top-<em>p</em> filtering: the smallest set of tokens is kept such that the cumulative probability mass is at least <em>p</em>.</p>
+<p>Let’s illustrate this top filtering with a plot.</p>
+<figure class="listing"><pre><code class="language-python">plt.bar<span class="tok-kw">(</span>
+    torch.arange<span class="tok-kw">(</span>len<span class="tok-kw">(</span>sorted_probas<span class="tok-kw">))</span>, sorted_probas,
+    alpha=<span class="tok-fn">0.5</span>, label="Sorted probabilities"
+<span class="tok-kw">)</span>
+plt.step<span class="tok-kw">(</span>
+    torch.arange<span class="tok-kw">(</span>len<span class="tok-kw">(</span>cumsum<span class="tok-kw">))</span>, cumsum, where="mid",
+    color="darkorange", label="Cumulative sum"
+<span class="tok-kw">)</span>
+plt.axhline<span class="tok-kw">(</span>
+    top_p, color="red", linestyle="--",
+    label=f"top_p = {top_p}"
+<span class="tok-kw">)</span>
+plt.axvline<span class="tok-kw">(</span>
+    n_kept - <span class="tok-fn">0.5</span>, color="gray", linestyle=":",
+    label=f"Top-p cutoff at {n_kept} tokens"
+<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Token rank <span class="tok-kw">(</span>sorted by probability<span class="tok-kw">)</span>"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Probability"<span class="tok-kw">)</span>
+plt.legend<span class="tok-kw">()</span>
+plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span>
+plt.ylim<span class="tok-kw">(</span><span class="tok-fn">0</span>, <span class="tok-fn">1.05</span><span class="tok-kw">)</span>
+plt.show<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 4.13</span>Visualizing top-p filtering</figcaption></figure>
+<p>The plot produced by executing the code in listing 4.13 is shown in figure 4.15. This plot shows the <code>top_p</code> <code>=</code> <code>0.8</code> threshold value (the dashed horizontal line) that defines which tokens are kept. In this case, the cumulative sum of the first two tokens is below the threshold, so we exclude all other tokens to the right of the cutoff (the vertical dotted line).</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.15.webp" alt="Figure 4.15Top-p (nucleus) filtering. Tokens are sorted by probability, and the smallest subset whose cumulative probabi" loading="lazy" decoding="async" width="787" height="598"><figcaption><span class="lbl">Figure 4.15</span>Top-p (nucleus) filtering. Tokens are sorted by probability, and the smallest subset whose cumulative probability exceeds the threshold (p = 0.8) is kept for sampling.</figcaption></figure>
+<p>To implement this threshold cutoff, we can use the following code, which first zeroes out all values to the right of the cutoff (the vertical dashed line in figure 4.15) and then restores the original sorting order.</p>
+<figure class="listing"><pre><code class="language-python">kept_sorted = torch.where<span class="tok-kw">(</span>
+    keep_mask, sorted_probas,
+    torch.zeros_like<span class="tok-kw">(</span>sorted_probas<span class="tok-kw">)</span>
+<span class="tok-kw">)</span>
+filtered = torch.zeros_like<span class="tok-kw">(</span>toy_probas<span class="tok-kw">)</span>.scatter<span class="tok-kw">(</span><span class="tok-fn">0</span>, sorted_idx, kept_sorted<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>filtered<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.14</span>Applying top-p filtering</figcaption></figure>
+<p>The resulting tensor follows:</p>
+<pre><code class="language-python">tensor([0.0000, 0.0000, 0.0000, 0.0000, 0.4538, 0.0000, 0.0000, 0.0000,
+0.0829, 0.2752])</code></pre>
+<p>You can see that all values except the ones at index positions 4, 8, and 9 are zeroed out. This means that if we now use the multinomial function, only those three tokens will be considered.</p>
+<p>Finally, we renormalize these values so that they sum to one again:</p>
+<pre><code class="language-python">denom = torch.sum<span class="tok-kw">(</span>filtered<span class="tok-kw">)</span>.clamp_min<span class="tok-kw">(</span><span class="tok-fn">1e-12</span><span class="tok-kw">)</span>
+renormalized = filtered / denom
+print<span class="tok-kw">(</span>renormalized<span class="tok-kw">)</span></code></pre>
+<p>The resulting normalized tensor is as follows:</p>
+<pre><code class="language-python">tensor([0.0000, 0.0000, 0.0000, 0.0000, 0.5589, 0.0000, 0.0000, 0.0000,
+0.1021, 0.3390])</code></pre>
+<p>The goal of this top-<em>p</em> filtering is to remove tokens with low probabilities so they aren’t sampled later. This helps reduce nonsensical token responses in a given context.</p>
+<h3 id="h3-adding-a-top-p-filter-to-the-text-generation-function"><span class="num">4.5.2</span>Adding a top-p filter to the text generation function</h3>
+<p>We’ve walked through the top-<em>p</em> filtering steps using a toy example. Now let’s add the four top-<em>p</em> filtering steps (steps 4.1–4.4 in figure 4.16) to our existing text generation function between the probability conversion and the sampling.</p>
+<p>We’ll first assemble the top-<em>p</em> filtering steps from the previous section into a single, convenient function we can call.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> top_p_filter(probas, top_p):
+    <span class="tok-kw">if</span> top_p <span class="tok-kw">is</span> <span class="tok-kw">None</span> <span class="tok-kw">or</span> top_p &gt;= <span class="tok-fn">1.0</span>:
+        <span class="tok-kw">return</span> probas
+    sorted_probas, sorted_idx = torch.sort<span class="tok-kw">(</span>probas, dim=<span class="tok-fn">1</span>, descending=<span class="tok-kw">True)</span>
+    cumprobas = torch.cumsum<span class="tok-kw">(</span>sorted_probas, dim=<span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.15</span>Top-p filtering function</figcaption></figure>
+<pre><code class="language-python">    prefix = cumprobas - sorted_probas
+    keep = prefix &lt; top_p
+    keep<span class="tok-kw">[</span>:, <span class="tok-fn">0</span><span class="tok-kw">]</span> = <span class="tok-kw">True</span>
+    kept_sorted = torch.where<span class="tok-kw">(</span>
+        keep, sorted_probas,
+        torch.zeros_like<span class="tok-kw">(</span>sorted_probas<span class="tok-kw">)</span>
+    <span class="tok-kw">)</span>
+    filtered = torch.zeros_like<span class="tok-kw">(</span>probas<span class="tok-kw">)</span>.scatter<span class="tok-kw">(</span><span class="tok-fn">1</span>, sorted_idx, kept_sorted<span class="tok-kw">)</span>
+    denom = torch.sum<span class="tok-kw">(</span>filtered, dim=<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True)</span>.clamp_min<span class="tok-kw">(</span><span class="tok-fn">1e-12</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> filtered / denom</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-4.16.webp" alt="Figure 4.16Integrating top-p filtering with temperature scaling. After rescaling the next-token scores, top-p filtering " loading="lazy" decoding="async" width="1154" height="1327"><figcaption><span class="lbl">Figure 4.16</span>Integrating top-p filtering with temperature scaling. After rescaling the next-token scores, top-p filtering is applied between steps 3.3 and 3.4 to limit sampling to the most probable tokens.</figcaption></figure>
+<p>The <code>top_p_filter</code> function in listing 4.15 first sorts token probabilities and computes their cumulative sum. It then keeps tokens whose prefix cumulative mass (the cumulative probability before each token) is below the <code>top_p</code> threshold, which includes the token that first crosses the threshold. It zeroes out the rest, maps the kept values back to their original order, and renormalizes the remaining probabilities so they sum to 1 again.</p>
+<p>Before we add this <code>top_p_filter</code> function to our text generation functions, let’s give it a try and see how it works with the previous temperature-scaling approach. First, we get the logits:</p>
+<pre><code class="language-python"><span class="tok-kw">with</span> torch.inference_mode<span class="tok-kw">()</span>:
+    next_token_logits = model<span class="tok-kw">(</span>input_token_ids<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+print<span class="tok-kw">(</span>next_token_logits.shape<span class="tok-kw">)</span></code></pre>
+<p>The preceding code prints the dimensions <code>[1,</code> <code>151936]</code> for the <code>next_token_logits</code> tensor. We are now working with the real data and full vocabulary, which has 151,936 entries.</p>
+<p>Next, we rescale the logits into probability scores and apply temperature scaling with a temperature of 0.35, as before:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+probas_lowT = torch.softmax<span class="tok-kw">(</span>
+    scale_logits_by_temperature<span class="tok-kw">(</span>next_token_logits, <span class="tok-fn">0.35</span><span class="tok-kw">)</span>, dim=-<span class="tok-fn">1</span>
+<span class="tok-kw">)</span>
+count_samples<span class="tok-kw">(</span>probas_lowT, threshold=<span class="tok-fn">1</span>, tokenizer=tokenizer<span class="tok-kw">)</span></code></pre>
+<p>This code is similar to what we used in the previous temperature-scaling examples, and it prints the following sampled outputs:</p>
+<pre><code class="language-python">' __': 158x
+' Berlin': 435x
+' ____': 169x
+' ______': 209x
+' Munich': 3x
+' Hamburg': 3x
+' _____': 18x</code></pre>
+<p>Now, let’s add the top-<em>p</em> filter and see how it changes the results:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+probas_lowT = torch.softmax<span class="tok-kw">(</span>
+    scale_logits_by_temperature<span class="tok-kw">(</span>next_token_logits, <span class="tok-fn">0.35</span><span class="tok-kw">)</span>, dim=-<span class="tok-fn">1</span>
+<span class="tok-kw">)</span>
+probas_lowT_filtered = top_p_filter<span class="tok-kw">(</span>probas_lowT, top_p=<span class="tok-fn">0.8</span><span class="tok-kw">)</span>
+count_samples<span class="tok-kw">(</span>probas_lowT_filtered, threshold=<span class="tok-fn">1</span>, tokenizer=tokenizer<span class="tok-kw">)</span></code></pre>
+<p>With a <code>top_p</code> threshold of 0.8, which is a typical value, we exclude the lowest-probability tokens whose cumulative probability makes up the remaining 20%. The sampled outputs are now as follows:</p>
+<pre><code class="language-python">' Berlin': 534x
+' ____': 217x
+' ______': 249x</code></pre>
+<p>As you can see, we now either select the correct city (removing <code>" Munich"</code> and<code>" Hamburg"</code> as sampled options) or we print the underscore token, which the model might use to format the text as a quiz question, with <code>' ______'</code> as a placeholder.</p>
+<p>Now let’s return to our math query and add the top-<em>p</em> filter to the <code>generate_text_ temp_stream_cache</code> function we coded in listing 4.8. The updated function, now called</p>
+<pre><code class="language-python">generate_text_top_p_stream_cache, is shown next.</code></pre>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> generate_text_top_p_stream_cache(
+    model,
+    token_ids,
+    max_new_tokens,
+    eos_token_id=<span class="tok-kw">None</span>,
+    temperature=<span class="tok-fn">0</span>.,
+    top_p=<span class="tok-kw">None</span>
+):
+    model.eval<span class="tok-kw">()</span>
+    cache = KVCache<span class="tok-kw">(</span>n_layers=model.cfg<span class="tok-kw">[</span>"n_layers"<span class="tok-kw">])</span>
+    model.reset_kv_cache<span class="tok-kw">()</span>
+    out = model<span class="tok-kw">(</span>token_ids, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]
+    <span class="tok-kw">for</span> _ <span class="tok-kw">in</span> range<span class="tok-kw">(</span>max_new_tokens<span class="tok-kw">)</span>:
+        orig_device = token_ids.device
+        <span class="tok-kw">if</span> temperature <span class="tok-kw">is</span> <span class="tok-kw">None</span> <span class="tok-kw">or</span> temperature == <span class="tok-fn">0.0</span>:
+            next_token = torch.argmax<span class="tok-kw">(</span>out, dim=-<span class="tok-fn">1</span>, keepdim=<span class="tok-kw">True)</span>
+        <span class="tok-kw">else</span>:
+            logits = scale_logits_by_temperature<span class="tok-kw">(</span>out, temperature<span class="tok-kw">)</span>
+            probas = torch.softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+            probas = top_p_filter<span class="tok-kw">(</span>probas, top_p<span class="tok-kw">)</span>
+            next_token = torch.multinomial<span class="tok-kw">(</span>probas.cpu<span class="tok-kw">()</span>, num_samples=<span class="tok-fn">1</span><span class="tok-kw">)</span>
+            next_token = next_token.to<span class="tok-kw">(</span>orig_device<span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> (eos_token_id <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>
+                <span class="tok-kw">and</span> torch.all<span class="tok-kw">(</span>next_token == eos_token_id<span class="tok-kw">)</span>):
+            <span class="tok-kw">break</span>
+        <span class="tok-kw">yield</span> next_token
+        out = model<span class="tok-kw">(</span>next_token, cache=cache<span class="tok-kw">)</span>[:, -<span class="tok-fn">1</span>]</code></pre><figcaption><span class="lbl">Listing 4.16</span>Text generation with top-p filtering</figcaption></figure>
+<p>Let’s plug this new text generation function into <code>generate_text_stream_concat_flex</code>, as we did before with the temperature-scaling version of the text generation function:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.5</span>,
+    top_p=<span class="tok-fn">0.8</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>The output is <code>" \boxed{18}"</code>, which is still incorrect. Everything we have done so far is to let us sample different outputs. In the next section, we’ll use <code>generate_text_stream_ concat_flex</code> with our augmented text generation function (<code>generate_text_top_p_ stream_cache</code>) to sample different outputs when implementing the self-consistency inference-time-scaling technique.</p>
+<h3 id="h3-top-k-filtering">Top-k filtering</h3>
+<div class="plainbox">Top-k filtering is another way to limit the set of candidate next tokens during sampling. Instead of keeping all tokens whose cumulative probability stays below a threshold (as in top-p), top-k keeps only the k most likely tokens based on the model’s logits. After sorting the vocabulary by probability, everything past the first k entries is removed. The remaining k tokens are then renormalized and sampled from. In short, top-k keeps a fixed number of the most likely tokens, whereas top-p keeps a variable number of tokens depending on their cumulative mass. Top-k is simpler to implement, and I covered it in my Build a Large Language Model (From Scratch) book. Top-p sampling has become more popular recently.</div>
+<h3 id="h3-exercise-4-2-using-temperature-scaling-and-top-p-filtering-o">Exercise 4.2: Using temperature scaling and top-p filtering on MATH-500</h3>
+<div class="plainbox">Modify the <code>evaluate_math500_stream</code> function from listing 3.15 to see whether adding temperature scaling and top-p sampling will change the MATH-500 accuracy of the base model. You can use a setting of 0.9 for both temperature scaling and top-p.</div>
+<h2 id="h2-improving-response-accuracy-with-self-consistency"><span class="num">4.6</span>Improving response accuracy with self-consistency</h2>
+<p>Now that we’ve coded the temperature scaling and top-<em>p</em> filtering, we are ready to implement our second inference-time-scaling technique in this chapter: self-consistency sampling.</p>
+<p>The idea behind self-consistency sampling was introduced in the Google Research paper “Self-Consistency Improves Chain-of-Thought Reasoning in Language Models<em>”</em></p>
+<p>(<a href="https://arxiv.org/abs/2203.1117">https://arxiv.org/abs/2203.1117</a>). Despite the fancy name, self-consistency sampling is essentially a form of majority voting: we use temperature scaling and top-<em>p</em> filtering to generate multiple answers, and then we select the most frequent one, as shown in figure 4.17.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.17.webp" alt="Figure 4.17The self-consistency sampling method generates multiple responses from the LLM and selects the most frequent " loading="lazy" decoding="async" width="1142" height="691"><figcaption><span class="lbl">Figure 4.17</span>The self-consistency sampling method generates multiple responses from the LLM and selects the most frequent answer, improving answer accuracy through majority voting.</figcaption></figure>
+<p>The self-consistency sampling technique shown in figure 4.17 counts as an inference-time-scaling technique because we don’t update the model itself, and we expend more compute resources to improve response accuracy.</p>
+<p>To build our voting-based inference-time pipeline, we’ll reuse the generation code from chapter 2, the answer extraction logic from chapter 3, and the sampling controls from this chapter. Thanks to the <code>generate_text_stream_concat_flex</code> function, the self-consistency code implementation is relatively straightforward. The main procedure can be summarized in three steps, as illustrated in figure 4.18.</p>
+<p>To implement the three steps illustrated in figure 4.18, we simply call <code>generate_text_stream_concat_flex</code> repeatedly to generate multiple answers and reuse the <code>extract_final_candidate</code> function from chapter 3. The only new code is to implement the majority voting based on answer frequency.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.18.webp" alt="Figure 4.18The three main steps for implementing self-consistency sampling. First, we generate multiple answers for the " loading="lazy" decoding="async" width="1143" height="689"><figcaption><span class="lbl">Figure 4.18</span>The three main steps for implementing self-consistency sampling. First, we generate multiple answers for the same prompt using a temperature greater than zero and top-p filtering. Second, we extract the final boxed answer from each generated solution. Third, we select the most frequently extracted answer as the final prediction.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> extract_final_candidate
+<span class="tok-kw">from</span> collections <span class="tok-kw">import</span> Counter
+<span class="tok-kw">def</span> self_consistency_vote(
+    model, tokenizer, prompt, device,
+    num_samples=<span class="tok-fn">10</span>, temperature=<span class="tok-fn">0.8</span>, top_p=<span class="tok-fn">0.9</span>, max_new_tokens=<span class="tok-fn">2048</span>,
+    show_progress=<span class="tok-kw">True</span>, show_long_answer=<span class="tok-kw">False</span>, seed=<span class="tok-kw">None</span>,
+):
+    full_answers, short_answers = [], []
+    <span class="tok-kw">for</span> i <span class="tok-kw">in</span> range<span class="tok-kw">(</span>num_samples<span class="tok-kw">)</span>:
+        <span class="tok-kw">if</span> seed <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>:
+            torch.manual_seed<span class="tok-kw">(</span>seed + i + <span class="tok-fn">1</span><span class="tok-kw">)</span>
+        answer = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+            model=model, tokenizer=tokenizer, prompt=prompt, device=device,
+            max_new_tokens=max_new_tokens, verbose=show_long_answer,
+            generate_func=generate_text_top_p_stream_cache,
+            temperature=temperature, top_p=top_p,
+        <span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 4.17</span>Text generation with top-p filtering</figcaption></figure>
+<pre><code class="language-python">        short = extract_final_candidate<span class="tok-kw">(</span>
+            answer, fallback="number_then_full"
+        <span class="tok-kw">)</span>
+        full_answers.append<span class="tok-kw">(</span>answer<span class="tok-kw">)</span>
+        short_answers.append<span class="tok-kw">(</span>short<span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> show_progress:
+            print<span class="tok-kw">(</span>f"[Sample {i+<span class="tok-fn">1</span>}/{num_samples}] → {short!r}"<span class="tok-kw">)</span>
+    counts = Counter<span class="tok-kw">(</span>short_answers<span class="tok-kw">)</span>
+    groups = {s: [] <span class="tok-kw">for</span> s <span class="tok-kw">in</span> counts}
+    <span class="tok-kw">for</span> idx, s <span class="tok-kw">in</span> enumerate<span class="tok-kw">(</span>short_answers<span class="tok-kw">)</span>:
+        groups<span class="tok-kw">[</span>s<span class="tok-kw">]</span>.append<span class="tok-kw">(</span>idx<span class="tok-kw">)</span>
+    mc = counts.most_common<span class="tok-kw">()</span>
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> mc:
+        majority_winners, final_answer = [], <span class="tok-kw">None</span>
+    <span class="tok-kw">else</span>:
+        top_freq = mc<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span>[<span class="tok-fn">1</span>]
+        majority_winners = [s <span class="tok-kw">for</span> s, f <span class="tok-kw">in</span> mc <span class="tok-kw">if</span> f == top_freq]
+        final_answer = mc<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span>[<span class="tok-fn">0</span>] <span class="tok-kw">if</span> len<span class="tok-kw">(</span>majority_winners<span class="tok-kw">)</span> == <span class="tok-fn">1</span> <span class="tok-kw">else</span> <span class="tok-kw">None</span>
+    <span class="tok-kw">return</span> {
+        "full_answers": full_answers,
+        "short_answers": short_answers,
+        "counts": dict<span class="tok-kw">(</span>counts<span class="tok-kw">)</span>,
+        "groups": groups,
+        "majority_winners": majority_winners,
+        "final_answer": final_answer,
+    }</code></pre>
+<p>In short, the self-consistency method in listing 4.17 does the following:</p>
+<p>1 Samples multiple answers with temperature greater than 0 and top-<em>p</em> 2 Extracts the final boxed answer from each response 3 Chooses the most frequent final answer</p>
+<p>Note that in our implementation, we use a <code>for</code> loop to generate these answers sequentially. In practice, it’s also common to generate the answers on different devices so the sampling can be parallelized.</p>
+<p>Furthermore, in the preceding code, we set the random seed for each round individually:</p>
+<pre><code class="language-python">        <span class="tok-kw">if</span> seed <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>:
+            torch.manual_seed<span class="tok-kw">(</span>seed + i + <span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre>
+<p>Technically, this is not necessary; setting the random seed once should be sufficient to generate diverse samples. This explicit seeding is useful if we want to rerun some of the rounds individually.</p>
+<p>Let’s try this function and see what we get:</p>
+<pre><code class="language-python">results = self_consistency_vote<span class="tok-kw">(</span>
+    model,
+    tokenizer,
+    prompt,
+    device=device,
+    num_samples=<span class="tok-fn">5</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    seed=<span class="tok-fn">123</span>,
+    show_progress=<span class="tok-kw">True</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>The printed results are as follows:</p>
+<pre><code class="language-python">[Sample 1/5] → '83'
+[Sample 2/5] → '22'
+[Sample 3/5] → '54'
+[Sample 4/5] → '83'
+[Sample 5/5] → '61'</code></pre>
+<p>Since 83 is the most frequent answer, the final answer is 83 (we can access this number programmatically via <code>results["final_answer"]</code>). If you want to read the explanation and full answer, you can access one of the correct solutions returning 83; for example,</p>
+<pre><code class="language-python">print(results["full_answers"][0]) prints the following:
+To find the value of x, let's solve the equation step by step.
+1. **Given Equation:**
+   \[
+   \frac{1}{2} \times (3x - 9) = x + 37
+   \]
+# ...
+**Final Answer:**
+\[
+\boxed{83}
+\]</code></pre>
+<p>With this self-consistency approach, we were finally able to generate the correct answer. (Note that the results may vary when running the code on an <code>"mps"</code> or <code>"cuda"</code> device.)</p>
+<p>The <code>self_consistency_vote</code> function does not currently handle ties, so if multiple samples have the same frequency, it returns <code>None</code> as the final answer. In the next chapter, we’ll implement a scoring method to calculate the confidence of a given answer, which can be used as a tiebreaker.</p>
+<h3 id="h3-exercise-4-3-using-self-consistency-sampling-on-math-500">Exercise 4.3: Using self-consistency sampling on MATH-500</h3>
+<div class="plainbox">Modify the <code>evaluate_math500_stream</code> function from listing 3.15 to evaluate whether self-consistency sampling improves the MATH-500 accuracy of the base model. Use a sample size of 3 and set both temperature and top-p to 0.9.</div>
+<div class="plainbox">As part of this exercise, implement tiebreaking so that ties are resolved by the first answer appearing in the sample list. For example, if the sample answers are 13, 15, 13, 15, 16, the selected answer should be 13. Note that you don’t have to modify <code>self_consistency_vote</code> itself to implement this tiebreaking rule; you can work with the <code>results</code> dictionary returned by the function instead.</div>
+<h3 id="h3-exercise-4-4-early-stopping-in-self-consistency-sampling">Exercise 4.4: Early stopping in self-consistency sampling</h3>
+<div class="plainbox">To improve computational efficiency, implement an early-stopping version of self-consistency that ends the sampling once more than half of the answers agree.</div>
+<h3 id="h3-choosing-temperature-and-top-p-settings">Choosing temperature and top-p settings</h3>
+<div class="plainbox">We’ve already discussed temperature, but the practical question is how much randomness we should introduce for self-consistency sampling. Our goal is not to make the model as random as possible, but to generate answers that are diverse enough for majority voting to help, while still keeping most samples sensible. In practice, temperature values around 0.5 to 0.9 and top-p values around 0.7 to 0.9 are reasonable starting points. As a rule of thumb, if all long answers look nearly identical, it’s a good idea to gently increase the temperature or the top-p value to encourage more diversity. If the long answers start to look off or nonsensical, the settings are likely too aggressive and should be reduced, usually by lowering the temperature first. Here, a “long” answer refers to the full answer before extracting the final boxed result. You can inspect the long answers in the results dictionary returned by the <code>self_consistency_vote</code> function or run the function with the <code>show_long_answer=True</code> setting.</div>
+<p>You may recall that the paper describing this technique was titled “Self-Consistency</p>
+<p>Improves Chain-of-Thought Reasoning in Language Models.” How does the “chain-of-thought reasoning” aspect factor into this? Chain-of-thought reasoning here simply refers to the chain-of-thought prompting we introduced earlier in this chapter, when we modified the prompt via <code>"\n\n</code> <code>Explain</code> <code>step</code> <code>by</code> <code>step."</code> so that the LLM generates longer responses.</p>
+<p>Let’s combine chain-of-thought prompting with self-consistency sampling:</p>
+<pre><code class="language-python">results = self_consistency_vote<span class="tok-kw">(</span>
+    model,
+    tokenizer,
+    prompt + "\n\nExplain step by step.",
+    device=device,
+    num_samples=<span class="tok-fn">5</span>,
+    temperature=<span class="tok-fn">0.8</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    seed=<span class="tok-fn">123</span>,
+    show_progress=<span class="tok-kw">True</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>In this case, all five answers are 83 (correct), likely because the question is relatively simple for the LLM when using chains of thought. It would be more interesting to see how well the model performs on the entire MATH-500 dataset. The results from various experiments are shown in table 4.1.</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table 4.1</span>MATH-500 task accuracy for different methods</caption><thead><tr><th></th><th>Method</th><th>Model</th><th>Accuracy</th><th>Time</th></tr></thead><tbody><tr><td>1</td><td>Baseline (chapter 3), greedy decoding</td><td>Base</td><td>15.2%</td><td>10.1 min</td></tr><tr><td>2</td><td>Baseline (chapter 3), greedy decoding</td><td>Reasoning</td><td>48.2%</td><td>182.1 min</td></tr><tr><td>3</td><td>Chain-of-thought prompting (CoT)</td><td>Base</td><td>40.6%</td><td>84.5 min</td></tr><tr><td>4</td><td>Temperature and top-p (Top-p)</td><td>Base</td><td>17.8%</td><td>30.7 min</td></tr><tr><td>5</td><td>Top-p + self-consistency (n=3)</td><td>Base</td><td>29.6%</td><td>97.6 min</td></tr><tr><td>6</td><td>Top-p + self-consistency (n=5)</td><td>Base</td><td>27.8%</td><td>116.8 min</td></tr><tr><td>7</td><td>Top-p + self-consistency (n=10)</td><td>Base</td><td>31.6%</td><td>300.4 min</td></tr><tr><td>8</td><td>Top-p + CoT</td><td>Base</td><td>33.4%</td><td>129.2 min</td></tr><tr><td>9</td><td>Self-consistency (n=3) + Top-p + CoT</td><td>Base</td><td>42.2%</td><td>211.6 min</td></tr><tr><td>10</td><td>Self-consistency (n=5) + Top-p + CoT</td><td>Base</td><td>48.0%</td><td>452.9 min</td></tr><tr><td>11</td><td>Self-consistency (n=10) + Top-p + CoT</td><td>Base</td><td>52.0%</td><td>862.6 min</td></tr><tr><td>12</td><td>Self-consistency (n=3) + Top-p + CoT</td><td>Reasoning</td><td>55.2%</td><td>544.4 min</td></tr></tbody></table></div>
+<p>For brevity, methods labeled “Top-<em>p</em>” in table 4.1 use both temperature scaling and top-<em>p</em> sampling. The accuracy values shown in the table were computed on all 500 samples in the MATH-500 test set using a <code>"cuda"</code> GPU (DGX Spark).</p>
+<p>Let’s go through the results one by one. The <em>n</em> = 3 abbreviation means that we used a sample size of 3 for self-consistency sampling. Rows 1 and 2 show the results of the base and reasoning variants using the code from chapter 3; that is, we used the text generation function without temperature scaling or top-<em>p</em> filtering. This text generation function simply selects the token with the highest score at each step (greedy decoding). We can see that the reasoning variant has approximately three times the accuracy but also a substantially longer running time, since it generates more tokens.</p>
+<p>In row 3, we see the results for the chain-of-thought prompting approach using the<code>"\n\nExplain</code> <code>step</code> <code>by</code> <code>step." </code>prompt modification. As you can see, this boosts the base model’s accuracy from approximately 15% to 40%.</p>
+<p>Row 4 shows what happens when we add temperature scaling and top-<em>p</em> sampling to the base model. (All experiments involving temperature scaling and top-<em>p</em> sampling in table 4.1 used a setting of 0.9 for both.) The accuracy over the base model in row 1 improves only moderately, from 15.2% to 17.8%. This is expected because temperature scaling and top-<em>p</em> sampling merely help us control sampling diversity but are not inference-time-scaling techniques themselves. We can also see that the running time increased from 10.1 min to 30.7 min. This is not due to sampling code overhead, but rather because the model now generates longer responses in some cases.</p>
+<p>Rows 5–7 show the self-consistency scaling results. Increasing the number of samples from 3 to 10 further improves accuracy to 31.6%, but it also significantly increases the running time. In this case, there is almost no accuracy advantage to using 10 instead of 3 samples.</p>
+<p>Row 8 shows temperature scaling and top-<em>p</em> sampling combined with chain-of-thought prompting. In this case, sampling makes the chain-of-thought results worse (33.4% compared to 40.6% in row 3). Combining chain-of-thought prompting with self-consistency improves accuracy to 52% with a sample size of 10, but it also substantially increases the running time to a staggering 862.6 minutes.</p>
+<p>In practice, if you have access to multiple GPUs, the different samples in self-consistency sampling can be computed in parallel rather than sequentially. This would still use the same amount of compute, but it could be spread across GPUs to generate the results faster.</p>
+<p>Lastly, in row 12, we can see that the reasoning variant also benefits from self-consistency sampling, increasing its accuracy from 48.2% in row 2 to 55.2%. Again, this comes with increased running time.</p>
+<p>The takeaway is that the results in table 4.1 highlight the tradeoff in inference-time scaling: better accuracy for more compute.</p>
+<p>One major downside of the self-consistency sampling approach in this chapter is that it relies on a final boxed answer that we can extract for majority voting. This method is trickier to apply to problems that don’t have numeric or short final answers.</p>
+<p>In the next chapter, as illustrated in figure 4.19, we will implement a different and more versatile inference-time-scaling method called <em>self-refinement</em>, in which the model iteratively improves its own answers.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-4.19.webp" alt="Figure 4.19Summary of this chapter’s focus on inference-time techniques. Here, the text generation function was extended" loading="lazy" decoding="async" width="1143" height="543"><figcaption><span class="lbl">Figure 4.19</span>Summary of this chapter’s focus on inference-time techniques. Here, the text generation function was extended with a voting-based method to improve answer accuracy. The next chapter introduces self-refinement, in which the model iteratively improves its responses.</figcaption></figure>
+<h3 id="h3-summary-4">Summary</h3>
+<ul><li>Reasoning abilities and answer accuracy can be improved without retraining the model by increasing compute at inference time (inference-time scaling).</li></ul>
+<ul><li>A flexible text generation wrapper (<code>generate_text_stream_concat_flex</code>) allows different sampling strategies to be plugged in without changing the surrounding code.</li></ul>
+<ul><li>Next tokens are produced from logits via softmax.</li></ul>
+<ul><li>Temperature scaling changes logits to control the diversity of the generated text. Top-<em>p</em> (nucleus) sampling filters out low-probability tokens to reduce the chance of generating nonsensical answers.</li></ul>
+<ul><li>Chain-of-thought prompting (such as “Explain step by step.”) often yields more accurate answers by encouraging the model to write out its intermediate reasoning, though it increases the number of generated tokens and, in turn, the runtime cost. Self-consistency sampling generates multiple answers, extracts the final boxed result from each, and selects the most frequent answer via majority vote to improve answer accuracy.</li></ul>
+<ul><li>Experiments on the MATH-500 dataset show that combining chain-of-thought prompting with self-consistency can substantially boost accuracy compared to the baseline without sampling, at the cost of much longer running times.</li></ul>
+<ul><li>The central tradeoff of inference-time scaling is higher accuracy in exchange for more compute.</li></ul>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>3. 评估推理模型 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="03-evaluating.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>3. 评估推理模型</h1>
+<p class="orig">Evaluating reasoning models</p>
+<p class="summary">This chapter covers</p>
+<ul><li>Extracting final answers reliably from an LLM response</li><li>Verifying answer correctness by comparing an LLM’s output to the reference solution using a symbolic math solver</li><li>Running a full evaluation pipeline that loads a pretrained model, generates outputs, and grades them against a dataset</li></ul>
+<p>Evaluation is what lets us distinguish between LLMs that merely sound convincing and those that can solve problems correctly. LLM evaluation techniques span a broad range of approaches, from measuring task accuracy to making sure that LLMs adhere to specific safety standards. In this chapter, “evaluate” means quantitatively testing a model on many examples and scoring its outputs against reference answers.</p>
+<p>More specifically, we’ll focus on implementing a <em>verification</em>-based method that checks whether an LLM can solve math problems accurately by comparing its answers against reference solutions using a calculator-like implementation.</p>
+<p>This verifier is particularly useful because it not only evaluates performance on math tasks but also introduces the principle of <em>verifiable rewards</em>, the foundation of the reinforcement learning approach to reasoning models that we’ll implement in chapter 6.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.1.webp" alt="Figure 3.1A model of the topics covered in this book. This chapter covers evaluation methods (stage 2), with a special f" loading="lazy" decoding="async" width="1143" height="768"><figcaption><span class="lbl">Figure 3.1</span>A model of the topics covered in this book. This chapter covers evaluation methods (stage 2), with a special focus on implementing verifiers, which we’ll reuse as the basis for verifiable rewards in chapter 6.</figcaption></figure>
+<h2 id="h2-building-a-math-verifier"><span class="num">3.1</span>Building a math verifier</h2>
+<p>There are four common ways to evaluate trained LLMs in practice: <em>multiple choice</em>, <em>verifiers</em>, <em>leader boards</em>, and <em>LLM judges</em>. These methods are widely used across research papers, technical reports, marketing materials, and model cards (documents that summarize how a model was trained, evaluated, and intended to be used), and results often draw from more than one category.</p>
+<p>As figure 3.1 illustrates, these evaluation approaches can be grouped into two broader types: <em>benchmark-based evaluation</em> and <em>judgment-based evaluation</em>. The former is usually more quantitative, whereas the latter relies more on qualitative judgments. All four evaluation methods are useful in different contexts, but verifiers are especially relevant for reasoning models.</p>
+<p>Math problems provide a natural example: depending on the problem’s complexity, they benefit from step-by-step reasoning, yet evaluation is straightforward because the final answer can be checked against the correct answer. In this setting, the verifier provides a simple and reliable way to measure whether a model’s reasoning steps lead to the correct outcome.</p>
+<p>In this chapter, we’ll focus on verifiers as a benchmark-based approach for measuring answer correctness in math problems. Verifiers compare the extracted answer with the reference solution, as shown in figure 3.2, often by relying on external tools such as code interpreters or calculator programs.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.2.webp" alt="Figure 3.2Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free" loading="lazy" decoding="async" width="1015" height="613"><figcaption><span class="lbl">Figure 3.2</span>Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free-form answer (which may include multiple steps) and a final boxed answer, which is extracted and compared with the correct answer from the dataset.</figcaption></figure>
+<aside><span class="tag">Note</span>Appendix F covers other evaluation methods, such as multiple-choice benchmarks, preference-based leader boards, and LLM-as-a-judge approaches.</aside>
+<p>While our immediate focus is evaluation, verifiers will reappear later in this book. They serve not only as a way to measure performance but also as the feedback signal used in reinforcement learning methods to train reasoning models, which we’ll explore in chapter 6.</p>
+<p>The downside is that verifier methods can be applied only to domains that can be easily (and, ideally, deterministically) verified, such as math and code. Also, this approach can introduce additional complexity and dependencies, and it may shift part of the evaluation burden from the model itself to the external tool.</p>
+<p>Because math problem solving can be generated in unlimited variations programmatically and because it benefits from step-by-step reasoning, this task has become a cornerstone of evaluating and developing reasoning models. In this chapter, we’ll build a math verifier step by step, following the eight steps shown in figure 3.3.</p>
+<pre><code class="language-python">14/3
+(14)/(3)</code></pre>
+<pre><code class="language-python">True</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-3.3.webp" alt="Figure 3.3A step-by-step workflow for building and applying a math verifier. Starting with a pretrained LLM, we’ll gener" loading="lazy" decoding="async" width="1141" height="976"><figcaption><span class="lbl">Figure 3.3</span>A step-by-step workflow for building and applying a math verifier. Starting with a pretrained LLM, we’ll generate answers, extract and normalize them, and then compare them with the ground-truth solutions. The verified answers are then graded, and the process is repeated across a dataset (MATH-500) to evaluate overall model performance.</figcaption></figure>
+<p>The next section will go through steps 1 and 2 in figure 3.3: loading a pretrained LLM and setting it up to generate answers.</p>
+<h2 id="h2-loading-a-pretrained-model-to-generate-text"><span class="num">3.2</span>Loading a pretrained model to generate text</h2>
+<p>In this section, we begin implementing the verifier by loading the pretrained LLM introduced in the previous chapter and configuring it to generate answers. This will lay the foundation for the later steps in figure 3.3, where we’ll extract, normalize, and verify those answers. It will also set up a reusable model-loading path for later chapters, where we’ll compare different reasoning methods and need a consistent way to measure whether they actually improve the model.</p>
+<p>We will use the same pretrained base model that we used in chapter 2. For convenience and reuse in future chapters, we’ll wrap the model-loading logic in a <code>load_ model_and_tokenizer</code> function call, as shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> pathlib <span class="tok-kw">import</span> Path
+<span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
+    get_device
+)
+<span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> (
+    download_qwen3_small,
+    Qwen3Tokenizer,
+    Qwen3Model,
+    QWEN_CONFIG_06_B
+)
+<span class="tok-kw">def</span> load_model_and_tokenizer(
+    which_model, device, use_compile, local_dir=<span class="tok-st">"qwen3"</span>
+):
+    <span class="tok-kw">if</span> which_model == <span class="tok-st">"base"</span>:
+        download_qwen3_small<span class="tok-kw">(</span>
+            kind=<span class="tok-st">"base"</span>, tokenizer_only=<span class="tok-kw">False</span>, out_dir=local_dir
+        <span class="tok-kw">)</span>
+        tokenizer_path = Path<span class="tok-kw">(</span>local_dir<span class="tok-kw">)</span> / <span class="tok-st">"tokenizer-base.json"</span>
+        model_path = Path<span class="tok-kw">(</span>local_dir<span class="tok-kw">)</span> / <span class="tok-st">"qwen3-0.6B-base.pth"</span>
+        tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>tokenizer_file_path=tokenizer_path<span class="tok-kw">)</span>
+    <span class="tok-kw">elif</span> which_model == <span class="tok-st">"reasoning"</span>:
+        download_qwen3_small<span class="tok-kw">(</span>
+            kind=<span class="tok-st">"reasoning"</span>, tokenizer_only=<span class="tok-kw">False</span>, out_dir=local_dir
+        <span class="tok-kw">)</span>
+        tokenizer_path = Path<span class="tok-kw">(</span>local_dir<span class="tok-kw">)</span> / <span class="tok-st">"tokenizer-reasoning.json"</span>
+        model_path = Path<span class="tok-kw">(</span>local_dir<span class="tok-kw">)</span> / <span class="tok-st">"qwen3-0.6B-reasoning.pth"</span></code></pre><figcaption><span class="lbl">Listing 3.1</span>Loading a pretrained model</figcaption></figure>
+<pre><code class="language-python">        tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>
+            tokenizer_file_path=tokenizer_path,
+            apply_chat_template=<span class="tok-kw">True</span>,
+            add_generation_prompt=<span class="tok-kw">True</span>,
+            add_thinking=<span class="tok-kw">True</span>,
+        <span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        <span class="tok-kw">raise</span> ValueError<span class="tok-kw">(f</span><span class="tok-st">"Invalid choice: which_model=</span>{which_model}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    model = Qwen3Model<span class="tok-kw">(</span>QWEN_CONFIG_06_B<span class="tok-kw">)</span>
+    model.load_state_dict<span class="tok-kw">(</span>torch.load<span class="tok-kw">(</span>model_path<span class="tok-kw">))</span>
+    model.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> use_compile:
+        torch._dynamo.config.allow_unspec_int_on_nn_module = <span class="tok-kw">True</span>
+        model = torch.compile<span class="tok-kw">(</span>model<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> model, tokenizer</code></pre>
+<pre><code class="language-bash">WHICH_MODEL = <span class="tok-st">"base"</span>
+device = get_device<span class="tok-kw">()</span>
+<span class="tok-cm"># device = torch.device("cpu")</span>
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model=WHICH_MODEL,
+    device=device,
+    use_compile=<span class="tok-kw">False</span>
+<span class="tok-kw">)</span></code></pre>
+<p>By default, listing 3.1 loads the base model, just as in chapter 2.</p>
+<p>An optional variant is the official Qwen3 reasoning model, which the Qwen3 team trained on top of the base model using reasoning-specific methods. This is not the custom reasoning model that we’ll build later in the book. Instead, we’ll use it here as a reference point. You can load it by setting <code>WHICH_MODEL = "reasoning"</code> in listing 3.1, so that you can later compare its evaluation results with those of the base model.</p>
+<p>Now that we have loaded the model, we can use the text generation function from chapter 2 to generate text, as shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
+    generate_text_basic_stream_cache
+)
+prompt = (
+    <span class="tok-kw">r</span><span class="tok-st">"If $a+b=3$ and $ab=\tfrac{13}{6}$, "</span>
+    <span class="tok-kw">r</span><span class="tok-st">"what is the value of $a^2+b^2$?"</span>
+)</code></pre><figcaption><span class="lbl">Listing 3.2</span>Generating model outputs</figcaption></figure>
+<pre><code class="language-python">input_token_ids_tensor = torch.tensor<span class="tok-kw">(</span>
+    tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>,
+    device=device
+<span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">all_token_ids = []
+<span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_token_ids_tensor,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    eos_token_id=tokenizer.eos_token_id
+<span class="tok-kw">)</span>:
+    token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    decoded_id = tokenizer.decode<span class="tok-kw">(</span>token_id.tolist<span class="tok-kw">())</span>
+    print<span class="tok-kw">(</span>
+        decoded_id,
+        end=<span class="tok-st">""</span>,
+        flush=<span class="tok-kw">True</span>
+    <span class="tok-kw">)</span>
+    all_token_ids.append<span class="tok-kw">(</span>token_id<span class="tok-kw">)</span>
+all_tokens = tokenizer.decode<span class="tok-kw">(</span>all_token_ids<span class="tok-kw">)</span></code></pre>
+<p>In this listing, we start by encoding a simple math problem into token IDs that the model can process. The model then generates tokens one by one in a streaming fashion. We print them immediately as they appear so we can read the output while it’s being generated. At the same time, we collect the generated tokens into a list so that we can later decode them into the final answer string. This pattern of both streaming and collecting tokens is handy because it lets us monitor the generation live while still storing the full answer text (in <code>all_tokens</code>) so we can process it later.</p>
+<p>The response generated by the code in listing 3.2 is as follows:</p>
+<pre><code class="language-python">To find the value of \( a^2 + b^2 \) given that \( a + b = 3 \)
+and \( ab = \frac{13}{6} \), we can use the following algebraic identity:
+\[
+a^2 + b^2 = (a + b)^2 - 2ab
+\]
+**Step 1:** Substitute the given values into the equation.
+\[
+a^2 + b^2 = (3)^2 - 2 \left( \frac{13}{6} \right)
+\]</code></pre>
+<pre><code class="language-python">[<span class="tok-st">...</span>]
+**Final Answer:**
+\[
+\boxed{\dfrac{14}{3}}
+\]</code></pre>
+<p>As you can see from this response, even though we’re using a base model, it provides a reasoning-model-like explanation. This is likely because the Qwen3 team included chain-of-thought data during pretraining, as stated in their technical report. But even though the model shows some reasoning-model-like behavior, adding additional reasoning methods can further improve these capabilities. (Note that the generated response may differ depending on whether you executed the code on a CPU, CUDA, or MPS device.)</p>
+<p>If you’re unfamiliar with the LaTeX syntax commonly used for mathematics, the preceding response may be hard to decipher. In that case, you can use IPython’s <code>Latex</code> class to render it:</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> IPython.display <span class="tok-kw">import</span> Latex, display
+display<span class="tok-kw">(</span>Latex<span class="tok-kw">(</span>all_tokens<span class="tok-kw">))</span></code></pre>
+<p>The result of running the preceding code in a code notebook is shown in figure 3.4.</p>
+<p>**Step 1:** Substitute the given values into the equation.</p>
+<p>2 = (3) 2 −2( 13</p>
+<p>2</p>
+<p>6 )</p>
+<p>**Step2:**Calculate (3)2.</p>
+<p>(3)2 = 9</p>
+<p>13</p>
+<p>6 .</p>
+<p>**Step3:**Calculate 2 ×</p>
+<p>2 × 13</p>
+<p>6 = 26</p>
+<p>6 = 13</p>
+<p>3</p>
+<p>**Step 4:** Subtract the second result from the ﬁrst.</p>
+<p>2 = 9 −13</p>
+<p>2</p>
+<p>3</p>
+<p>**Step 5:** Convert 9 to a fraction with a denominator of 3 to perform the subtraction.</p>
+<p>9 = 27</p>
+<p>3</p>
+<p>2 = 27</p>
+<p>3 −13</p>
+<p>3 = 14</p>
+<p>2</p>
+<p>3</p>
+<p>**FinalAnswer:**</p>
+<p>14</p>
+<p>3</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.4.webp" alt="Figure 3.4Rendered response with step-by-step calculations and the final boxed answer" loading="lazy" decoding="async" width="810" height="868"><figcaption><span class="lbl">Figure 3.4</span>Rendered response with step-by-step calculations and the final boxed answer</figcaption></figure>
+<p>The final answer shown in figure 3.4 is indeed the correct answer to this problem.</p>
+<h2 id="h2-implementing-a-wrapper-for-easier-text-generation"><span class="num">3.3</span>Implementing a wrapper for easier text generation</h2>
+<p>We have loaded the pretrained LLM and set up the text generation functionality (as illustrated in figure 3.5). Now, for convenience in later sections, we’ll create a wrapper (see listing 3.3) for the text generation function so that we only have to pass in the model, tokenizer, and prompt, along with some additional settings, instead of repeating the tokenization and input preparation steps each time.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.5.webp" alt="Figure 3.5In this section, we’ll wrap steps 1 and 2 of the verifier workflow into a reusable text-generation helper. Ins" loading="lazy" decoding="async" width="1114" height="1115"><figcaption><span class="lbl">Figure 3.5</span>In this section, we’ll wrap steps 1 and 2 of the verifier workflow into a reusable text-generation helper. Instead of repeating tokenization and input preparation each time, the wrapper handles prompting and streamed generation and returns the model’s raw LaTeX output.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> generate_text_stream_concat(
+    model, tokenizer, prompt, device, max_new_tokens,
+    verbose=<span class="tok-kw">False</span>,
+):
+    input_ids = torch.tensor<span class="tok-kw">(</span>
+        tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>, device=device
+        <span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 3.3</span>A wrapper for streamed text generation</figcaption></figure>
+<pre><code class="language-python">    generated_ids = []
+    <span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+        model=model,
+        token_ids=input_ids,
+        max_new_tokens=max_new_tokens,
+        eos_token_id=tokenizer.eos_token_id,
+    <span class="tok-kw">)</span>:
+        next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+        generated_ids.append<span class="tok-kw">(</span>next_token_id.item<span class="tok-kw">())</span></code></pre>
+<pre><code class="language-python">        <span class="tok-kw">if</span> verbose:
+            print<span class="tok-kw">(</span>
+                tokenizer.decode<span class="tok-kw">(</span>next_token_id.tolist<span class="tok-kw">())</span>,
+                end=<span class="tok-st">""</span>,
+                flush=<span class="tok-kw">True</span>
+            <span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> tokenizer.decode<span class="tok-kw">(</span>generated_ids<span class="tok-kw">)</span></code></pre>
+<p>This wrapper function handles the full cycle of text generation: it tokenizes the input prompt, streams new tokens from the model, and then decodes the results into a final string.</p>
+<p>As mentioned before, the optional verbose flag allows us to see tokens as they are generated in real time. The function can be used as follows:</p>
+<pre><code class="language-python">generated_text = generate_text_stream_concat<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    verbose=<span class="tok-kw">True</span>
+<span class="tok-kw">)</span></code></pre>
+<p>This prints the exact same response you saw in section 3.2:</p>
+<pre><code class="language-python">[...]</code></pre>
+<pre><code class="language-python">**Final Answer:**
+\[
+\boxed{\dfrac{14}{3}}
+\]</code></pre>
+<h2 id="h2-extracting-the-final-answer-box"><span class="num">3.4</span>Extracting the final answer box</h2>
+<p>Now that we have the model loaded and ready, we can get to the interesting part: evaluating the model.</p>
+<p>It is worth recalling that this book takes a from-scratch approach, which naturally includes some detailed, sometimes tedious, steps. This is intentional. We want to build the evaluation pipeline ourselves so we can better understand how it works, rather than just calling predefined wrapper functions and building blocks.</p>
+<p>In the previous section, you saw that the model returned the final answer in an answer box (written as <code>r"\boxed{\dfrac{14}{3}}"</code> in raw text). We did not enforce that format; the model likely produced it because boxed answers are a common convention in math benchmarks and training data. This behavior is not necessarily proof of overfitting to the evaluation tasks we’ll run later, but it reflects that pretrained models often encounter many problem formats online and learn to reproduce those stylistic conventions. As a general rule, it’s fair to assume that any information available on the internet when a model was trained was part of the training data.</p>
+<p>Although it was not necessary here, when we later evaluate the model on the MATH-500 dataset, we will add a specific prompt instructing the model to return answers in this boxed form. (MATH-500 is a curated collection of 500 problems widely used as a benchmark dataset for reasoning models.) This step is straightforward, and it will reappear whenever we need to turn a model response into something that can be scored automatically at scale. This common convention makes evaluation more consistent across models and simplifies data extraction.</p>
+<p>We will now write code that performs this extraction of the boxed answer content. This section implements step 3 in figure 3.6. (The next section will implement the normalization method for step 4.)</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.6.webp" alt="Figure 3.6An illustration of how the boxed result is extracted from the LLM output" loading="lazy" decoding="async" width="1141" height="796"><figcaption><span class="lbl">Figure 3.6</span>An illustration of how the boxed result is extracted from the LLM output</figcaption></figure>
+<p>Because your model may produce slightly different responses than mine, depending on your hardware, the following code uses a hardcoded placeholder answer rather than generating a response with the model (but we’ll pretend that this answer was generated by the model). In later sections, we’ll revisit the model and have it generate answers for the tasks in the MATH-500 dataset:</p>
+<pre><code class="language-python">model_answer = (
+<span class="tok-kw">r</span><span class="tok-st">"""... some explanation...</span>
+<span class="tok-st">**Final Answer:**</span>
+<span class="tok-st">\[</span></code></pre>
+<pre><code class="language-python"><span class="tok-st">\boxed{\dfrac{14}{3}}</span></code></pre>
+<pre><code class="language-python"><span class="tok-st">\]</span>
+<span class="tok-st">"""</span>)</code></pre>
+<aside><span class="tag">Note</span><code>We are using a raw string (r"""...""" instead of a regular string"""..."""</code>). Raw strings make it easier to handle backslash (<code>\</code>) characters, which would otherwise be treated as escape sequences and require each backslash to be doubled.</aside>
+<p>Next, let’s define a function to extract the answer box from <code>model_answer</code>.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> get_last_boxed(text):
+    boxed_start_idx = text.rfind<span class="tok-kw">(r</span><span class="tok-st">"\boxed"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> boxed_start_idx == -<span class="tok-fn">1</span>:
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+    current_idx = boxed_start_idx + len<span class="tok-kw">(r</span><span class="tok-st">"\boxed"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">while</span> current_idx &lt; len<span class="tok-kw">(</span>text<span class="tok-kw">)</span> <span class="tok-kw">and</span> text<span class="tok-kw">[</span>current_idx<span class="tok-kw">]</span>.isspace<span class="tok-kw">()</span>:
+        current_idx += <span class="tok-fn">1</span>
+    <span class="tok-kw">if</span> current_idx &gt;= len<span class="tok-kw">(</span>text<span class="tok-kw">)</span> <span class="tok-kw">or</span> text<span class="tok-kw">[</span>current_idx<span class="tok-kw">]</span> != <span class="tok-st">"{"</span>:
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+    current_idx += <span class="tok-fn">1</span>
+    brace_depth = <span class="tok-fn">1</span>
+    content_start_idx = current_idx
+    <span class="tok-kw">while</span> current_idx &lt; len<span class="tok-kw">(</span>text<span class="tok-kw">)</span> <span class="tok-kw">and</span> brace_depth &gt; <span class="tok-fn">0</span>:
+        char = text<span class="tok-kw">[</span>current_idx<span class="tok-kw">]</span>
+        <span class="tok-kw">if</span> char == <span class="tok-st">"{"</span>:
+            brace_depth += <span class="tok-fn">1</span>
+        <span class="tok-kw">elif</span> char == <span class="tok-st">"}"</span>:
+            brace_depth -= <span class="tok-fn">1</span>
+        current_idx += <span class="tok-fn">1</span>
+    <span class="tok-kw">if</span> brace_depth != <span class="tok-fn">0</span>:
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+    <span class="tok-kw">return</span> text<span class="tok-kw">[</span>content_start_idx:current_idx-<span class="tok-fn">1</span><span class="tok-kw">]</span></code></pre><figcaption><span class="lbl">Listing 3.4</span>Extracting answer boxes</figcaption></figure>
+<p>The <code>get_last_boxed</code> helper utility function in listing 3.4 extracts the content of the last <code>\boxed{...}</code> expression from a model’s output. More specifically, it scans for the final <code>\boxed</code>, skips over whitespace, checks for braces, and handles any nesting so that it captures the intended answer string.</p>
+<p>While it may look a bit tedious, having this parser in place will pay off when we run evaluations on datasets like MATH-500, where extracting the correct final answer is the first step toward measuring a model’s reasoning ability.</p>
+<p>Now, let’s test this function on the model answer:</p>
+<pre><code class="language-python">extracted_answer = get_last_boxed<span class="tok-kw">(</span>model_answer<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>extracted_answer<span class="tok-kw">)</span></code></pre>
+<p>The output of this function call is <code>"\dfrac{14}{3}"</code>, which is the boxed answer we wanted to extract.</p>
+<h3 id="h3-rendering-math-formulas">Rendering math formulas</h3>
+<div class="plainbox">We can render math formulas via the <code>Latex</code> class introduced earlier. Alternatively, for standalone math formulas without accompanying answer text, we can use the simpler <code>Math</code> class:</div>
+<pre><code class="language-python"><span class="tok-kw">from</span> IPython.display <span class="tok-kw">import</span> Math
+display<span class="tok-kw">(</span>Math<span class="tok-kw">(r</span><span class="tok-st">"\dfrac{14}{3}"</span><span class="tok-kw">))</span></code></pre>
+<div class="plainbox">This renders the fraction as</div>
+<p>The preceding <code>get_last_boxed</code> function correctly extracted the text, but we can make answer extraction a bit more robust with the <code>extract_final_candidate</code> function (shown in the following listing), which accounts for cases where a final answer box is missing or incomplete.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> re
+RE_NUMBER = re.compile<span class="tok-kw">(</span>
+    <span class="tok-kw">r</span><span class="tok-st">"-?(?:\d+/\d+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)"</span>
+<span class="tok-kw">)</span>
+<span class="tok-kw">def</span> extract_final_candidate(text, fallback=<span class="tok-st">"number_then_full"</span>):</code></pre><figcaption><span class="lbl">Listing 3.5</span>Extracting the final answer candidate</figcaption></figure>
+<pre><code class="language-python">    result = <span class="tok-st">""</span>
+    <span class="tok-kw">if</span> text:
+        boxed = get_last_boxed<span class="tok-kw">(</span>text.strip<span class="tok-kw">())</span></code></pre>
+<pre><code class="language-python">        <span class="tok-kw">if</span> boxed:
+            result = boxed.strip<span class="tok-kw">()</span>.strip<span class="tok-kw">(</span><span class="tok-st">"$ "</span><span class="tok-kw">)</span>
+        <span class="tok-kw">elif</span> fallback <span class="tok-kw">in</span> (<span class="tok-st">"number_then_full"</span>, <span class="tok-st">"number_only"</span>):
+            m = RE_NUMBER.findall<span class="tok-kw">(</span>text<span class="tok-kw">)</span>
+            <span class="tok-kw">if</span> m:
+                result = m<span class="tok-kw">[</span>-<span class="tok-fn">1</span><span class="tok-kw">]</span>
+            <span class="tok-kw">elif</span> fallback == <span class="tok-st">"number_then_full"</span>:
+                result = text
+    <span class="tok-kw">return</span> result</code></pre>
+<p>This <code>extract_final_candidate</code> function provides <code>fallback</code> settings in case no boxed answer is found, as follows:</p>
+<ul><li><code>"number_then_full"</code> (the default): Pick the last simple number; otherwise, pick the whole text.</li></ul>
+<ul><li><code>"number_only"</code>: Pick the last simple number; otherwise, return an empty string <code>""</code>.<code>"none"</code>: Extract only the boxed content; otherwise, return an empty string <code>""</code>.</li></ul>
+<p>For the fallback setting, the code in listing 3.5 uses <em>regular expressions</em> (regex for short) via Python’s <code>re</code> library. Regexes are a way to search for patterns in text. In our case, the regex pattern is designed to recognize numbers, including fractions, decimals, and scientific notation. While the regex syntax looks intimidating, you don’t need to worry about how it works here. What matters is that this gives us a reliable tool for extracting the last numeric candidate from the model’s output when no boxed answer is available.</p>
+<p>Let’s try it on our model answer:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>extract_final_candidate<span class="tok-kw">(</span>model_answer<span class="tok-kw">))</span></code></pre>
+<p>This correctly returns <code>"\dfrac{14}{3}"</code>.</p>
+<p>Now let’s try some additional examples. First, here’s another boxed candidate:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>extract_final_candidate<span class="tok-kw">(r</span><span class="tok-st">"\boxed{ 14/3. }"</span><span class="tok-kw">))</span></code></pre>
+<p>This correctly returns <code>"14/3."</code>, stripping the extra whitespace but not the punctuation. The punctuation character will be handled correctly by the equality check we implement later.</p>
+<p>Next, let’s try a candidate without a box, which should trigger the fallback setting:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>extract_final_candidate<span class="tok-kw">(</span><span class="tok-st">"abc &lt; &gt; 14/3 abc"</span><span class="tok-kw">))</span></code></pre>
+<p>Thanks to the default fallback setting, it will find the last number in the answer and correctly return <code>"14/3"</code>.</p>
+<p>In this section, we defined utility functions to extract the LLM’s answer from its response text. This brings us one step closer to our overall goal of verifying whether that answer is correct. In the next section, we’ll normalize the response into a more general, canonical form before implementing the checking functionality.</p>
+<h3 id="h3-why-not-use-an-llm-to-extract-the-answer">Why not use an LLM to extract the answer?</h3>
+<div class="plainbox">We could use an LLM to extract the boxed answer itself, but that would introduce unnecessary complexity and potential errors. Extraction is a simple, mechanical task, assuming that the LLM outputs the answer in a specific format: we just need to locate the last boxed expression or, if that is missing, fall back to a number or the raw text. Regular expressions may look complicated at first, but we now have a small, reusable utility function that is cheap to execute and handles the extraction deterministically and reproducibly, without depending on the variability of another model’s output.</div>
+<h2 id="h2-normalizing-the-extracted-answer"><span class="num">3.5</span>Normalizing the extracted answer</h2>
+<p>Previously, we extracted the boxed answer <code>"\dfrac{14}{3}"</code> from the model’s response.</p>
+<p>Models may print the same value in many ways, such as <code>"\frac{14}{3}"</code>, <code>"14/3"</code><code>,"$14/3$"</code>, or <code>"(14)/(3)"</code>. To implement and use a robust checking system to determine whether the answer is correct, we first need a consistent method of comparing results.</p>
+<p>In this section, we’ll implement a normalization (or canonicalization) pass (step 4 in figure 3.7) that strips formatting and standardizes the answer.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.7.webp" alt="Figure 3.7An illustration of how the boxed result from the LLM output is extracted and converted into a canonical plain " loading="lazy" decoding="async" width="1137" height="799"><figcaption><span class="lbl">Figure 3.7</span>An illustration of how the boxed result from the LLM output is extracted and converted into a canonical plain form. This normalized answer will later be verified against the correct answer.</figcaption></figure>
+<p>The normalization step shown in figure 3.7 is implemented in the following <code>normalize_text</code> function.</p>
+<figure class="listing"><pre><code class="language-python">LATEX_FIXES = [
+    (<span class="tok-kw">r</span><span class="tok-st">"\\left\s*"</span>, <span class="tok-st">""</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\right\s*"</span>, <span class="tok-st">""</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\,|\\!|\\;|\\:"</span>, <span class="tok-st">""</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\cdot"</span>, <span class="tok-st">"*"</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\u00B7|\u00D7"</span>, <span class="tok-st">"*"</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\\^\\circ"</span>, <span class="tok-st">""</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\dfrac"</span>, <span class="tok-kw">r</span><span class="tok-st">"\\frac"</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"\\tfrac"</span>, <span class="tok-kw">r</span><span class="tok-st">"\\frac"</span>),
+    (<span class="tok-kw">r</span><span class="tok-st">"°"</span>, <span class="tok-st">""</span>),
+]
+RE_SPECIAL = re.compile<span class="tok-kw">(r</span><span class="tok-st">"&lt;\|[^&gt;]+?\|&gt;"</span><span class="tok-kw">)</span>
+SUPERSCRIPT_MAP = {
+    <span class="tok-st">"⁰"</span>: <span class="tok-st">"0"</span>, <span class="tok-st">"¹"</span>: <span class="tok-st">"1"</span>, <span class="tok-st">"²"</span>: <span class="tok-st">"2"</span>, <span class="tok-st">"³"</span>: <span class="tok-st">"3"</span>, <span class="tok-st">"⁴"</span>: <span class="tok-st">"4"</span>,
+    <span class="tok-st">"⁺"</span>: <span class="tok-st">"+"</span>, <span class="tok-st">"</span>⁻<span class="tok-st">"</span>: <span class="tok-st">"-"</span>, <span class="tok-st">"</span>⁽<span class="tok-st">"</span>: <span class="tok-st">"("</span>, <span class="tok-st">"</span>⁾<span class="tok-st">"</span>: <span class="tok-st">")"</span>,
+    <span class="tok-st">"⁵"</span>: <span class="tok-st">"5"</span>, <span class="tok-st">"⁶"</span>: <span class="tok-st">"6"</span>, <span class="tok-st">"⁷"</span>: <span class="tok-st">"7"</span>, <span class="tok-st">"⁸"</span>: <span class="tok-st">"8"</span>, <span class="tok-st">"⁹"</span>: <span class="tok-st">"9"</span>,
+}
+<span class="tok-kw">def</span> normalize_text(text):
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> text:
+        <span class="tok-kw">return</span> <span class="tok-st">""</span>
+    text = RE_SPECIAL.sub<span class="tok-kw">(</span><span class="tok-st">""</span>, text<span class="tok-kw">)</span>.strip<span class="tok-kw">()</span></code></pre><figcaption><span class="lbl">Listing 3.6</span>Normalizing extracted answers</figcaption></figure>
+<pre><code class="language-python">    match = re.match<span class="tok-kw">(r</span><span class="tok-st">"^[A-Za-z]\s*[.:]\s*(.+)$"</span>, text<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> match:
+        text = match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    text = re.sub<span class="tok-kw">(r</span><span class="tok-st">"\^\s*\{\s*\\circ\s*\}"</span>, <span class="tok-st">""</span>, text<span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(r</span><span class="tok-st">"\^\s*\\circ"</span>, <span class="tok-st">""</span>, text<span class="tok-kw">)</span>
+    text = text.replace<span class="tok-kw">(</span><span class="tok-st">"°"</span>, <span class="tok-st">""</span><span class="tok-kw">)</span>
+    match = re.match<span class="tok-kw">(r</span><span class="tok-st">"^\\text\{(?P&lt;x&gt;.+?)\}$"</span>, text<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> match:
+        text = match.group<span class="tok-kw">(</span><span class="tok-st">"x"</span><span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(r</span><span class="tok-st">"\\\(|\\\)|\\\[|\\\]"</span>, <span class="tok-st">""</span>, text<span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">for</span> pat, rep <span class="tok-kw">in</span> LATEX_FIXES:
+        text = re.sub<span class="tok-kw">(</span>pat, rep, text<span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">def</span> convert_superscripts(s, base=<span class="tok-kw">None</span>):
+        converted = <span class="tok-st">""</span>.join<span class="tok-kw">(</span>
+            SUPERSCRIPT_MAP<span class="tok-kw">[</span>ch<span class="tok-kw">]</span> <span class="tok-kw">if</span> ch <span class="tok-kw">in</span> SUPERSCRIPT_MAP <span class="tok-kw">else</span> ch
+            <span class="tok-kw">for</span> ch <span class="tok-kw">in</span> s
+        <span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> base <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+            <span class="tok-kw">return</span> converted
+        <span class="tok-kw">return</span> <span class="tok-kw">f</span><span class="tok-st">"</span>{base}<span class="tok-st">**</span>{converted}<span class="tok-st">"</span>
+        <span class="tok-kw">r</span><span class="tok-st">"([0-9A-Za-z\)\]\}])([⁰¹²³⁴⁵⁶⁷⁸⁹⁺</span>⁻<span class="tok-st">]+)"</span>,
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">lambda</span> m: convert_superscripts<span class="tok-kw">(</span>m.group<span class="tok-kw">(</span><span class="tok-fn">2</span><span class="tok-kw">)</span>, base=m.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">))</span>,
+        text,
+    <span class="tok-kw">)</span>
+    text = convert_superscripts<span class="tok-kw">(</span>text<span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    text = text.replace<span class="tok-kw">(</span><span class="tok-st">"</span>\\<span class="tok-st">%"</span>, <span class="tok-st">"%"</span><span class="tok-kw">)</span>.replace<span class="tok-kw">(</span><span class="tok-st">"$"</span>, <span class="tok-st">""</span><span class="tok-kw">)</span>.replace<span class="tok-kw">(</span><span class="tok-st">"%"</span>, <span class="tok-st">""</span><span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"\\sqrt\s*\{([^}]*)\}"</span>,
+        <span class="tok-kw">lambda</span> match: <span class="tok-kw">f</span><span class="tok-st">"sqrt(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>}<span class="tok-st">)"</span>,
+        text,
+    <span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"\\sqrt\s+([^\\\s{}]+)"</span>,
+        <span class="tok-kw">lambda</span> match: <span class="tok-kw">f</span><span class="tok-st">"sqrt(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>}<span class="tok-st">)"</span>,
+        text,
+    <span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"\\frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}"</span>,
+        <span class="tok-kw">lambda</span> match: <span class="tok-kw">f</span><span class="tok-st">"(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>}<span class="tok-st">)/(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">2</span><span class="tok-kw">)</span>}<span class="tok-st">)"</span>,
+        text,
+    <span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"\\frac\s+([^\s{}]+)\s+([^\s{}]+)"</span>,
+        <span class="tok-kw">lambda</span> match: <span class="tok-kw">f</span><span class="tok-st">"(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>}<span class="tok-st">)/(</span>{match.group<span class="tok-kw">(</span><span class="tok-fn">2</span><span class="tok-kw">)</span>}<span class="tok-st">)"</span>,
+        text,
+    <span class="tok-kw">)</span>
+    text = text.replace<span class="tok-kw">(</span><span class="tok-st">"^"</span>, <span class="tok-st">"**"</span><span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"(?&lt;=\d)\s+(\d+/\d+)"</span>,
+        <span class="tok-kw">lambda</span> match: <span class="tok-st">"+"</span> + match.group<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>,
+        text,
+    <span class="tok-kw">)</span>
+    text = re.sub<span class="tok-kw">(</span>
+        <span class="tok-kw">r</span><span class="tok-st">"(?&lt;=\d),(?=\d\d\d(\D|$))"</span>,
+        <span class="tok-st">""</span>,
+        text,
+    <span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> text.replace<span class="tok-kw">(</span><span class="tok-st">"{"</span>, <span class="tok-st">""</span><span class="tok-kw">)</span>.replace<span class="tok-kw">(</span><span class="tok-st">"}"</span>, <span class="tok-st">""</span><span class="tok-kw">)</span>.strip<span class="tok-kw">()</span>.lower<span class="tok-kw">()</span></code></pre>
+<p>This <code>normalize_text</code> function takes an extracted answer string and rewrites it into a standardized format that we can reliably compare against reference solutions. It first strips away special tokens and unnecessary LaTeX clutter, such as <code>\left</code>, <code>\right</code>, or degree symbols. It then unwraps cases like <code>\text{...}</code>, removes inline math markers, and rewrites common structures into a calculator-style form. For example, it turns <code>\sqrt{a}</code> into <code>sqrt(a)</code> and <code>\frac{a}{b}</code> into <code>(a)/(b)</code>. Finally, it normalizes exponents, mixed numbers, and thousands separators and cleans up braces and casing. In short, the function transforms differently formatted LaTeX outputs into a clean, standardized string representation.</p>
+<p>Let’s try the <code>normalize_text</code> function on our model answer:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>normalize_text<span class="tok-kw">(</span>extract_final_candidate<span class="tok-kw">(</span>model_answer<span class="tok-kw">)))</span></code></pre>
+<p>Instead of printing the answer with LaTeX formatting (<code>r"\dfrac{14}{3}"</code>), it returns the answer in a standardized, LaTeX-free form:</p>
+<pre><code class="language-python">"(14)/(3)"</code></pre>
+<p>Next, let’s try a differently formatted answer:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>normalize_text<span class="tok-kw">(r</span><span class="tok-st">"\text{\[\frac{14}{3}\]}"</span><span class="tok-kw">))</span></code></pre>
+<p>This also returns <code>"(14)/(3)"</code>, as intended.</p>
+<p>We now have a robust method that extracts answer texts from an LLM’s response. In the next section, we’ll implement a function that compares the LLM answer with a correct reference answer.</p>
+<h2 id="h2-verifying-mathematical-equivalence"><span class="num">3.6</span>Verifying mathematical equivalence</h2>
+<p>So far, we have implemented steps that ask an LLM to generate an answer, extract the relevant portion, and normalize it. The next step, as illustrated in figure 3.8, is to verify the extracted answer by comparing it to a correct reference answer, which in technical contexts is referred to as the <em>ground truth</em>. We will use such a verifier again in chapter 6 to create a verifiable reward signal, and in later chapters we’ll use it to check whether our training changes improved our model.</p>
+<p>Note that to implement the equality check shown in figure 3.8, a direct comparison using Python’s <code>==</code> operator is not sufficient, since expressions like <code>"14/3"</code> and <code>"(14)/(3)"</code> would not match, and equivalent but unnormalized fractions such as <code>"(28)/(6)"</code> and <code>"(14)/(3)"</code> would also be treated as unequal.</p>
+<p>As part of our equality check, we’ll add an intermediate step: parsing the extracted, normalized answer with a symbolic math engine. For this, we’ll use the open source SymPy math library (<a href="https://sympy.org">https://sympy.org</a>), which has been developed and tested over two decades and has become a staple of scientific computing in Python. The parsing function is implemented in listing 3.7.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.8.webp" alt="Figure 3.8An illustration of how an LLM-generated answer is checked against the correct reference answer (ground truth)." loading="lazy" decoding="async" width="1142" height="809"><figcaption><span class="lbl">Figure 3.8</span>An illustration of how an LLM-generated answer is checked against the correct reference answer (ground truth). The LLM’s final boxed answer is extracted, normalized, and compared to the correct answer provided in the dataset. If they match, the response is graded as correct.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> sympy.parsing <span class="tok-kw">import</span> sympy_parser <span class="tok-kw">as</span> spp
+<span class="tok-kw">from</span> sympy.core.sympify <span class="tok-kw">import</span> SympifyError
+<span class="tok-kw">from</span> sympy.polys.polyerrors <span class="tok-kw">import</span> PolynomialError
+<span class="tok-kw">from</span> tokenize <span class="tok-kw">import</span> TokenError
+<span class="tok-kw">def</span> sympy_parser(expr):
+    <span class="tok-kw">if</span> expr <span class="tok-kw">is</span> <span class="tok-kw">None</span> <span class="tok-kw">or</span> len<span class="tok-kw">(</span>expr<span class="tok-kw">)</span> &gt; <span class="tok-fn">2000</span>:
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span>
+    <span class="tok-kw">try</span>:
+        <span class="tok-kw">return</span> spp.parse_expr<span class="tok-kw">(</span>
+            expr,
+            transformations=(
+                *spp.standard_transformations,
+                spp.implicit_multiplication_application,
+            ),
+            evaluate=<span class="tok-kw">True</span>,
+        <span class="tok-kw">)</span>
+    <span class="tok-kw">except</span> (SympifyError, SyntaxError, TypeError, AttributeError,
+            IndexError, TokenError, ValueError, PolynomialError):
+        <span class="tok-kw">return</span> <span class="tok-kw">None</span></code></pre><figcaption><span class="lbl">Listing 3.7</span>Using the SymPy parser for a mathematical equality check</figcaption></figure>
+<aside><span class="tag">Note</span>If you haven’t installed the dependencies from chapter 2, you can manually install SymPy with uv pip install sympy (or uv add sympy).</aside>
+<p>This <code>sympy_parser</code> function takes an input expression, such as the normalized answers we extract from the LLM response, and converts it into a SymPy object that can be reliably compared for mathematical equivalence. To do so, it applies SymPy’s standard parsing rules, supports implicit multiplication (for example, 2<em>y</em> instead of 2 * <em>y</em>), and simplifies basic arithmetic (so 2 + 3 becomes 5).</p>
+<aside><span class="tag">Note</span>The sympy_parser accounts for what may seem like an excessive number of error cases, but these are all errors I’ve encountered when evaluating the model on the 500 MATH-500 problems. The model does not always generate perfectly formatted outputs.</aside>
+<p>Let’s see <code>sympy_parser</code> in action and apply it to a normalized answer candidate:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>sympy_parser<span class="tok-kw">(</span>normalize_text<span class="tok-kw">(</span>
+    extract_final_candidate<span class="tok-kw">(</span>model_answer<span class="tok-kw">)</span>
+<span class="tok-kw">)))</span></code></pre>
+<p>This returns the fraction <code>14/3</code>. Next, let’s try an unnormalized fraction:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>sympy_parser<span class="tok-kw">(</span><span class="tok-st">"28/6"</span><span class="tok-kw">))</span></code></pre>
+<p>Similarly, this returns <code>14/3</code>.</p>
+<p>Using <code>sympy_parser</code>, we can now implement the equality check function.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> sympy <span class="tok-kw">import</span> simplify
+<span class="tok-kw">def</span> equality_check(expr_gtruth, expr_pred):
+    <span class="tok-kw">if</span> expr_gtruth == expr_pred:
+        <span class="tok-kw">return</span> <span class="tok-kw">True</span></code></pre><figcaption><span class="lbl">Listing 3.8</span>Equality check function using SymPy</figcaption></figure>
+<pre><code class="language-python">    gtruth, pred = sympy_parser<span class="tok-kw">(</span>expr_gtruth<span class="tok-kw">)</span>, sympy_parser<span class="tok-kw">(</span>expr_pred<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> gtruth <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span> <span class="tok-kw">and</span> pred <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>:
+        <span class="tok-kw">try</span>:
+            <span class="tok-kw">return</span> simplify<span class="tok-kw">(</span>gtruth - pred<span class="tok-kw">)</span> == <span class="tok-fn">0</span>
+        <span class="tok-kw">except</span> (SympifyError, TypeError):
+            <span class="tok-kw">pass</span>
+    <span class="tok-kw">return</span> <span class="tok-kw">False</span></code></pre>
+<p>The <code>equality_check</code> function in the preceding listing determines whether a model’s answer matches the ground-truth solution. It first looks for an exact string match, which is the simplest case. If the strings differ, it parses both expressions into SymPy objects (via the <code>sympy_parser</code> function we implemented in listing 3.7) and checks whether their difference simplifies to zero. This lets us recognize answers that may look different on the surface (for example, 14/3 and 28/6) but are mathematically the same.</p>
+<p>Let’s try the equality checker from listing 3.8 on an example:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>equality_check<span class="tok-kw">(</span>
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"13/4."</span><span class="tok-kw">)</span>,
+    normalize_text<span class="tok-kw">(r</span><span class="tok-st">"(13)/(4)"</span><span class="tok-kw">)</span>
+<span class="tok-kw">))</span></code></pre>
+<p>As intended, this ignores the formatting and returns <code>True</code>. Next, let’s try a more challenging example and see whether the symbolic math parser recognizes that 0.5 is the same as 1/2:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>equality_check<span class="tok-kw">(</span>
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"0.5"</span><span class="tok-kw">)</span>,
+    normalize_text<span class="tok-kw">(r</span><span class="tok-st">"(1)/(2)"</span><span class="tok-kw">)</span>
+<span class="tok-kw">))</span></code></pre>
+<p>This also returns <code>True</code>. Now, let’s try a negative example:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>equality_check<span class="tok-kw">(</span>
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"14/3"</span><span class="tok-kw">)</span>,
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"15/3"</span><span class="tok-kw">)</span>
+<span class="tok-kw">))</span></code></pre>
+<p>This returns <code>False</code>, since the expressions are different.</p>
+<p>So far, so good. Based on these encouraging results, we might conclude that we now have a robust equality checker that we can use to evaluate the LLM on a math benchmark dataset. To make sure it’s ready for prime time, let’s try one more example:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>equality_check<span class="tok-kw">(</span>
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"(14/3, 2/3)"</span><span class="tok-kw">)</span>,
+    normalize_text<span class="tok-kw">(</span><span class="tok-st">"(14/3, 4/6)"</span><span class="tok-kw">)</span>
+<span class="tok-kw">))</span></code></pre>
+<p>In this case, we are comparing two tuples. Since 2/3 and 4/6 are mathematically equivalent, we would expect the result to be <code>True</code>. Instead, the function returns <code>False</code> because it currently handles only simple expressions, not tuples. We will address this limitation in the next section.</p>
+<h2 id="h2-grading-answers"><span class="num">3.7</span>Grading answers</h2>
+<p>Now we’ll build on the previous section’s mathematical equality-checking function to implement a robust grading function that can also handle tuple-like expressions, such as correctly comparing <code>"(14/3,</code> <code>2/3)"</code> and <code>"(14/3,</code> <code>4/6)"</code>.</p>
+<p>First, we’ll implement a Python helper function that splits such tuple-like expressions into individual subparts.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> split_into_parts(text):
+    result = [text]</code></pre><figcaption><span class="lbl">Listing 3.9</span>A helper function to split tuple-like expressions</figcaption></figure>
+<pre><code class="language-python">    <span class="tok-kw">if</span> text:
+        <span class="tok-kw">if</span> (
+            len<span class="tok-kw">(</span>text<span class="tok-kw">)</span> &gt;= <span class="tok-fn">2</span>
+            <span class="tok-kw">and</span> text<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> <span class="tok-kw">in</span> <span class="tok-st">"(["</span> <span class="tok-kw">and</span> text<span class="tok-kw">[</span>-<span class="tok-fn">1</span><span class="tok-kw">]</span> <span class="tok-kw">in</span> <span class="tok-st">")]"</span>
+            <span class="tok-kw">and</span> <span class="tok-st">","</span> <span class="tok-kw">in</span> text<span class="tok-kw">[</span><span class="tok-fn">1</span>:-<span class="tok-fn">1</span><span class="tok-kw">]</span>
+        ):
+            items = [p.strip<span class="tok-kw">()</span> <span class="tok-kw">for</span> p <span class="tok-kw">in</span> text<span class="tok-kw">[</span><span class="tok-fn">1</span>:-<span class="tok-fn">1</span><span class="tok-kw">]</span>.split<span class="tok-kw">(</span><span class="tok-st">","</span><span class="tok-kw">)</span>]
+            <span class="tok-kw">if</span> all<span class="tok-kw">(</span>items<span class="tok-kw">)</span>:
+                result = items
+    <span class="tok-kw">else</span>:
+        result = []
+    <span class="tok-kw">return</span> result</code></pre>
+<p>The preceding <code>split_into_parts</code> function helps us handle answers with multiple components. If the input looks like a tuple or list, such as <code>(a,</code> <code>b)</code> or <code>[a,</code> <code>b]</code>, it splits the content on the commas and returns the individual pieces. (If the string is empty, it simply returns an empty list.) In essence, this function breaks down multipart answers into smaller parts that can be checked one by one.</p>
+<p>Before we implement the grading function, let’s take <code>split_into_parts</code> for a test drive on the tuple-like expression from earlier:</p>
+<pre><code class="language-python">split_into_parts<span class="tok-kw">(</span>normalize_text<span class="tok-kw">(r</span><span class="tok-st">"(14/3, 2/3)"</span><span class="tok-kw">))</span></code></pre>
+<p>This returns <code>['14/3',</code> <code>'2/3']</code>, as desired.</p>
+<p>Now, we can implement the <code>grade_answer</code> function (listing 3.10), which splits tuple-like expressions (if present) into subparts and then uses the <code>equality_check</code> function from the previous section to compare a generated answer to a reference (ground truth) answer.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> grade_answer(pred_text, gt_text):
+    result = <span class="tok-kw">False</span>
+    <span class="tok-kw">if</span> pred_text <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span> <span class="tok-kw">and</span> gt_text <span class="tok-kw">is</span> <span class="tok-kw">not</span> <span class="tok-kw">None</span>:
+        gt_parts = split_into_parts<span class="tok-kw">(</span>
+            normalize_text<span class="tok-kw">(</span>gt_text<span class="tok-kw">)</span>
+        <span class="tok-kw">)</span>
+        pred_parts = split_into_parts<span class="tok-kw">(</span>
+            normalize_text<span class="tok-kw">(</span>pred_text<span class="tok-kw">)</span>
+        <span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> (gt_parts <span class="tok-kw">and</span> pred_parts
+           <span class="tok-kw">and</span> len<span class="tok-kw">(</span>gt_parts<span class="tok-kw">)</span> == len<span class="tok-kw">(</span>pred_parts<span class="tok-kw">)</span>):
+            result = all<span class="tok-kw">(</span>
+                equality_check<span class="tok-kw">(</span>gt, pred<span class="tok-kw">)</span>
+                <span class="tok-kw">for</span> gt, pred <span class="tok-kw">in</span> zip<span class="tok-kw">(</span>gt_parts, pred_parts<span class="tok-kw">)</span>
+            <span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> result</code></pre><figcaption><span class="lbl">Listing 3.10</span>Function to grade predicted answers against the ground truth</figcaption></figure>
+<p>This implementation of the <code>grade_answer</code> function first assumes the prediction is incorrect (<code>False</code>) and continues only if both the prediction and the ground truth are non-empty. It then normalizes each side and splits them into subparts (for example, breaking <code>"(14/3,</code> <code>2/3)"</code> into <code>["14/3",</code> <code>"2/3"]</code>). If the number of subparts matches, it compares them one by one using <code>equality_check</code>. The result is returned as correct (<code>True</code>) only if all pairs match mathematically.</p>
+<p>We can think of the <code>grade_answer</code> function as an advanced version of the <code>equality_ check</code> function from the previous section. It can split tuple-like expressions and normalize the answers before applying the <code>equality_check</code> function.</p>
+<p>On simple expressions, it works similarly to <code>equality_check</code>, returning <code>True</code> if two expressions are mathematically equivalent:</p>
+<pre><code class="language-python">grade_answer<span class="tok-kw">(</span><span class="tok-st">"14/3"</span>, <span class="tok-kw">r</span><span class="tok-st">"\frac{14}{3}"</span><span class="tok-kw">)</span></code></pre>
+<p>In addition, it now also returns <code>True</code> for two mathematically equivalent tuple-like expressions:</p>
+<pre><code class="language-python">grade_answer(r"(14/3, 2/3)", "(14/3, 4/6)")</code></pre>
+<p>To check the <code>grade_answer</code> function more comprehensively, the following listing contains more diverse test cases.</p>
+<figure class="listing"><pre><code class="language-python">tests = [
+        (<span class="tok-st">"check_1"</span>, <span class="tok-st">"3/4"</span>, <span class="tok-kw">r</span><span class="tok-st">"\frac{3}{4}"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_2"</span>, <span class="tok-st">"(3)/(4)"</span>, <span class="tok-kw">r</span><span class="tok-st">"3/4"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_3"</span>, <span class="tok-kw">r</span><span class="tok-st">"\frac{\sqrt{8}}{2}"</span>, <span class="tok-st">"sqrt(2)"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_4"</span>, <span class="tok-kw">r</span><span class="tok-st">"\(</span> <span class="tok-st">\frac{1}{2}</span> <span class="tok-st">+</span> <span class="tok-st">\frac{1}{6}</span> <span class="tok-st">\)"</span>, <span class="tok-st">"2/3"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_5"</span>, <span class="tok-st">"(1, 2)"</span>, <span class="tok-kw">r</span><span class="tok-st">"(1,2)"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_6"</span>, <span class="tok-st">"(2, 1)"</span>, <span class="tok-st">"(1, 2)"</span>, <span class="tok-kw">False</span>),
+        (<span class="tok-st">"check_7"</span>, <span class="tok-st">"(1, 2, 3)"</span>, <span class="tok-st">"(1, 2)"</span>, <span class="tok-kw">False</span>),
+        (<span class="tok-st">"check_8"</span>, <span class="tok-st">"0.5"</span>, <span class="tok-st">"1/2"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_9"</span>, <span class="tok-st">"0.3333333333"</span>, <span class="tok-st">"1/3"</span>, <span class="tok-kw">False</span>),
+        (<span class="tok-st">"check_10"</span>, <span class="tok-st">"1,234/2"</span>, <span class="tok-st">"617"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_11"</span>, <span class="tok-kw">r</span><span class="tok-st">"\text{2/3}"</span>, <span class="tok-st">"2/3"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_12"</span>, <span class="tok-st">"50%"</span>, <span class="tok-st">"1/2"</span>, <span class="tok-kw">False</span>),
+        (<span class="tok-st">"check_13"</span>, <span class="tok-kw">r</span><span class="tok-st">"2\cdot 3/4"</span>, <span class="tok-st">"3/2"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_14"</span>, <span class="tok-kw">r</span><span class="tok-st">"90^\circ"</span>, <span class="tok-st">"90"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_15"</span>, <span class="tok-kw">r</span><span class="tok-st">"\left(\frac{3}{4}\right)"</span>, <span class="tok-st">"3/4"</span>, <span class="tok-kw">True</span>),
+        (<span class="tok-st">"check_16"</span>, <span class="tok-kw">r</span><span class="tok-st">"2²"</span>, <span class="tok-st">"2**2"</span>, <span class="tok-kw">True</span>),
+    ]</code></pre><figcaption><span class="lbl">Listing 3.11</span>Test cases and demo function to test the grader</figcaption></figure>
+<pre><code class="language-python"><span class="tok-kw">def</span> run_demos_table(tests):
+    header = (<span class="tok-st">"Test"</span>, <span class="tok-st">"Expect"</span>, <span class="tok-st">"Got"</span>, <span class="tok-st">"Status"</span>)
+    rows = []
+    <span class="tok-kw">for</span> name, pred, gtruth, expect <span class="tok-kw">in</span> tests:
+        got = grade_answer<span class="tok-kw">(</span>pred, gtruth<span class="tok-kw">)</span>
+        status = <span class="tok-st">"PASS"</span> <span class="tok-kw">if</span> got == expect <span class="tok-kw">else</span> <span class="tok-st">"FAIL"</span>
+        rows.append<span class="tok-kw">(</span>(name, str<span class="tok-kw">(</span>expect<span class="tok-kw">)</span>, str<span class="tok-kw">(</span>got<span class="tok-kw">)</span>, status)<span class="tok-kw">)</span>
+    data = [header] + rows
+    col_widths = [
+        max<span class="tok-kw">(</span>len<span class="tok-kw">(</span>row<span class="tok-kw">[</span>i<span class="tok-kw">])</span> <span class="tok-kw">for</span> row <span class="tok-kw">in</span> data<span class="tok-kw">)</span>
+        <span class="tok-kw">for</span> i <span class="tok-kw">in</span> range<span class="tok-kw">(</span>len<span class="tok-kw">(</span>header<span class="tok-kw">))</span>
+    ]</code></pre>
+<pre><code class="language-python">    <span class="tok-kw">for</span> row <span class="tok-kw">in</span> data:
+        line = <span class="tok-st">" | "</span>.join<span class="tok-kw">(</span>
+            row<span class="tok-kw">[</span>i<span class="tok-kw">]</span>.ljust<span class="tok-kw">(</span>col_widths<span class="tok-kw">[</span>i<span class="tok-kw">])</span>
+            <span class="tok-kw">for</span> i <span class="tok-kw">in</span> range<span class="tok-kw">(</span>len<span class="tok-kw">(</span>header<span class="tok-kw">))</span>
+        <span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span>line<span class="tok-kw">)</span>
+    passed = sum<span class="tok-kw">(</span>r<span class="tok-kw">[</span><span class="tok-fn">3</span><span class="tok-kw">]</span> == <span class="tok-st">"PASS"</span> <span class="tok-kw">for</span> r <span class="tok-kw">in</span> rows<span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n<span class="tok-st">Passed </span>{passed}<span class="tok-st">/</span>{len<span class="tok-kw">(</span>rows<span class="tok-kw">)</span>}<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<p>The code in listing 3.11 is a simple test suite that uses a selection of <code>tests</code> to check whether the <code>grade_answer</code> function works as intended. The <code>tests</code> list contains tuples covering fractions, LaTeX notation, tuple inputs, decimals, percentages, and other tricky formats. The <code>run_demos_table</code> function then runs each test by calling <code>grade_ answer</code>, collects the outcomes, and organizes the results into a formatted table.</p>
+<p>Calling the <code>run_demos_table(tests)</code> function in listing 3.11 prints the following table:</p>
+<pre><code class="language-python">Test | Expect | Got | Status
+check_1 | True | True | PASS
+check_2 | True | True | PASS
+check_3 | True | True | PASS
+check_4 | True | True | PASS
+check_5 | True | True | PASS
+check_6 | False | False | PASS
+check_7 | False | False | PASS
+check_8 | True | True | PASS
+check_9 | False | False | PASS
+check_10 | True | True | PASS
+check_11 | True | True | PASS
+check_12 | False | False | PASS
+check_13 | True | True | PASS
+check_14 | True | True | PASS
+check_15 | True | True | PASS
+check_16 | True | True | PASS
+Passed 16/16</code></pre>
+<p>As you can see from the <code>PASS</code> results, the <code>grade_answer</code> function is relatively robust and can handle a variety of differently formatted expressions.</p>
+<h3 id="h3-exercise-3-1-adding-more-test-cases">Exercise 3.1: Adding more test cases</h3>
+<div class="plainbox">Try to think of additional test cases, ideally, challenging ones, and add them to the <code>run_demos_table()</code> function. Can you find cases where the check fails incorrectly?</div>
+<p>With <code>grade_answer</code> implemented, we now have the building blocks to evaluate the LLM. In the next section, we’ll load a math dataset on which to evaluate it.</p>
+<h2 id="h2-loading-the-evaluation-dataset"><span class="num">3.8</span>Loading the evaluation dataset</h2>
+<p>As you have seen so far in this chapter, implementing a robust verification pipeline can be tedious. Fortunately, we now have all the pieces in place, from answer extraction to grading, and we’re ready to evaluate the LLM on a benchmark dataset. As shown in figure 3.9, we’ll use the MATH-500 dataset (<a href="https://huggingface.co/datasets/HuggingFaceH4/MATH-500">https://huggingface.co/datasets/HuggingFaceH4/MATH-500</a>), a widely used benchmark for reasoning models. It is a curated collection of 500 problems sampled from the original MATH dataset.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.9.webp" alt="Figure 3.9Loading the evaluation dataset. We completed steps 2-6 (generate, extract, normalize, verify, and grade answer" loading="lazy" decoding="async" width="1142" height="807"><figcaption><span class="lbl">Figure 3.9</span>Loading the evaluation dataset. We completed steps 2-6 (generate, extract, normalize, verify, and grade answers) in the previous sections; the two remaining steps are to load the full dataset (step 7) and apply the same procedure across all the problems to evaluate the model (step 8).</figcaption></figure>
+<p>Using MATH-500 is a practical choice for three reasons. First, MATH-500 is large enough to be meaningful but still small enough to keep repeated evaluations throughout the book manageable, whereas running the full MATH dataset each time would be much slower. Second, in later chapters we’ll use a non-overlapping training subset derived from the original MATH dataset, so keeping MATH-500 as a held-out evaluation set gives us a clean reference point. Third, MATH-500 is a common benchmark dataset in the reasoning-model literature, which makes the results in this book easier to compare with prior work. I also prefer MATH-500 over simpler datasets such as GSM8K because it is more challenging for modern reasoning models and it better matches the kind of multistep symbolic verification pipeline we are building in this chapter.</p>
+<p>We’ll load the MATH-500 dataset using the following code.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> json
+<span class="tok-kw">import</span> requests
+<span class="tok-kw">def</span> load_math500_test(local_path=<span class="tok-st">"math500_test.json"</span>, save_copy=<span class="tok-kw">True</span>):
+    local_path = Path<span class="tok-kw">(</span>local_path<span class="tok-kw">)</span>
+    url = (
+        <span class="tok-st">"https://raw.githubusercontent.com/rasbt/reasoning-from-scratch/"</span>
+        <span class="tok-st">"main/ch03/01_main-chapter-code/math500_test.json"</span>
+    )
+    <span class="tok-kw">if</span> local_path.exists<span class="tok-kw">()</span>:
+        <span class="tok-kw">with</span> local_path.open<span class="tok-kw">(</span><span class="tok-st">"r"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+            data = json.load<span class="tok-kw">(</span>f<span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        r = requests.get<span class="tok-kw">(</span>url, timeout=<span class="tok-fn">30</span><span class="tok-kw">)</span>
+        r.raise_for_status<span class="tok-kw">()</span>
+        data = r.json<span class="tok-kw">()</span>
+        <span class="tok-kw">if</span> save_copy: <span class="tok-cm"># Saves a local copy</span>
+            <span class="tok-kw">with</span> local_path.open<span class="tok-kw">(</span><span class="tok-st">"w"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+                json.dump<span class="tok-kw">(</span>data, f, indent=<span class="tok-fn">2</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> data
+math_data = load_math500_test<span class="tok-kw">()</span>
+print<span class="tok-kw">(</span><span class="tok-st">"Number of entries:"</span>, len<span class="tok-kw">(</span>math_data<span class="tok-kw">))</span></code></pre><figcaption><span class="lbl">Listing 3.12</span>Loading the MATH-500 dataset</figcaption></figure>
+<p>This prints the following result:</p>
+<pre><code class="language-python">Number of entries: 500</code></pre>
+<h3 id="h3-loading-the-dataset-from-hugging-face-model-hub">Loading the dataset from Hugging Face Model Hub</h3>
+<div class="plainbox">The MATH-500 dataset split was originally proposed in the PRM800K repository (https://github.com/openai/prm800k/tree/main?tab=readme-ov-file#math-splits), </div>
+<div class="plainbox">and it is also available on the Hugging Face Hub (https://huggingface.co/datasets/HuggingFaceH4/MATH-500). The code we use in this chapter loads a copy from the code repository so you can ensure reproducibility if the external sources change. If you prefer to download the dataset directly from Hugging Face, you can use the following optional code. Note that this requires the <code>datasets</code> library, which can be </div>
+<pre><code class="language-python">installed via pip install datasets or uv add datasets:
+<span class="tok-kw">from</span> datasets <span class="tok-kw">import</span> load_dataset
+dset = load_dataset<span class="tok-kw">(</span><span class="tok-st">"HuggingFaceH4/MATH-500"</span>, split=<span class="tok-st">"test"</span><span class="tok-kw">)</span></code></pre>
+<p>Before we implement the model evaluation pipeline in the next section, let’s take a closer look at the structure of the dataset by printing its first entry (we’ll use the built-in <code>pprint</code> library for nicer formatting):</p>
+<pre><code class="language-python"><span class="tok-kw">from</span> pprint <span class="tok-kw">import</span> pprint
+pprint<span class="tok-kw">(</span>math_data<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">])</span></code></pre>
+<p>This produces the following output:</p>
+<pre><code class="language-javascript">{<span class="tok-st">'answer'</span>: <span class="tok-st">'</span>\\<span class="tok-st">left( 3, </span>\\<span class="tok-st">frac{</span>\\<span class="tok-st">pi}{2} </span>\\<span class="tok-st">right)'</span>,
+ <span class="tok-st">'level'</span>: <span class="tok-fn">2</span>,
+ <span class="tok-st">'problem'</span>: <span class="tok-st">'Convert the point $(0,3)$ in rectangular coordinates to polar '</span>
+            <span class="tok-st">'coordinates. Enter your answer in the form $(r,</span>\\<span class="tok-st">theta),$ where '</span>
+            <span class="tok-st">'$r &gt; 0$ and $0 </span>\\<span class="tok-st">le </span>\\<span class="tok-st">theta &lt; 2 </span>\\<span class="tok-st">pi.$'</span>,
+ <span class="tok-st">'solution'</span>: <span class="tok-st">'We have that $r = </span>\\<span class="tok-st">sqrt{0^2 + 3^2} = 3.$ Also, if we draw the '</span>
+             <span class="tok-st">'line connecting the origin and $(0,3),$ this line makes an</span>
+<span class="tok-st">angle '</span>
+             <span class="tok-st">'of $</span>\\<span class="tok-st">frac{</span>\\<span class="tok-st">pi}{2}$ with the positive $x$-axis.</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'[asy]</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'unitsize(0.8 cm);</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'draw((-0.5,0)--(3.5,0));</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'draw((0,-0.5)--(0,3.5));</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'draw(arc((0,0),3,0,90),red,Arrow(6));</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'dot((0,3), red);</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'label("$(0,3)$", (0,3), W);</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'dot((3,0), red);</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'[/asy]</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'</span>\n<span class="tok-st">'</span>
+             <span class="tok-st">'Therefore, the polar coordinates are $</span>\\<span class="tok-st">boxed{</span>\\<span class="tok-st">left( 3, '</span>
+             <span class="tok-st">'</span>\\<span class="tok-st">frac{</span>\\<span class="tok-st">pi}{2} </span>\\<span class="tok-st">right)}.$'</span>,
+ <span class="tok-st">'subject'</span>: <span class="tok-st">'Precalculus'</span>,
+ <span class="tok-st">'unique_id'</span>: <span class="tok-st">'test/precalculus/807.json'</span>}</code></pre>
+<p>As you can see, the dataset entry is formatted as a Python dictionary with keys and values, sorted in alphabetical order. These are the relevant keys:</p>
+<ul><li><code>problem</code>: The math question or problem for the LLM to solve</li></ul>
+<ul><li><code>answer</code>: The correct (ground truth) answer we want to compare the LLM answer against</li></ul>
+<ul><li><code>solution</code>: A worked-out, step-by-step explanation of the problem (not used in this chapter, but useful for training or analysis)</li></ul>
+<p>Now that we have a pretrained LLM, evaluation functions, and a benchmark dataset to work with, we can evaluate the model.</p>
+<h2 id="h2-evaluating-the-model"><span class="num">3.9</span>Evaluating the model</h2>
+<p>In this section, we’ll put the LLM text generation and evaluation tools from steps 2–6 in figure 3.10 into practice and apply them to the MATH-500 dataset (step 8), which we loaded in the previous section. This full pipeline will be important in future chapters because it will be the main way we’ll measure progress when we compare prompting methods and training-based improvements.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.10.webp" alt="Figure 3.10The complete evaluation pipeline for the MATH-500 dataset. After loading the dataset (step 7), steps 2–6 are " loading="lazy" decoding="async" width="1143" height="817"><figcaption><span class="lbl">Figure 3.10</span>The complete evaluation pipeline for the MATH-500 dataset. After loading the dataset (step 7), steps 2–6 are applied systematically across all problems to obtain the final model evaluation (step 8).</figcaption></figure>
+<p>As you may recall from section 3.4, our answer-checking pipeline expects the model to return the answer in boxed form, which is a common convention when evaluating reasoning models on math problems. To increase the likelihood that the model adheres to this format, we can format the prompt as follows.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> render_prompt(prompt):
+    template = (
+        <span class="tok-st">"You are a helpful math assistant.</span>\n<span class="tok-st">"</span>
+        <span class="tok-st">"Answer the question and write the final result on a new line as:</span>\n<span class="tok-st">"</span>
+        <span class="tok-st">"</span>\\<span class="tok-st">boxed</span>{ANSWER}\n\n<span class="tok-st">"</span>
+        <span class="tok-kw">f</span><span class="tok-st">"Question:</span>\n{prompt}\n\n<span class="tok-st">Answer:"</span>
+    )
+    <span class="tok-kw">return</span> template</code></pre><figcaption><span class="lbl">Listing 3.13</span>Function to render a prompt template for math evaluation</figcaption></figure>
+<p>Let’s now apply this prompt template to the example prompt introduced in section 3.2 and shown again here:</p>
+<pre><code class="language-python">prompt = (
+    <span class="tok-kw">r</span><span class="tok-st">"If $a+b=3$ and $ab=\tfrac{13}{6}$, "</span>
+    <span class="tok-kw">r</span><span class="tok-st">"what is the value of $a^2+b^2$?"</span>
+)
+prompt_fmt = render_prompt<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>prompt_fmt<span class="tok-kw">)</span></code></pre>
+<p>The formatted prompt is now as follows:</p>
+<pre><code class="language-javascript">You are a helpful math assistant.
+Answer the question and write the final result on a new line as:
+\boxed{ANSWER}
+Question:
+If $a+b=3$ and $ab=\tfrac{13}{6}$, what is the value of $a^2+b^2$?
+Answer:</code></pre>
+<p>Next, we’ll pass the prompt to the text generation wrapper function we defined in listing 3.3 to recap the text generation process before we construct the model evaluation function:</p>
+<pre><code class="language-python">generated_text = generate_text_stream_concat<span class="tok-kw">(</span>
+    model, tokenizer, prompt_fmt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    verbose=<span class="tok-kw">True</span>
+<span class="tok-kw">)</span></code></pre>
+<p>Using this prompt example, the model responds with a relatively brief answer:<code>"\boxed{10}"</code>. (Note that the generated response may differ depending on whether you run the code on a CPU, CUDA, or MPS device.)</p>
+<p>While brevity can speed up generation by reducing the number of tokens, the response is incorrect. In section 3.3, by contrast, without a prompt template, the model produced a longer response, which led to the correct answer, 14/3.</p>
+<p>Whether the prompt template is well suited to a given model and task needs to be determined on a larger set of examples, such as the MATH-500 dataset, before we can draw any conclusions.</p>
+<h3 id="h3-prompt-template-choices">Prompt template choices</h3>
+<div class="plainbox">The prompt template in listing 3.13 is used here to show how you can implement a model evaluation pipeline with answers that are automatically checked for correctness. The chosen template encourages short outputs, which will let you work through this chapter efficiently on a first read. Afterward, I recommend revisiting the chapter’s examples with alternative settings to optimize accuracy on the official Qwen3 reasoning model variant used here as a reference model. As it turns out, using no prompt template boosts the base model’s performance by 50%, but it reduces the reasoning model’s accuracy by 40%. Additionally, we can experiment with alternative prompt templates. For instance, the standard prompt commonly used for the MATH-500 benchmark is a variant of listing 3.13 that swaps “Question:” for “Problem:”. This seemingly minor change improves the base model’s accuracy by approximately 20%, likely because it better matches the memorized training data (assuming the MATH-500 test set was included in the training corpus). While the base model benefits from this change, the reasoning model variant’s accuracy drops by 30%. Earlier, I mentioned that answer extraction is a simple, mechanical task that can be solved with deterministic code rather than by employing another LLM for answer extraction. Based on the change in accuracy across different prompting templates, it looks like our extraction method may not be reliable. This is not necessarily the case. Also, it’s not necessarily the case that the LLM generates misformatted answers. It may simply be incorrect, and switching to another LLM for extraction would not solve that. Smaller base models are often quite sensitive to prompt phrasing. In the next chapter, you’ll see that this becomes even more apparent once we introduce additional prompt variations.</div>
+<p>Before we implement the final model evaluation function, let’s test our model evaluation pipeline from end to end on a smaller example using the following demo function.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> mini_eval_demo(model, tokenizer, device):
+    ex = {
+        <span class="tok-st">"problem"</span>: <span class="tok-st">"Compute 1/2 + 1/6."</span>,
+        <span class="tok-st">"answer"</span>: <span class="tok-st">"2/3"</span>
+    }
+    prompt = render_prompt<span class="tok-kw">(</span>ex<span class="tok-kw">[</span><span class="tok-st">"problem"</span><span class="tok-kw">])</span></code></pre><figcaption><span class="lbl">Listing 3.14</span>Demo function to run the evaluation pipeline</figcaption></figure>
+<pre><code class="language-python">    gen_text = generate_text_stream_concat<span class="tok-kw">(</span>
+        model, tokenizer, prompt, device,
+        max_new_tokens=<span class="tok-fn">64</span>,
+    <span class="tok-kw">)</span>
+    pred_answer = extract_final_candidate<span class="tok-kw">(</span>gen_text<span class="tok-kw">)</span>
+    is_correct = grade_answer<span class="tok-kw">(</span>
+        pred_answer, ex<span class="tok-kw">[</span><span class="tok-st">"answer"</span><span class="tok-kw">]</span>
+    <span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Device: </span>{device}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Prediction: </span>{pred_answer}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Ground truth: </span>{ex<span class="tok-kw">[</span><span class="tok-st">'answer'</span><span class="tok-kw">]</span>}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Correct: </span>{is_correct}<span class="tok-st">"</span><span class="tok-kw">)</span></code></pre>
+<p>This <code>mini_eval_demo</code> function combines all the aspects we have covered so far in this chapter:</p>
+<p>1 Applying a prompt template</p>
+<p>2 Feeding the formatted prompt to the LLM to generate an answer 3 Extracting and normalizing the answer 4 Grading the answer</p>
+<p>The <code>mini_eval_demo</code> function essentially connects the evaluation components into a small function that we can use to test the code before building our final evaluation pipeline for the MATH-500 dataset. The code starts with a toy example (<code>ex</code>), renders the problem into the prompt template (<code>prompt</code>), and streams a response from the model (<code>generate_text_stream_concat</code>). It then parses the model output into a final candidate answer (<code>pred_answer</code>) and grades it against the ground truth with <code>grade_ answer</code>. Lastly, it prints the results for us to evaluate.</p>
+<p>Calling the <code>mini_eval_demo(model,</code> <code>tokenizer,</code> <code>device)</code> function results in the following output:</p>
+<pre><code class="language-python">Device: mps
+Prediction: 1/3
+Ground truth: 2/3
+Correct: False</code></pre>
+<p>You can see that the generated answer (<code>"1/3"</code>) was correctly extracted, but it doesn’t match the correct answer (<code>"2/3"</code>), so the check returns <code>False</code>. (Note that your results may differ depending on whether you run the code on a CPU, CUDA, or MPS device.)</p>
+<p>Now that we have tested our workflow on a simple example, let’s implement it on the MATH-500 dataset.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> time
+<span class="tok-kw">def</span> eta_progress_message(
+    processed,
+    total,
+    start_time,
+    show_eta=<span class="tok-kw">False</span>,
+    label=<span class="tok-st">"Progress"</span>,
+):
+    progress = <span class="tok-kw">f</span><span class="tok-st">"</span>{label}<span class="tok-st">: </span>{processed}<span class="tok-st">/</span>{total}<span class="tok-st">"</span>
+    pad_width = len<span class="tok-kw">(f</span><span class="tok-st">"</span>{label}<span class="tok-st">: </span>{total}<span class="tok-st">/</span>{total}<span class="tok-st"> | ETA: 00h 00m 00s"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> <span class="tok-kw">not</span> show_eta <span class="tok-kw">or</span> processed &lt;= <span class="tok-fn">0</span>:
+        <span class="tok-kw">return</span> progress.ljust<span class="tok-kw">(</span>pad_width<span class="tok-kw">)</span>
+    elapsed = time.time<span class="tok-kw">()</span> - start_time
+    <span class="tok-kw">if</span> elapsed &lt;= <span class="tok-fn">0</span>:
+        <span class="tok-kw">return</span> progress.ljust<span class="tok-kw">(</span>pad_width<span class="tok-kw">)</span>
+    remaining = max<span class="tok-kw">(</span>total - processed, <span class="tok-fn">0</span><span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> processed:
+        avg_time = elapsed / processed
+        eta_seconds = avg_time * remaining
+    <span class="tok-kw">else</span>:
+        eta_seconds = <span class="tok-fn">0</span>
+    eta_seconds = max<span class="tok-kw">(</span>int<span class="tok-kw">(</span>round<span class="tok-kw">(</span>eta_seconds<span class="tok-kw">))</span>, <span class="tok-fn">0</span><span class="tok-kw">)</span>
+    minutes, rem_seconds = divmod<span class="tok-kw">(</span>eta_seconds, <span class="tok-fn">60</span><span class="tok-kw">)</span>
+    hours, minutes = divmod<span class="tok-kw">(</span>minutes, <span class="tok-fn">60</span><span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> hours:
+        eta = <span class="tok-kw">f</span><span class="tok-st">"</span>{hours}<span class="tok-st">h </span>{minutes:02d}<span class="tok-st">m </span>{rem_seconds:02d}<span class="tok-st">s"</span>
+    <span class="tok-kw">elif</span> minutes:
+        eta = <span class="tok-kw">f</span><span class="tok-st">"</span>{minutes:02d}<span class="tok-st">m </span>{rem_seconds:02d}<span class="tok-st">s"</span>
+    <span class="tok-kw">else</span>:
+        eta = <span class="tok-kw">f</span><span class="tok-st">"</span>{rem_seconds:02d}<span class="tok-st">s"</span>
+    message = <span class="tok-kw">f</span><span class="tok-st">"</span>{progress}<span class="tok-st"> | ETA: </span>{eta}<span class="tok-st">"</span>
+    <span class="tok-kw">return</span> message.ljust<span class="tok-kw">(</span>pad_width<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 3.15</span>End-to-end model evaluation pipeline for MATH-500 dataset</figcaption></figure>
+<pre><code class="language-python"><span class="tok-kw">def</span> evaluate_math500_stream(
+    model,
+    tokenizer,
+    device,
+    math_data,
+    out_path=<span class="tok-kw">None</span>,
+    max_new_tokens=<span class="tok-fn">512</span>,
+    verbose=<span class="tok-kw">False</span>,
+):
+    <span class="tok-kw">if</span> out_path <span class="tok-kw">is</span> <span class="tok-kw">None</span>:
+        dev_name = str<span class="tok-kw">(</span>device<span class="tok-kw">)</span>.replace<span class="tok-kw">(</span><span class="tok-st">":"</span>, <span class="tok-st">"-"</span><span class="tok-kw">)</span>
+        out_path = Path<span class="tok-kw">(f</span><span class="tok-st">"math500-</span>{dev_name}<span class="tok-st">.jsonl"</span><span class="tok-kw">)</span>
+    num_examples = len<span class="tok-kw">(</span>math_data<span class="tok-kw">)</span>
+    num_correct = <span class="tok-fn">0</span>
+    start_time = time.time<span class="tok-kw">()</span>
+    <span class="tok-kw">with</span> open<span class="tok-kw">(</span>out_path, <span class="tok-st">"w"</span>, encoding=<span class="tok-st">"utf-8"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+        <span class="tok-kw">for</span> i, row <span class="tok-kw">in</span> enumerate<span class="tok-kw">(</span>math_data, start=<span class="tok-fn">1</span><span class="tok-kw">)</span>:
+            prompt = render_prompt<span class="tok-kw">(</span>row<span class="tok-kw">[</span><span class="tok-st">"problem"</span><span class="tok-kw">])</span>
+            gen_text = generate_text_stream_concat<span class="tok-kw">(</span>
+                model, tokenizer, prompt, device,
+                max_new_tokens=max_new_tokens,
+                verbose=verbose,
+            <span class="tok-kw">)</span>
+            extracted = extract_final_candidate<span class="tok-kw">(</span>
+                gen_text
+            <span class="tok-kw">)</span>
+            is_correct = grade_answer<span class="tok-kw">(</span>
+                extracted, row<span class="tok-kw">[</span><span class="tok-st">"answer"</span><span class="tok-kw">]</span>
+            <span class="tok-kw">)</span>
+            num_correct += int<span class="tok-kw">(</span>is_correct<span class="tok-kw">)</span>
+            record = {
+                <span class="tok-st">"index"</span>: i,
+                <span class="tok-st">"problem"</span>: row<span class="tok-kw">[</span><span class="tok-st">"problem"</span><span class="tok-kw">]</span>,
+                <span class="tok-st">"gtruth_answer"</span>: row<span class="tok-kw">[</span><span class="tok-st">"answer"</span><span class="tok-kw">]</span>,
+                <span class="tok-st">"generated_text"</span>: gen_text,
+                <span class="tok-st">"extracted"</span>: extracted,
+                <span class="tok-st">"correct"</span>: bool<span class="tok-kw">(</span>is_correct<span class="tok-kw">)</span>,
+            }
+            f.write<span class="tok-kw">(</span>json.dumps<span class="tok-kw">(</span>record, ensure_ascii=<span class="tok-kw">False)</span> + <span class="tok-st">"</span>\n<span class="tok-st">"</span><span class="tok-kw">)</span>
+            progress_msg = eta_progress_message<span class="tok-kw">(</span>
+                processed=i,
+                total=num_examples,
+                start_time=start_time,
+                show_eta=<span class="tok-kw">True</span>,
+                label=<span class="tok-st">"MATH-500"</span>,
+            <span class="tok-kw">)</span>
+            print<span class="tok-kw">(</span>progress_msg, end=<span class="tok-st">"</span>\r<span class="tok-st">"</span>, flush=<span class="tok-kw">True)</span>
+            <span class="tok-kw">if</span> verbose:
+                print<span class="tok-kw">(</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"</span>\n\n{<span class="tok-st">'='</span>*<span class="tok-fn">50</span>}\n{progress_msg}\n<span class="tok-st">"</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"</span>{<span class="tok-st">'='</span>*<span class="tok-fn">50</span>}\n<span class="tok-st">Extracted: </span>{extracted}\n<span class="tok-st">"</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"Expected: </span>{row<span class="tok-kw">[</span><span class="tok-st">'answer'</span><span class="tok-kw">]</span>}\n<span class="tok-st">"</span>
+                    <span class="tok-kw">f</span><span class="tok-st">"Correct so far: </span>{num_correct}\n{<span class="tok-st">'-'</span>*<span class="tok-fn">50</span>}<span class="tok-st">"</span>
+                <span class="tok-kw">)</span>
+    seconds_elapsed = time.time<span class="tok-kw">()</span> - start_time
+    acc = num_correct / num_examples <span class="tok-kw">if</span> num_examples <span class="tok-kw">else</span> <span class="tok-fn">0.0</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"</span>\n<span class="tok-st">Accuracy: </span>{acc*<span class="tok-fn">100</span>:.1f}<span class="tok-st">% (</span>{num_correct}<span class="tok-st">/</span>{num_examples}<span class="tok-st">)"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Total time: </span>{seconds_elapsed/<span class="tok-fn">60</span>:.1f}<span class="tok-st"> min"</span><span class="tok-kw">)</span>
+    print<span class="tok-kw">(f</span><span class="tok-st">"Logs written to: </span>{out_path}<span class="tok-st">"</span><span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> num_correct, num_examples, acc</code></pre>
+<p>The <code>evaluate_math500_stream</code> function in listing 3.15 uses the same main steps as the smaller demo function from listing 3.14: for each problem, it renders the prompt, streams a model response, extracts the answer candidate, and grades it against the reference answer.</p>
+<p>In addition to iterating over a dataset with multiple entries, it adds a few extra bells and whistles. For instance, it saves the generated responses to a JSON file in a Python dictionary-like format for record keeping and closer inspection.</p>
+<p>Let’s now run this function on a subset: the first 10 examples of MATH-500. This takes about 0.7 minutes on a Mac Mini with an M4 chip. (Evaluating the reasoning model variant takes about 7 minutes because it generates longer responses.)</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span><span class="tok-st">"Model:"</span>, WHICH_MODEL<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span><span class="tok-st">"Device:"</span>, device<span class="tok-kw">)</span>
+num_correct, num_examples, acc = evaluate_math500_stream<span class="tok-kw">(</span>
+    model, tokenizer, device,
+    math_data=math_data<span class="tok-kw">[</span>:<span class="tok-fn">10</span><span class="tok-kw">]</span>,
+    max_new_tokens=<span class="tok-fn">2048</span>,
+    verbose=<span class="tok-kw">False</span></code></pre>
+<pre><code class="language-python"><span class="tok-kw">)</span></code></pre>
+<p>In the preceding code example, we set <code>max_new_tokens</code> to a generous 2,048 because the reasoning model variant, by design, tends to generate much longer responses, and we don’t want to cut it off prematurely. This leads to much longer evaluation times, and it may appear that generation is stuck. Optionally, you could set <code>verbose=True</code> to see the response being generated live, token by token.</p>
+<p>The result of running <code>evaluate_math500_stream</code> is as follows:</p>
+<pre><code class="language-python">Model: base
+Device: mps
+MATH-500: 10/10 | ETA: 00s
+Accuracy: 30.0% (3/10)
+Total time: 0.4 min</code></pre>
+<p>(As usual, the results may differ depending on whether you execute the code on a CPU, CUDA, or MPS device.)</p>
+<p>As you can see, the model achieves a relatively low accuracy of 30%. We can open the <code>math500_base-mps.jsonl</code> file in a text editor to analyze the results together with the generated response. For instance, the answers have been successfully extracted in all cases, but they are simply wrong, which indicates that the model does not have very strong math-problem-solving capabilities (yet). This is expected because it is merely a base model.</p>
+<h3 id="h3-loading-the-jsonl-file-programmatically">Loading the .jsonl file programmatically</h3>
+<div class="plainbox">The <code>.jsonl</code> file suffix is a convention used for JSON files with one data entry per row. You can view it in your favorite text editor. Optionally, you can load the <code>.jsonl</code> file created during the evaluation in Python using the following code:</div>
+<pre><code class="language-python">dev_name = str<span class="tok-kw">(</span>device<span class="tok-kw">)</span>.replace<span class="tok-kw">(</span><span class="tok-st">":"</span>, <span class="tok-st">"-"</span><span class="tok-kw">)</span>
+local_path = <span class="tok-kw">f</span><span class="tok-st">"math500_</span>{WHICH_MODEL}<span class="tok-st">-</span>{dev_name}<span class="tok-st">.jsonl"</span></code></pre>
+<pre><code class="language-python">results = []
+<span class="tok-kw">with</span> open<span class="tok-kw">(</span>local_path, <span class="tok-st">"r"</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> f:
+    <span class="tok-kw">for</span> line <span class="tok-kw">in</span> f:
+        <span class="tok-kw">if</span> line.strip<span class="tok-kw">()</span>:
+            results.append<span class="tok-kw">(</span>json.loads<span class="tok-kw">(</span>line<span class="tok-kw">))</span></code></pre>
+<p>The reasoning model variant, which you can enable by setting <code>WHICH_MODEL</code> <code>="reasoning"</code> in listing 3.1, performs much better, achieving 90% accuracy on the same</p>
+<p>10-sample subset and 50.8% on the complete 500-sample dataset, as shown in table 3.1.</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table 3.1</span>MATH-500 task accuracy on different devices</caption><thead><tr><th>Mode</th><th>Device</th><th>Accuracy</th><th>MATH-500 size</th></tr></thead><tbody><tr><td>Base</td><td>CPU</td><td>30%</td><td>10</td></tr><tr><td>Base</td><td>CUDA</td><td>30%</td><td>10</td></tr><tr><td>Base</td><td>MPS</td><td>30%</td><td>10</td></tr><tr><td>Reasoning</td><td>CPU</td><td>90%</td><td>10</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>90%</td><td>10</td></tr><tr><td>Reasoning</td><td>MPS</td><td>80%</td><td>10</td></tr><tr><td>Base</td><td>CUDA</td><td>15.3%</td><td>500</td></tr><tr><td>Reasoning</td><td>CUDA</td><td>50.8%</td><td>500</td></tr></tbody></table></div>
+<p>As shown in table 3.1, the reasoning variant, with its longer responses, has drastically improved accuracy, but it also increases compute intensity and answer generation time substantially (from 0.4 minutes for the base model to 7 minutes for the reasoning model on a Mac Mini with an M4 chip on the 10-sample subset, and from 13.3 minutes to 185.4 minutes on an NVIDIA H100 GPU on the 500-sample dataset), which highlights one of the tradeoffs of using reasoning models. Note that these numbers were obtained in PyTorch 2.8 and can differ across PyTorch versions.</p>
+<aside><span class="tag">Tip</span>The book’s code repository contains a bonus script that runs the code in this chapter in batched mode (https://github.com/rasbt/reasoning-from-scratch/blob/main/ch03/02_math500-verifier-scripts/evaluate_ math500_batched.py). This means it processes multiple examples per forward pass to speed up evaluation, but it requires more RAM. Using a batch size of </aside>
+<p>128 to evaluate all 500 samples reduces the running time of the base model from 13.3 minutes to 3.3 minutes on an H100 GPU. Similarly, it reduces the running time of the reasoning model from 185.4 minutes to 14.6 minutes.</p>
+<p>Note that the H100 is used as an example here; the script is compatible with other GPUs as well.</p>
+<h3 id="h3-exercise-3-2-calculating-the-average-response-length">Exercise 3.2: Calculating the average response length</h3>
+<div class="plainbox">Try modifying the code in this chapter to also report the average response length in the <code>evaluate_math500_stream</code> function (listing 3.15). Instead of modifying the function directly, you could also compute the response length from the generated JSON report files.</div>
+<h3 id="h3-exercise-3-3-extending-or-changing-the-evaluation-dataset">Exercise 3.3: Extending or changing the evaluation dataset</h3>
+<div class="plainbox">We chose a subset of only 10 examples for computational efficiency. You can also run the code on larger or different portions of the dataset to see whether the 10-sample subset is representative. Ideally, you could also experiment with your own data. (For reference, evaluating the base model on the complete MATH-500 dataset takes about 13.3 minutes for the base model and 185.4 minutes for the reasoning model on an H100.)</div>
+<h3 id="h3-exercise-3-4-experimenting-with-different-prompt-templates">Exercise 3.4: Experimenting with different prompt templates</h3>
+<div class="plainbox">Models can be sensitive to different prompt templates. Experiment with different prompt templates in listing 3.13 to see how they affect the results. Also, while the Qwen3 team recommends using the base model without an additional chat template, you can enable the <code>apply_chat_template=True</code> setting in the tokenizer (listing 3.1) and observe whether it improves base model performance.</div>
+<p>This concludes our implementation of a verification-based approach for math tasks (figure 3.11). I chose math because it is both natural to implement and widely used in reasoning-specific training, particularly reinforcement learning with verifiable rewards, which we’ll cover in chapter 6. The same concept can be extended to other domains, such as code; we didn’t explore that here because executing code would involve setting up a secure virtual environment.</p>
+<p>Before we move on, it’s worth noting that evaluation also comes in many other flavors. In this chapter, we focused on verification-based accuracy for math problems because it is a popular method and because we will reuse this verifier as part of the reinforcement learning pipeline in chapters 6 and 7. For a broader overview, appendix</p>
+<p>F walks through other common evaluation strategies, such as multiple-choice benchmarks, verifiers, leader boards, and LLM-as-judge setups. It also includes hands-on examples if you want a quick tour of how these methods work in practice.</p>
+<p>Now that we have an evaluation framework in place, the next chapter will focus on improving reasoning capabilities through more advanced inference (text generation) techniques.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-3.11.webp" alt="Figure 3.11A model of the topics covered in this book. This chapter implements a verification-based evaluation pipeline." loading="lazy" decoding="async" width="1143" height="614"><figcaption><span class="lbl">Figure 3.11</span>A model of the topics covered in this book. This chapter implements a verification-based evaluation pipeline. In the next chapter, we improve the reasoning capabilities of the LLM through more advanced inference techniques.</figcaption></figure>
+<h3 id="h3-summary-3">Summary</h3>
+<ul><li>There are four main evaluation methods for LLMs: multiple choice, verifiers, leader boards, and LLM judges.</li></ul>
+<ul><li>Verification-based evaluation methods allow free-form answers and use external tools to check correctness.</li></ul>
+<ul><li>This chapter focuses on verification-based evaluation by building a math verifier that extracts, normalizes, and checks answers with SymPy.</li></ul>
+<ul><li> The verification pipeline involves several core steps, from loading the LLM to running the evaluation on a dataset.</li></ul>
+<ul><li> As part of the verification pipeline, answer extraction uses string parsing to locate boxed content (with fallback mechanisms for missing boxes).</li></ul>
+<ul><li> Another step implements normalization, which standardizes diverse answer formats by stripping LaTeX and converting mathematical notation.</li></ul>
+<ul><li>Finally, the pipeline uses mathematical equivalence checking (via SymPy) to compare expressions symbolically.</li></ul>
+<ul><li>The MATH-500 dataset provides 500 curated math problems for evaluation.</li></ul>
+<ul><li>Prompt templates significantly impact model performance.</li></ul>
+<ul><li>The reasoning model achieves higher accuracy than the base model, but it requires a much longer running time.</li></ul>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

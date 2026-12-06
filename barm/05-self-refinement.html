@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>5. 自我精炼 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="05-self-refinement.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>5. 自我精炼</h1>
+<p class="orig">Inference-time scaling via self-refinement</p>
+<p class="summary">This chapter covers</p>
+<ul><li>Scoring LLM answers with a simple rule-based scorer</li><li>Computing an LLM’s confidence in its answers</li><li>Coding a self-refinement loop where the LLM iteratively improves its answers</li></ul>
+<p>The previous chapter introduced the concept of <em>inference-time scaling </em>(<em>inference scaling </em>for short), which improves the accuracy of model responses without further training. In particular, it focused on <em>self-consistency</em>, where the model generates multiple answers, and the final answer is the most frequent one.</p>
+<p>As outlined in figure 5.1, this chapter will move beyond self-consistency for inference scaling and cover another popular and useful inference-scaling technique, <em>self-refinement</em>. Instead of generating and choosing from multiple answers, self-refinement focuses on iteratively refining a single answer to correct potential mistakes.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.1.webp" alt="Figure 5.1A model of the topics covered in this book. This chapter continues with stage 3 and focuses on inference-time " loading="lazy" decoding="async" width="1141" height="683"><figcaption><span class="lbl">Figure 5.1</span>A model of the topics covered in this book. This chapter continues with stage 3 and focuses on inference-time techniques for improving reasoning without additional training. It introduces self-refinement, where the model iteratively critiques and improves its own answers.</figcaption></figure>
+<h2 id="h2-scoring-and-iteratively-improving-model-responses"><span class="num">5.1</span>Scoring and iteratively improving model responses</h2>
+<p>As you’ve seen, inference scaling trades additional compute for better accuracy. We’ve covered two inference-scaling techniques so far: <em>chain-of-thought prompting</em> and <em>self-consistency</em>.</p>
+<p>Chain-of-thought prompting, the first method illustrated in figure 5.2, modifies the prompt, such as by adding the phrase <code>"Explain</code> <code>step</code> <code>by</code> <code>step."</code>, which can trigger a base model to write longer explanations that can in turn improve answer accuracy. This method is particularly useful for base models that don’t naturally provide reasoning-like explanations. Models trained as reasoning models usually don’t benefit from this type of inference scaling because they already explain their answers.</p>
+<p>Self-consistency, the second method in figure 5.2, lets the model produce several answers in parallel. We then choose the final answer by selecting the most frequent of these candidates.</p>
+<p>Even though self-consistency is quite simple, it often yields large gains in answer accuracy, which is why it has become a common choice in LLM applications where accuracy is a higher priority than latency. Recent examples include DeepSeekMath-V2 and Google’s Gemini 3 Deep Think mode (see appendix A for references). One downside of self-consistency is that selecting the most common answer requires short answers that can be compared.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.2.webp" alt="Figure 5.2The three inference-time methods to improve reasoning covered in this book. The first two methods were covered" loading="lazy" decoding="async" width="1143" height="983"><figcaption><span class="lbl">Figure 5.2</span>The three inference-time methods to improve reasoning covered in this book. The first two methods were covered in the previous chapter. This chapter covers the third method, self-refinement, where the model iteratively improves its own answers.</figcaption></figure>
+<p>In this chapter, we’ll implement a more versatile technique, <em>self-refinement</em>, in which the LLM learns to improve its own answers iteratively (method 3 in figure 5.2). Before we do so, though, we’ll first implement scoring functions to compare and rank different answers, as outlined in figure 5.3.</p>
+<p>After loading the pretrained LLM, as in previous chapters (step 1 in figure 5.3), we’ll implement a simple <em>rule-based scoring</em> function to illustrate the concept of scoring (step 2). Then we’ll go over the concepts of <em>token probabilities</em> (step 3) and <em>token log probabilities</em></p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.3.webp" alt="Figure 5.3We’ll build a simple rule-based score, compute token probabilities and log probabilities, and use these scores" loading="lazy" decoding="async" width="1031" height="394"><figcaption><span class="lbl">Figure 5.3</span>We’ll build a simple rule-based score, compute token probabilities and log probabilities, and use these scores as part of a self-refinement method in which the model iteratively improves its own answers.</figcaption></figure>
+<p>(step 4), which we’ll need to implement the log-probability scoring (logprob scoring) method (step 5) for our self-refinement loop (step 6).</p>
+<p>We will primarily use the logprob scoring function (step 5 in figure 5.3) to track progress within the self-refinement loop. These scoring functions can also be used to break ties in self-consistency or to select the best response instead of relying on a majority vote.</p>
+<p>The overview in figure 5.3, leading up to self-refinement, looks relatively short and straightforward, but the topics of token probability and log probability are somewhat complex. These topics will also be relevant in the next chapter, where we’ll implement reinforcement learning methods to train the LLM. To that end, we’ll spend some time here discussing the concept of log-probability scoring.</p>
+<h2 id="h2-loading-a-pretrained-model-2"><span class="num">5.2</span>Loading a pretrained model</h2>
+<p>As in the previous chapter, we’ll begin by loading the model and tokenizer we’ll use throughout this chapter.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> get_device
+<span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+     load_model_and_tokenizer
+)
+device = get_device<span class="tok-kw">()</span>
+device = torch.device<span class="tok-kw">(</span>"cpu"<span class="tok-kw">)</span>
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model="base",
+    device=device,
+    use_compile=<span class="tok-kw">False</span>
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.1</span>Loading the tokenizer and base model</figcaption></figure>
+<p>The preceding code runs on the CPU by default, to ensure results that are generally more consistent with those shown in this chapter. Small numerical differences can still occur on the CPU, depending on the operating system and machine, but these differences are typically smaller and more predictable than those observed across different accelerator backends.</p>
+<p>Sections 5.4 and 5.5 will use computations involving very small numbers with many digits after the decimal point, and these are more sensitive to device choice and low-level implementation details. This is not a problem in practice, but such mismatches can be confusing on a first read-through. For that reason, I recommend starting with the CPU device and considering MPS or CUDA devices later.</p>
+<p>To ensure that the model is loaded correctly, let’s use it with the temperature and top-<em>p</em> sampling code from the previous chapter on a MATH-500 prompt.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> render_prompt
+<span class="tok-kw">from</span> reasoning_from_scratch.ch04 <span class="tok-kw">import</span> (
+    generate_text_stream_concat_flex,
+    generate_text_top_p_stream_cache
+)
+raw_prompt = (
+    "Half the value of $3x-<span class="tok-fn">9</span>$ <span class="tok-kw">is</span> $x+<span class="tok-fn">37</span>$. "
+    "What <span class="tok-kw">is</span> the value of $x$?"
+)
+prompt = render_prompt<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span>
+prompt_cot = prompt + "\n\nExplain step by step."
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+response_1 = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt_cot, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.9</span>,
+    top_p=<span class="tok-fn">0.9</span>
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.2</span>Generating text with temperature scaling and top-p sampling</figcaption></figure>
+<p>The model produces the following response:</p>
+<pre><code class="language-bash"> The problem states that half the value of 3x−9 is equal to x+37. We need to
+find the value of \(x\).
+### Step 2: Translate the problem into an equation
+...
+### Final Answer</code></pre>
+<pre><code class="language-python">\[
+\boxed{83}
+\]</code></pre>
+<p>Because we are using temperature scaling and top-<em>p</em> sampling, changing the random seed produces a different response:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">3</span><span class="tok-kw">)</span>
+response_2 = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt_cot, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.9</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>This time, the model responds as follows:</p>
+<pre><code class="language-python"> We start with the given equation:
+\[
+\frac{1}{2} \times (3x - 9) = x + 37
+\]
+...</code></pre>
+<pre><code class="language-python">Final Answer:</code></pre>
+<pre><code class="language-python">\[
+\boxed{83}
+\]</code></pre>
+<p>In both cases, the model produces the correct final answer (<code>83</code>). The second response is much shorter, which we can confirm by printing the number of characters or tokens in each response:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>"Response <span class="tok-fn">1</span> characters:", len<span class="tok-kw">(</span>response_1<span class="tok-kw">))</span>
+print<span class="tok-kw">(</span>"Response <span class="tok-fn">1</span> tokens:", len<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>response_1<span class="tok-kw">)))</span>
+print<span class="tok-kw">(</span>"\nResponse 2 characters:", len(response_2))
+print<span class="tok-kw">(</span>"Response <span class="tok-fn">2</span> tokens:", len<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>response_2<span class="tok-kw">)))</span></code></pre>
+<p>This is the result:</p>
+<pre><code class="language-python">Response 1 characters: 1419
+Response 1 tokens: 534
+Response 2 characters: 533
+Response 2 tokens: 231</code></pre>
+<p>A shorter response is not necessarily better. If two responses reach the same correct answer, judging which is better is not straightforward. It often depends on human preferences regarding clarity, usefulness, and the partial correctness of the intermediate steps.</p>
+<p>Scoring the intermediate steps of a response remains an active research area (see appendix A), and methods such as process reward models, which evaluate the reasoning itself, do not always yield better outputs in practice.</p>
+<p>If the qualitative value of two responses is comparable, one thing is certain: shorter responses are cheaper because they require fewer tokens to be generated, and these responses are therefore preferred.</p>
+<h2 id="h2-scoring-llm-responses-with-a-rule-based-score"><span class="num">5.3</span>Scoring LLM responses with a rule-based score</h2>
+<p>In the previous section, the LLM generated two correct responses. In this section, we’ll develop a simple rule-based scoring function to compare them, as illustrated in figure 5.4.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.4.webp" alt="Figure 5.4This section implements a rule-based scorer to rank different answers generated by the pretrained LLM." loading="lazy" decoding="async" width="1041" height="371"><figcaption><span class="lbl">Figure 5.4</span>This section implements a rule-based scorer to rank different answers generated by the pretrained LLM.</figcaption></figure>
+<p>The rule-based scoring function will assign a score to each of two LLM responses (see figure 5.5), which will allow us to rank them and select the better one. Here, “better” refers to format and brevity, not correctness.</p>
+<p>There are several ways to implement a scoring function (scorer) for evaluating responses, as shown in figure 5.5. The scorer can be <em>heuristic</em>, meaning a simple rule-based method. It can also be another LLM that rates the answers, often referred to as <em>LLM-as-a-judge</em> (see appendix F). It can also rely on internal <em>probability scores</em> or <em>likelihoods</em>, which we will explore later in this chapter.</p>
+<p>In this section, we’ll begin with a heuristic, a rule-based scorer, implemented in listing 5.3. We begin with this version not because it is the most sophisticated option, but because it gives us a simple baseline that will make the later probability-based scorers easier to compare and reason about.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.5.webp" alt="Figure 5.5Two generated responses reach the same correct answer but differ in their explanations. A scorer evaluates the" loading="lazy" decoding="async" width="1143" height="873"><figcaption><span class="lbl">Figure 5.5</span>Two generated responses reach the same correct answer but differ in their explanations. A scorer evaluates the responses and assigns a score to each response.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> extract_final_candidate
+<span class="tok-kw">import</span> math
+<span class="tok-kw">def</span> heuristic_score(
+    answer,
+    prompt=<span class="tok-kw">None</span>,
+    brevity_bonus=<span class="tok-fn">500.0</span>,
+    boxed_bonus=<span class="tok-fn">2.0</span>,
+    extract_bonus=<span class="tok-fn">1.0</span>,
+    fulltext_bonus=<span class="tok-fn">0.0</span>,
+):
+    score = <span class="tok-fn">0.0</span>
+    cand = extract_final_candidate<span class="tok-kw">(</span>answer, fallback="none"<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> cand:
+        score += boxed_bonus</code></pre><figcaption><span class="lbl">Listing 5.3</span>A simple rule-based scorer</figcaption></figure>
+<pre><code class="language-python">    <span class="tok-kw">else</span>:
+        cand = extract_final_candidate<span class="tok-kw">(</span>answer, fallback="number_only"<span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> cand:
+            score += extract_bonus
+        <span class="tok-kw">else</span>:
+            cand = extract_final_candidate<span class="tok-kw">(</span>
+                answer, fallback="number_then_full"
+            <span class="tok-kw">)</span>
+            <span class="tok-kw">if</span> cand:
+                score += fulltext_bonus
+    score += <span class="tok-fn">1.5</span> * math.exp<span class="tok-kw">(</span>-len<span class="tok-kw">(</span>answer<span class="tok-kw">)</span> / brevity_bonus<span class="tok-kw">)</span>
+    <span class="tok-kw">return</span> score</code></pre>
+<p>This <code>heuristic_score</code> function assigns a numerical score to an LLM answer based on how cleanly the answer can be extracted and on the answer’s length. For instance, we award a bonus if the answer has a <code>\boxed{}</code> response (<code>boxed_bonus</code>). Otherwise, we give a smaller bonus if it contains at least a number (<code>extract_bonus</code>). The <code>brevity_bonus</code> assigns points based on how short the answer is.</p>
+<p>The absolute values are not very important. What matters more is their relative scale. Here, <code>boxed_bonus=2.0</code> is intentionally larger than <code>extract_bonus=1.0</code> so that a cleanly boxed final answer is preferred over one where we can only extract a number. The brevity term contributes at most 1.5 additional points, so it mainly helps to break ties between answers of similar quality rather than dominating the extraction bonuses. We also keep <code>fulltext_bonus=0.0</code> so that arbitrary long-form answers are not rewarded unless we can extract a clearer final candidate from them.</p>
+<aside><span class="tag">Note</span>We are developing a scorer here, and not using the verifier from chapter 3, because we are assuming we don’t know the true answer to the question. We only use the verifier for evaluation when we’re evaluating the model on an existing test set.</aside>
+<p>The <code>prompt</code> argument is a placeholder that doesn’t serve a purpose in the function, but it will make life easier (and the code simpler) when we develop a self-refinement function with swappable scorer plugins later in the chapter.</p>
+<p>Although<code> brevity_bonus=500.0</code> may appear high, it is used as an exponentially</p>
+<pre><code class="language-python">decaying term via 1.5 * math.exp(-len(answer) / brevity_bonus). The following plot,</code></pre>
+<p>whose results are shown in figure 5.6, illustrates the effect of the <code>brevity_bonus</code> on the score.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> matplotlib.pyplot <span class="tok-kw">as</span> plt
+<span class="tok-kw">def</span> plot_brevity_curve(brevity_bonus, max_len=<span class="tok-fn">2048</span>):
+    lengths = torch.arange<span class="tok-kw">(</span><span class="tok-fn">1</span>, max_len<span class="tok-kw">)</span>
+    scores = <span class="tok-fn">1.5</span> * torch.exp<span class="tok-kw">(</span>-lengths / brevity_bonus<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.4</span>Plotting the brevity penalty curve</figcaption></figure>
+<pre><code class="language-python">    plt.figure<span class="tok-kw">(</span>figsize=(<span class="tok-fn">4</span>, <span class="tok-fn">3</span>)<span class="tok-kw">)</span>
+    plt.plot<span class="tok-kw">(</span>lengths, scores<span class="tok-kw">)</span>
+    plt.xlabel<span class="tok-kw">(</span>"Text length <span class="tok-kw">(</span>number of characters<span class="tok-kw">)</span>"<span class="tok-kw">)</span>
+    plt.ylabel<span class="tok-kw">(</span>"Score contribution"<span class="tok-kw">)</span>
+    plt.tight_layout<span class="tok-kw">()</span>
+    plt.show<span class="tok-kw">()</span>
+plot_brevity_curve<span class="tok-kw">(</span><span class="tok-fn">500</span><span class="tok-kw">)</span></code></pre>
+<p>The score bonus approaches 1.5 for shorter answers, while answers longer than</p>
+<p>1,000 characters receive a bonus of 0.2 or less. A response of a few hundred characters corresponds to a short paragraph or a concise worked solution, whereas 1,000 characters or more usually means a fairly long, multisentence explanation. This term mildly favors compact answers, but it does not force the model to collapse everything into a one-line response.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.6.webp" alt="Figure 5.6A simple rule-based length penalty used by our scorer. Longer explanations receive" loading="lazy" decoding="async" width="502" height="371"><figcaption><span class="lbl">Figure 5.6</span>A simple rule-based length penalty used by our scorer. Longer explanations receive</figcaption></figure>
+<p>For simplicity, the brevity bonus is coma smaller score contribution.</p>
+<p>puted using the number of characters rather than the number of tokens, which avoids passing the <code>tokenizer</code> to the scoring function. Using token counts would also be reasonable and may even be preferable.</p>
+<p>We can now apply the heuristic scorer to the first (longer) response from section 5.2:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>round<span class="tok-kw">(</span>heuristic_score<span class="tok-kw">(</span>response_1<span class="tok-kw">)</span>, <span class="tok-fn">3</span><span class="tok-kw">))</span></code></pre>
+<p>The resulting score is <code>2.088</code>. Next, let’s try the second (shorter) response:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>round<span class="tok-kw">(</span>heuristic_score<span class="tok-kw">(</span>response_2<span class="tok-kw">)</span>, <span class="tok-fn">3</span><span class="tok-kw">))</span></code></pre>
+<p>The computed score is <code>2.517</code>, which means the second (shorter) response would be the preferred answer.</p>
+<p>You’ve now seen the basic idea of scoring methods. Later in the chapter, we’ll develop another scorer and return to the heuristic scorer as part of the self-refinement method.</p>
+<h3 id="h3-exercise-5-1-using-the-heuristic-scorer-as-a-tiebreaker-in-s">Exercise 5.1: Using the heuristic scorer as a tiebreaker in self-consistency</h3>
+<div class="plainbox">Extend the self-consistency implementation (<code>self_consistency_vote</code>) in the previous chapter (listing 4.17) so that it can handle ties among candidate answers. For instance, when two or more answers receive the same number of votes, apply the heuristic scorer (<code>heuristic_score</code>) from this section to the tied candidates, and select the one with the highest score. Tip: You don’t need to modify the <code>self_consistency_vote</code> function </div>
+<div class="plainbox">itself to apply the tiebreaking; instead, apply the tiebreaking to the <code>results</code> dictionary </div>
+<pre><code class="language-python">returned by self_consistency_vote.</code></pre>
+<h3 id="h3-exercise-5-2-using-the-heuristic-scorer-in-a-best-of-n-setup">Exercise 5.2: Using the heuristic scorer in a best-of-N setup</h3>
+<div class="plainbox">Modify the self-consistency implementation so that the final answer is chosen using the heuristic scorer rather than majority voting. Generate N candidate answers for each problem (where N = 2 or higher), score each candidate with the heuristic scorer, and select the one with the highest score as the final prediction. (If we use a scorer instead of majority vote, the method is called best-of-N in the literature, as opposed to self-consistency.) Apply this method to a small subset of MATH-500 and compare the results to both plain best-of-N and the self-consistency tiebreaker from exercise 5.1.</div>
+<p>Note that the scorer includes several parameters chosen by intuition, which is why we refer to it as a heuristic score. To optimize the extraction and brevity reward settings, we could plug this scorer into the self-consistency or best-of-<em>N</em> methods from exercises 5.1 and 5.2 and evaluate which settings yield higher accuracy on a benchmark dataset such as MATH-500.</p>
+<p>As a practical rule of thumb, increase the extraction-related bonuses if the scorer too often prefers answers whose final result is hard to parse. Increase the brevity pressure if the scorer keeps favoring long, rambling answers that do not improve the final result. On the other hand, if the scorer starts preferring overly short but incomplete answers, reduce the brevity penalty or increase the reward for clearly extractable final answers. Thinking about these tradeoffs is often more useful than focusing on the exact numeric values in isolation.</p>
+<h2 id="h2-understanding-token-probability-scores"><span class="num">5.4</span>Understanding token probability scores</h2>
+<p>Let’s now take the first step toward building a scorer based on the model’s own confidence (step 5 in figure 5.7), where confidence is a probability that the model assigns. At each position, the model will distribute the probability mass over the possible next tokens. If the tokens in a proposed answer consistently receive high probability, this suggests that the answer is more compatible with the model’s own internal preferences. Conversely, if the model assigns very low probability to many of the answer tokens, that’s a sign that the model itself does not strongly support that answer.</p>
+<p>In this section, we’ll start by computing the token probability scores for a proposed answer and use them to estimate how likely the model considers that answer to be (step 3 in figure 5.7). This may seem like a detour, but these probability and log-probability concepts will become important again in the next chapter, where they’ll reappear inside the training objective rather than only being an inference-time scoring signal.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.7.webp" alt="Figure 5.7In this section, we’ll move from a simple rule-based scorer to token-level probabilities. These probabilities " loading="lazy" decoding="async" width="1046" height="441"><figcaption><span class="lbl">Figure 5.7</span>In this section, we’ll move from a simple rule-based scorer to token-level probabilities. These probabilities will form the basis for the logprob scoring method that we’ll use later in the self-refinement approach.</figcaption></figure>
+<p>The token probability scores we’ll compute in this section are also known in the literature as <em>next-token probabilities</em>, <em>per-token probabilities</em>, <em>sequence likelihoods</em>, or, more loosely, <em>token-level likelihoods</em>. They represent the probability that the model assigns to each possible next token, expressed as a normalized (softmax) distribution over the vocabulary.</p>
+<aside><span class="tag">Note</span>The term logprob is common shorthand in the AI literature for log probability.</aside>
+<p>Although this discussion of probabilities may sound complicated, it relies on the same mechanism used for text generation that we covered in the previous chapter. For instance, in chapter 4, you saw that the model assigns a logit score to each token in the vocabulary at each stage, and it selects the next token based on these scores. This process, which we discussed in section 4.4, is illustrated again in figure 5.8.</p>
+<p>In the previous chapter, we looked up the vocabulary entry corresponding to the highest score (vocabulary index <code>19846</code>, corresponding to the token <code>"Berlin"</code> in figure 5.8) to get the next generated token. Here, we’ll revisit the logits with a different goal in mind. Instead of generating the next token, we want to use the scores to quantify the model’s confidence in a particular answer. In other words, we are not going to generate anything based on the scores here; we are just inspecting them.</p>
+<p>For example, consider two candidate answers we want to score:</p>
+<pre><code class="language-python">"The capital of Germany is Berlin"
+"The capital of Germany is Bridge"</code></pre>
+<p>Our goal is to quantify how confident the model is in each answer. It is important to keep in mind that model confidence does not automatically imply correctness. A model can assign high probability to an answer simply because it fits the patterns it has learned well, even if the answer is factually wrong. When this happens, we still need additional methods, such as retrieval-augmented generation, external tools such as web search, calculators, or code execution, or comparison-based approaches like self-consistency to detect and correct confidently wrong answers.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.8.webp" alt="Figure 5.8How an LLM selects the next token. The model converts the input text into token IDs, computes a score for ever" loading="lazy" decoding="async" width="1143" height="672"><figcaption><span class="lbl">Figure 5.8</span>How an LLM selects the next token. The model converts the input text into token IDs, computes a score for every vocabulary token, and chooses the token with the highest score. The plot on the right shows the logit values for a subset of the vocabulary, with the token for Berlin having the highest score.</figcaption></figure>
+<p>In figure 5.8, the input text <code>"The capital of Germany is"</code> is fed to the model, and the next token with the highest score (<code>"Berlin"</code>) is selected. Instead of selecting a token, here we’ll compare the scores assigned to two candidate next tokens, <code>"Berlin"</code> and<code>"Bridge"</code>, as shown in figure 5.9. (<code>"Bridge"</code> is used as an alternative because it appears within the vocabulary range shown in figure 5.8.)</p>
+<p>Rather than working with the raw logits shown in figure 5.9, we convert them to probabilities. Probabilities are easier to interpret, they’re comparable across inputs, and they form the basis for the logprob scoring method we’ll use later in the chapter.</p>
+<p>As discussed in chapter 4, applying <code>torch.softmax</code> converts logits into probability values. Figure 5.10 shows the resulting probability distribution. The token probabilities shown in figure 5.10 are computed using <code>torch.softmax</code> as we did in section 4.4.3, as part of the multinomial sampling procedure. The difference here is that we do not sample from the distribution. Instead, we simply look up the probability assigned to specific tokens.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.9.webp" alt="Figure 5.9How we look up the logit scores for specific tokens. After passing the input text through the model, we obtain" loading="lazy" decoding="async" width="1143" height="910"><figcaption><span class="lbl">Figure 5.9</span>How we look up the logit scores for specific tokens. After passing the input text through the model, we obtain a logit value for every vocabulary token. We then convert the candidate tokens we want to score into token IDs and read off their corresponding logit values from the distribution.</figcaption></figure>
+<p>In figure 5.10, only the bar for <code>"Berlin"</code> is visible, with a probability of <code>0.1695</code>. The probabilities for other tokens in the plotted range are near zero. This indicates that the model assigns higher confidence to <code>"Berlin"</code> than to <code>"Bridge"</code> as the next token, given</p>
+<pre><code class="language-python">the input text "The capital of Germany is".</code></pre>
+<aside><span class="tag">Note</span>The bars shown in figure 5.10 do not sum to 1 because the full vocabulary contains 151,000 tokens, and the figure displays only a small slice of the distribution (token indices 19,800–19,900).</aside>
+<p>In practice, we usually want to compare complete answers rather than individual tokens. This extension from single-token to sequence-level scoring is illustrated in figure</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.10.webp" alt="Figure 5.10Next-token scoring. The input text is converted into token IDs and fed to the LLM, which outputs logits for t" loading="lazy" decoding="async" width="1141" height="919"><figcaption><span class="lbl">Figure 5.10</span>Next-token scoring. The input text is converted into token IDs and fed to the LLM, which outputs logits for the next token. After applying a softmax, these logits become probabilities, where tokens like "Berlin" receive a high probability and unlikely alternatives such as "Bridge" receive values near zero.</figcaption></figure>
+<p>5.11, where we compute the probability of each token given its preceding tokens. This is the same procedure as in figure 5.10, except that we repeat it for every token in the sequence.</p>
+<p>During ordinary text generation, the model does this one step at a time as it goes along, selecting the next token. Here, we use the same mechanism in a different way: instead of sampling new tokens, we take a completed candidate answer and score each of its tokens one by one under the model. We then multiply these probabilities to obtain the probability of the full sequence, also called the <em>joint probability</em>.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.11.webp" alt="Figure 5.11Computing token probability scores for a given sequence. For each position, we feed the preceding text into t" loading="lazy" decoding="async" width="1141" height="595"><figcaption><span class="lbl">Figure 5.11</span>Computing token probability scores for a given sequence. For each position, we feed the preceding text into the model and read off the softmax probability of the next token. Multiplying these conditional probabilities yields the joint probability of the full sequence.</figcaption></figure>
+<aside class="detail-link"><span class="tag">补充材料</span>本节的链式法则 <code>P(y_1:T | x) = Π_t P(y_t | y_&lt;t, x)</code> 在 <a href="05a-logprob-math.html"><b>5.5 / 5.6 概率到 logprob 详解 · 二</b></a> 里有完整推导。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-joint-probability-of-a-token-sequence">Joint probability of a token sequence</h3>
+<div class="plainbox">For those comfortable with mathematical notation, the joint probability of a token sequence 𝑥1, 𝑥2, ..., 𝑥𝑇 and model weights W, this is sequence can be written compactly as a product of conditional probabilities. For a Expanded, this becomes This matches exactly what we compute in figure 5.11. At each position, we feed the context into the model, obtain the probability of the next token, and multiply these scores across the sequence.</div>
+<p>Ideally, the probability assigned to the sequence <code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is</code> <code>Berlin" should be much higher than that of the nonsensical answer </code><code>"The</code> <code>capital</code> <code>of</code> <code>Germany is</code> <code>Bridge"</code>. Because the joint probability is obtained by multiplying many small values, the resulting probabilities for both sequences in figure 5.11 are close to zero. We address this issue in the next section.</p>
+<p>The two answers in this example are nearly identical, differing only in the final token (<code>"Berlin"</code> versus <code>"Bridge"</code>). The same method can also be applied to sequences that differ more substantially, such as the answers generated in section 5.2 for the MATH-500</p>
+<pre><code class="language-python">prompt (“Half the value of $3x-9$ is $x+37$. What is the value of $x$?").</code></pre>
+<h3 id="h3-how-this-probability-scoring-differs-from-greedy-sampling-an">How this probability scoring differs from greedy sampling and temperature-plus-top-p sampling</h3>
+<div class="plainbox">When we compute token probability scores, we are not generating text. The full sequence already exists, and we are simply querying the model for the probability of each next token, given the fixed context as input. Nothing about these probabilities influences later inputs. It is a retrospective scoring procedure, not a generation step. Generation methods like the <code>generate_text_stream_cache</code> function (greedy sampling) and the <code>generate_text_top_p_stream_cache</code> function that we coded in chapter 4 behave very differently. Greedy sampling always selects the most likely next token, while temperature sampling and top-p sampling draw from a reshaped probability distribution. These procedures modify the distribution at each step and then commit to a single token, which becomes the input for the next position. None of these sampling strategies, including greedy sampling, is guaranteed to produce the sequence with the highest overall probability under the model. A token that looks suboptimal at one step can lead to a future step where the following tokens are much more likely. On the other hand, a locally optimal choice may steer the model toward low-probability sequences later. Even if we did find the globally highest-probability sequence under the model, that still would not guarantee that it is the correct answer or the most useful answer for the user. It would only mean that it is the sequence the model prefers most under its learned distribution. Temperature and top-p sampling add even more variability by flattening or truncating the distribution before drawing samples, which may further disconnect the generated text from the globally most likely sequence. By scoring an existing answer, we avoid all these complications. We do not run a sampling algorithm, and the model does not choose any tokens. We only evaluate how probable the given sequence would have been, if it had already been written.</div>
+<p>We’ve looked at the conceptual explanations, so now let’s see the token probability calculation in action.</p>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> calc_next_token_probas(model, tokenizer, prompt, device, show=<span class="tok-kw">True</span>):
+    token_ids = torch.tensor<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>, device=device<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.5</span>Calculating next-token probabilities</figcaption></figure>
+<pre><code class="language-python">    logits = model<span class="tok-kw">(</span>token_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    all_probas = torch.softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    t_idx = torch.arange<span class="tok-kw">(</span><span class="tok-fn">0</span>, token_ids.shape<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> - <span class="tok-fn">1</span>, device=device<span class="tok-kw">)</span>
+    next_ids = token_ids<span class="tok-kw">[</span><span class="tok-fn">1</span>:<span class="tok-kw">]</span>
+    next_token_probas = all_probas<span class="tok-kw">[</span>t_idx, next_ids<span class="tok-kw">]</span>
+    prod_next_token_probas = torch.prod<span class="tok-kw">(</span>next_token_probas<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> show:
+        print<span class="tok-kw">(</span>"Next-token probabilities:", next_token_probas<span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span>"Joint probability:", prod_next_token_probas<span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        <span class="tok-kw">return</span> next_token_probas, prod_next_token_probas</code></pre>
+<p>As you can see, the <code>calc_next_token_probas</code> function, which computes the next-token probabilities (illustrated in figure 5.11), is relatively short and appears simple at first glance. But a lot is happening in this function to carry out the computation. Figure 5.12 illustrates this with a simpler input text example and a tiny five-word vocabulary.</p>
+<p>The <code>calc_next_token_probas</code> function, illustrated in figure 5.12, computes next-token probabilities in a few steps. First, it computes the logits in the same way as the text-generation functions introduced earlier (for example, the <code>out = model(token_ids)</code> line in <code>generate_text_basic</code> from section 2.7).</p>
+<p>The resulting logits (step 2 in figure 5.12) have shape <code>[sequence_length, vocab_ size]</code> and are then converted into normalized probability distributions using <code>torch.softmax</code> (step 3), so that the probabilities at each position sum to 1.</p>
+<p>To extract the probability assigned to the actual next token at each position, we construct an index tensor <code>t_idx</code> for the positions we want to score and another tensor, <code>next_ids</code>, containing the corresponding target tokens. For example, if the input text is<code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is</code> <code>Berlin"</code>, then <code>t_idx</code> refers to the positions corresponding to<code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is"</code>, and <code>next_ids</code> contains the tokens shifted by one position:</p>
+<pre><code class="language-python">"capital of Germany is Berlin".</code></pre>
+<p>These target tokens are simply the input tokens shifted by one position because an LLM is trained to predict the next token in a sequence. For example, given the input<code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is</code> <code>Berlin"</code>, the model is asked at position 2 (the token for<code>"capital"</code>) to predict position 3 (the token for <code>"of"</code>). Using <code>all_probas[t_idx,</code> <code>next_ ids]</code> (steps 4 and 5) retrieves exactly these probability values for each position in the sequence.</p>
+<p>Finally, the function uses <code>torch.prod</code> to compute the sequence likelihood as the product of the per-token probabilities (step 6).</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.12.webp" alt="Figure 5.12Extracting next-token probabilities. After converting the input text into token IDs, the model computes logit" loading="lazy" decoding="async" width="1139" height="930"><figcaption><span class="lbl">Figure 5.12</span>Extracting next-token probabilities. After converting the input text into token IDs, the model computes logits that are transformed into probabilities with a softmax function. Using index tensors for positions and true next tokens, we then get the model’s computed probability for each next token.</figcaption></figure>
+<p>Let’s see this function in action:</p>
+<pre><code class="language-python">torch.set_printoptions<span class="tok-kw">(</span>precision=<span class="tok-fn">4</span>, sci_mode=<span class="tok-kw">True)</span>
+calc_next_token_probas<span class="tok-kw">(</span>
+        model, tokenizer, device=device,
+        prompt="The capital of Germany <span class="tok-kw">is</span> Berlin"
+    <span class="tok-kw">)</span></code></pre>
+<p>This is the resulting output:</p>
+<pre><code class="language-python">Next-token probabilities: tensor([6.1512e-05, 4.6484e-01,
+1.6724e-02, 7.3828e-01, 1.6895e-01], dtype=torch.bfloat16)
+Joint probability: tensor(5.9372e-08, dtype=torch.bfloat16)</code></pre>
+<p>Let’s try another text:</p>
+<pre><code class="language-python">calc_next_token_probas<span class="tok-kw">(</span>
+        model, tokenizer, device=device,
+        prompt="The capital of Germany <span class="tok-kw">is</span> Bridge"
+    <span class="tok-kw">)</span></code></pre>
+<p>This results in the following output:</p>
+<pre><code class="language-python">Next-token probabilities: tensor([6.1512e-05, 4.6484e-01, 1.6724e-02,
+7.3828e-01, 2.9802e-07], dtype=torch.bfloat16)
+Joint probability: tensor(1.0481e-13, dtype=torch.bfloat16)</code></pre>
+<p>Analyzing these results, the first response (ending in <code>"Berlin"</code>) had a joint probability (sequence likelihood) of <code>5.9372e-08</code>, which is larger than the joint probability of the second response, <code>1.0481e-13</code>. (In decimal form, <code>5.9372e-08</code> is <code>0.000000059372</code> and</p>
+<pre><code class="language-python">1.0481e-13 is 0.00000000000010481.)</code></pre>
+<p>These results make sense because the <code>"Berlin"</code> answer receives a higher sequence likelihood than the <code>"Bridge"</code> answer. Both values are extremely small because multiplying many probabilities less than one quickly produces numbers that approach zero. This makes raw likelihoods difficult to work with in practice, especially for longer sequences where underflow becomes a problem.</p>
+<aside><span class="tag">Note</span>These scores reflect the model’s internal likelihood, not a calibrated probability of correctness. In other words, they tell us how strongly the model prefers one answer over another under its own distribution, not whether the answer is actually true, correct, or useful. A high score means the answer fits the model’s learned patterns well, not that it is guaranteed to be right.</aside>
+<p>In the next section, we’ll modify this calculation with log probabilities, which will let us avoid these numerical issues and give us a more stable way to score entire sequences.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>「概率 vs 似然」以及为什么 <code>next_token_probas</code> 是概率而不是似然，在 <a href="05a-logprob-math.html"><b>5.5 / 5.6 概率到 logprob 详解 · 1</b></a> 里有完整讨论。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-probabilities-vs-likelihoods">Probabilities vs. likelihoods</h3>
+<div class="plainbox">You may have noticed that we’ve used both the terms “probability” and “likelihood.” Is there a difference? In statistics, probabilities describe how likely an event is before we observe any data, and they must sum to one across all possible outcomes. Likelihoods, in contrast, measure how well a specific model explains observed data, and they are viewed as a function of the model’s weights or parameters, not the data. In short, probabilities predict data given a model, while likelihoods evaluate models given data. (For a more detailed example, see my article on probabilities versus likelihoods: “What is the difference between likelihood and probability?” at https://sebastianraschka.com/faq/docs/probability-vs-likelihood.html.) In LLMs, the next-token probability is technically a probability, not a likelihood, because it comes from a normalized distribution over all possible next tokens that sums to one. In other words, the values in <code>next_token_probas</code> are probabilities, not </div>
+<div class="plainbox">likelihoods. They come directly from the model’s softmax over the vocabulary for each position, which is a normalized probability distribution. The product, computed as the joint probability (<code>torch.prod(next_token_probas)</code>), is the model-assigned probability of the sequence. This quantity is often referred to as the sequence likelihood (especially when viewed as a function of the model parameters).</div>
+<h2 id="h2-from-token-probability-scores-to-log-probabilities"><span class="num">5.5</span>From token probability scores to log probabilities</h2>
+<p>The token probabilities computed in the previous section can be used as a scoring function to rank different responses. As we saw, the probability scores can be very small, especially when multiplied to obtain the joint probability or sequence likelihood.</p>
+<p>In this section, to avoid the numerical stability issues that often arise when working with such small values, we’ll apply <em>logarithmic scaling</em> (also called <em>log scaling</em>) to these probabilities, as shown in the overview in figure 5.13.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.13.webp" alt="Figure 5.13Overview of moving from token probabilities to token log probabilities, which provide a numerically more stab" loading="lazy" decoding="async" width="1030" height="491"><figcaption><span class="lbl">Figure 5.13</span>Overview of moving from token probabilities to token log probabilities, which provide a numerically more stable basis for the log-probability scoring used later in self-refinement.</figcaption></figure>
+<aside><span class="tag">Note</span>This section focuses on applying a scaling transformation to the proba bilities from the previous section. Our overall goal is still to compute the token probabilities, or, in this case, log probabilities (which you’ll see soon).</aside>
+<p>Consider this simple example of computing probabilities for a selection of logit values:</p>
+<pre><code class="language-python">torch.set_printoptions<span class="tok-kw">(</span>precision=<span class="tok-fn">4</span>, sci_mode=<span class="tok-kw">False)</span>
+logits = torch.linspace<span class="tok-kw">(</span>-<span class="tok-fn">2</span>, <span class="tok-fn">2</span>, steps=<span class="tok-fn">7</span><span class="tok-kw">)</span>
+probas = torch.softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>probas<span class="tok-kw">)</span></code></pre>
+<p>The probability values are as follows:</p>
+<pre><code class="language-python">tensor([0.0090, 0.0175, 0.0341, 0.0665, 0.1295, 0.2522, 0.4912])</code></pre>
+<p>We can turn them into log-probability scores via the <code>torch.log</code> function:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>torch.log<span class="tok-kw">(</span>probas<span class="tok-kw">))</span></code></pre>
+<p>These are the log-probability values:</p>
+<pre><code class="language-python">tensor([-4.7109, -4.0442, -3.3776, -2.7109, -2.0442, -1.3776, -0.7109])</code></pre>
+<p>Here, <code>torch.log</code> applies the natural logarithm, where 𝑙𝑜𝑔(0.0090) = –4.7109, and vice versa, 𝑒–4.7109 = 0.0090.</p>
+<p>Instead of chaining <code>torch.log(torch.softmax(...))</code>, PyTorch also has an optimized <code>torch.log_softmax</code> function that combines these two operations:</p>
+<pre><code class="language-python">log_probas = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>log_probas<span class="tok-kw">)</span></code></pre>
+<p>Similar to before, this returns the following:</p>
+<pre><code class="language-python">tensor([-4.7109, -4.0442, -3.3776, -2.7109, -2.0442, -1.3776, -0.7109])</code></pre>
+<p>Note that log scaling changes only the magnitude of the values, not their ordering, so a sequence with a higher likelihood will always have a higher log likelihood as well. To see this visually, let’s plot the logits, probabilities, and log probabilities side by side.</p>
+<figure class="listing"><pre><code class="language-python">plt.figure<span class="tok-kw">(</span>figsize=(<span class="tok-fn">9</span>, <span class="tok-fn">4</span>)<span class="tok-kw">)</span>
+plt.subplot<span class="tok-kw">(</span><span class="tok-fn">1</span>, <span class="tok-fn">3</span>, <span class="tok-fn">1</span><span class="tok-kw">)</span>
+plt.bar<span class="tok-kw">(</span>range<span class="tok-kw">(</span>len<span class="tok-kw">(</span>logits<span class="tok-kw">))</span>, logits, color="C0", alpha=<span class="tok-fn">0.7</span><span class="tok-kw">)</span>
+plt.title<span class="tok-kw">(</span>"Logits"<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Token index"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Value"<span class="tok-kw">)</span>
+plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span>
+plt.subplot<span class="tok-kw">(</span><span class="tok-fn">1</span>, <span class="tok-fn">3</span>, <span class="tok-fn">2</span><span class="tok-kw">)</span>
+plt.bar<span class="tok-kw">(</span>range<span class="tok-kw">(</span>len<span class="tok-kw">(</span>probas<span class="tok-kw">))</span>, probas, color="C1", alpha=<span class="tok-fn">0.7</span><span class="tok-kw">)</span>
+plt.title<span class="tok-kw">(</span>"torch.softmax<span class="tok-kw">(</span>logits<span class="tok-kw">)</span>"<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Token index"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Probability"<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.6</span>Plotting logits, softmax probabilities, and log-softmax values</figcaption></figure>
+<pre><code class="language-python">plt.ylim<span class="tok-kw">(</span><span class="tok-fn">0</span>, <span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python">plt.subplot<span class="tok-kw">(</span><span class="tok-fn">1</span>, <span class="tok-fn">3</span>, <span class="tok-fn">3</span><span class="tok-kw">)</span>
+plt.bar<span class="tok-kw">(</span>range<span class="tok-kw">(</span>len<span class="tok-kw">(</span>log_probas<span class="tok-kw">))</span>, log_probas, color="C2", alpha=<span class="tok-fn">0.7</span><span class="tok-kw">)</span>
+plt.title<span class="tok-kw">(</span>"torch.log_softmax<span class="tok-kw">(</span>logits<span class="tok-kw">)</span>"<span class="tok-kw">)</span>
+plt.xlabel<span class="tok-kw">(</span>"Token index"<span class="tok-kw">)</span>
+plt.ylabel<span class="tok-kw">(</span>"Log-probability"<span class="tok-kw">)</span>
+plt.grid<span class="tok-kw">(</span>alpha=<span class="tok-fn">0.3</span><span class="tok-kw">)</span>
+plt.tight_layout<span class="tok-kw">()</span>
+plt.savefig<span class="tok-kw">(</span>"logits_softmax_log_softmax.pdf"<span class="tok-kw">)</span>
+plt.show<span class="tok-kw">()</span></code></pre>
+<p>The resulting plot is shown in figure 5.14. As you can see, the log probabilities have the same order as the logits and probability values. A larger logit corresponds to a larger probability and a less negative log probability. Smaller logits, in turn, produce smaller probabilities and more negative log probabilities.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.14.webp" alt="Figure 5.14Comparing logits, softmax probabilities, and log probabilities for a simple example. The log probabilities pr" loading="lazy" decoding="async" width="1105" height="476"><figcaption><span class="lbl">Figure 5.14</span>Comparing logits, softmax probabilities, and log probabilities for a simple example. The log probabilities preserve the ordering of the probabilities.</figcaption></figure>
+<p>In practical terms, higher probabilities are better because they indicate the model assigns more confidence to a token. For log probabilities, values closer to zero are better, since zero corresponds to a probability of one, while very negative values correspond to extremely small probabilities. This makes it easy to compare tokens: the least negative log probability is the most likely one, and the most negative log probability is the least likely.</p>
+<p>While figure 5.14 illustrates the relationship between logits, probabilities, and log probabilities for a simple example, we can apply it to the probability values from the earlier <code>"The</code> <code>capital</code> <code>of</code> <code>Germany</code> <code>is"</code> prompt, as shown in figure 5.15.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.15.webp" alt="Figure 5.15How logits are converted to probabilities and log probabilities for next-token scoring. The correct next toke" loading="lazy" decoding="async" width="1138" height="1369"><figcaption><span class="lbl">Figure 5.15</span>How logits are converted to probabilities and log probabilities for next-token scoring. The correct next token ("Berlin") receives a high logit, which becomes a high probability and a less negative log probability, while unlikely candidates like "Bridge" map to very small probabilities and large negative log probabilities.</figcaption></figure>
+<p>We use probabilities instead of logits because probabilities are normalized and easier to interpret as confidence values. Earlier, we also noted that log probabilities offer an additional benefit, since they allow more numerically stable calculations than working with raw probabilities.</p>
+<p>The numerical stability comes from the fact that even very small probability scores map to log probabilities in a reasonable numeric range. Another reason is that multiplying many probabilities quickly drives the result toward zero, while taking the log turns this multiplication into addition, which avoids underflow and is much more stable for long sequences.</p>
+<p>Figure 5.16 shows how the joint log probability (or sequence log likelihood) is computed for the two example texts we used earlier. When we computed the regular joint probability score, we saw that both sequences had values close to zero. Now, with the joint log probability, we can see that even changing just the final token (for example, <code>"Berlin"</code> versus <code>"Bridge"</code>) results in a noticeably different total log probability</p>
+<pre><code class="language-python">(-16.6250 versus -29.8750).</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-5.16.webp" alt="Figure 5.16How token-level log probabilities accumulate to form sequence log probabilities. Each row shows the log proba" loading="lazy" decoding="async" width="1140" height="570"><figcaption><span class="lbl">Figure 5.16</span>How token-level log probabilities accumulate to form sequence log probabilities. Each row shows the log probability of the next token, given the preceding text. Summing these values results in the joint log probability of the full sequence.</figcaption></figure>
+<aside class="detail-link"><span class="tag">补充材料</span>「log 连乘变连加」的推导与下溢的定量分析在 <a href="05a-logprob-math.html"><b>5.5 / 5.6 概率到 logprob 详解 · 2</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h3 id="h3-working-with-log-probabilities">Working with log probabilities</h3>
+<div class="plainbox">When we compute the joint probability of a sequence, we multiply many numbers between 0 and 1:</div>
+<div class="plainbox">We can write the expanded form as follows: These products quickly become extremely small, which is inconvenient and can cause numerical underflow. When numbers become too tiny, the computer may round them down to zero, and we lose useful information. To avoid this, we often work in log space. Taking the logarithm of the joint probability gives us this: Using the fact that the logarithm of a product is the sum of the logarithms, this expands to In other words, the log probability of a sequence is just the sum of the log probabilities of its individual tokens. This is both numerically more stable and easier to work with. It also matches the values returned by <code>torch.log_softmax</code>, which provides the log probabilities directly. Summing log probabilities is therefore the standard approach in machine learning and AI.</div>
+<p>Implementing the token log probability function is straightforward because it requires only two small changes to the code in listing 5.6: changing <code>torch.softmax</code> to <code>torch </code></p>
+<pre><code class="language-python">.log_softmax and changing torch.prod to torch.sum.</code></pre>
+<aside><span class="tag">Warning</span><code>Using mismatched combinations, such as torch.softmax with torch.sum</code> or <code>torch.log_softmax</code> with <code>torch.prod</code>, is technically possible but mathematically incorrect.</aside>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> calc_next_token_logprobas(model, tokenizer, prompt, device, show=<span class="tok-kw">True</span>):
+    token_ids = torch.tensor<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>, device=device<span class="tok-kw">)</span>
+    logits = model<span class="tok-kw">(</span>token_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    all_logprobas = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.7</span>Calculating next-token log probabilities</figcaption></figure>
+<pre><code class="language-python">    t_idx = torch.arange<span class="tok-kw">(</span><span class="tok-fn">0</span>, token_ids.shape<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> - <span class="tok-fn">1</span>, device=device<span class="tok-kw">)</span>
+    next_ids = token_ids<span class="tok-kw">[</span><span class="tok-fn">1</span>:<span class="tok-kw">]</span>
+    next_token_logprobas = all_logprobas<span class="tok-kw">[</span>t_idx, next_ids<span class="tok-kw">]</span>
+    sum_next_token_logprobas = torch.sum<span class="tok-kw">(</span>next_token_logprobas<span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> show:
+        print<span class="tok-kw">(</span>"Next-token log-probabilities:", next_token_logprobas<span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span>"Joint log-probability:", sum_next_token_logprobas<span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        <span class="tok-kw">return</span> next_token_logprobas, sum_next_token_logprobas</code></pre>
+<p>Let’s now try the updated function on the example prompts from earlier:</p>
+<pre><code class="language-python">calc_next_token_logprobas<span class="tok-kw">(</span>
+        model, tokenizer, device=device,
+        prompt="The capital of Germany <span class="tok-kw">is</span> Berlin"
+    <span class="tok-kw">)</span></code></pre>
+<p>The result is as follows:</p>
+<pre><code class="language-python">Next-token log-probabilities: tensor([-9.6875, -0.7695, -4.0938,
+-0.3008, -1.7812], dtype=torch.bfloat16)
+Joint log-probability: tensor(-16.6250, dtype=torch.bfloat16)</code></pre>
+<p>Now let’s try the second sequence:</p>
+<pre><code class="language-python">calc_next_token_logprobas<span class="tok-kw">(</span>
+        model, tokenizer, device=device,
+        prompt="The capital of Germany <span class="tok-kw">is</span> Bridge"
+    <span class="tok-kw">)</span></code></pre>
+<p>This returns the following:</p>
+<pre><code class="language-python">Next-token log-probabilities: tensor([ -9.6875, -0.7695, -4.0938,
+-0.3008, -15.0000], dtype=torch.bfloat16)
+Joint log-probability: tensor(-29.8750, dtype=torch.bfloat16)</code></pre>
+<p>As you can see, the difference between the <code>"Berlin"</code> and <code>"Bridge"</code> is now much more pronounced (<code>-16.6250</code> and <code>-29.8750</code>), with <code>"Berlin"</code> scoring much higher (better).</p>
+<aside class="detail-link"><span class="tag">补充材料</span>这一节的数学推导（公式已用 KaTeX 排版，含逐步手算验证）在 <a href="05a-logprob-math.html"><b>5.5 / 5.6 概率到 logprob 与置信度打分</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h2 id="h2-scoring-model-confidence-with-log-probabilities"><span class="num">5.6</span>Scoring model confidence with log probabilities</h2>
+<p>The previous two sections explained the concepts of token probabilities and log probabilities in great detail. In this section, we’ll make slight modifications to the log-probability computation to develop a log-probability-based scorer function analogous to the heuristic scorer we developed at the beginning of this chapter (see figure 5.17).</p>
+<p>The logprob scoring method we’ll develop is very similar to the procedure we covered in the previous section. We’ll make two main modifications. First, we’ll exclude the prompt from the score calculation and calculate the score only for the answer tokens.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.17.webp" alt="Figure 5.17This section implements a logprob scorer based on token log probabilities, which we’ll use in the self-refine" loading="lazy" decoding="async" width="1030" height="500"><figcaption><span class="lbl">Figure 5.17</span>This section implements a logprob scorer based on token log probabilities, which we’ll use in the self-refinement method later in this chapter.</figcaption></figure>
+<p>Second, we’ll average (instead of sum) the token log probabilities so that it is fairer to compare two sequences of different lengths. The updated calculation with these two modifications is shown in figure 5.18.</p>
+<p>For illustration, let’s implement the two modifications shown in figure 5.18 using the <code>calc_next_token_logprobas</code> function from listing 5.7. For example, suppose we have the following prompt and answer:</p>
+<pre><code class="language-python">example_prompt = "What <span class="tok-kw">is</span> the capital of Germany?"
+example_answer = " The capital of Germany <span class="tok-kw">is</span> Berlin."
+next_token_logprobas, sum_next_token_logprobas = calc_next_token_logprobas<span class="tok-kw">(</span>
+        model, tokenizer, device=device,
+        prompt=example_prompt+example_answer,
+        show=<span class="tok-kw">False</span>
+    <span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>"Next-token logprobas:", next_token_logprobas<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>"Joint log-probability:", sum_next_token_logprobas<span class="tok-kw">)</span></code></pre>
+<p>This prints the following output. (Note that the tensor contains scores for the prompt token as well, which is why the numbers appear different from figure 5.18. This will become clearer as you read on.)</p>
+<pre><code class="language-python">Next-token logprobas: tensor([-0.4512, -0.3418, -8.3125, -0.3906,
+-3.8125, -3.0469, -1.1719, 0.0000, -0.0155, 0.0000,
+-0.0078, -0.0752, -0.1582], dtype=torch.bfloat16)
+Joint log-probability: tensor(-17.7500, dtype=torch.bfloat16)</code></pre>
+<pre><code class="language-python">What is the capital of Germany?
+The
+-1.1719</code></pre>
+<pre><code class="language-python">What is the capital of Germany?
+The capital
+0.0000
+What is the capital of Germany?
+The capital of
+-0.0155
+What is the capital of Germany?
+The capital of Germany
+0.0000
+What is the capital of Germany?
+-0.0078
+The capital of Germany is
+What is the capital of Germany?
+-0.0752
+The capital of Germany is Berlin</code></pre>
+<pre><code class="language-python">What is the capital of Germany?
+-0.1582
+The capital of Germany is Berlin.
+(-1.1719 + 0.0000 + -0.01550 + 0.0000 +
+-0.0078 + -0.0752 + -0.1582) / 7
+= -0.2041</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-5.18.webp" alt="Figure 5.18The modified logprob scoring procedure. The prompt tokens are excluded from the calculation, and only the log" loading="lazy" decoding="async" width="1014" height="1004"><figcaption><span class="lbl">Figure 5.18</span>The modified logprob scoring procedure. The prompt tokens are excluded from the calculation, and only the log probabilities of the answer tokens are collected. These values are then averaged to obtain a length-normalized score, allowing us to compare answers of different lengths fairly.</figcaption></figure>
+<p>We can then calculate the number of answer tokens with the following code, which yields <code>7</code>:</p>
+<pre><code class="language-python">print<span class="tok-kw">(</span>len<span class="tok-kw">(</span>tokenizer.encode<span class="tok-kw">(</span>example_answer<span class="tok-kw">)))</span></code></pre>
+<p>Then, to calculate the average log probability over the answer tokens, as shown in figure 5.18, we need to average over those seven answer tokens:</p>
+<pre><code class="language-python">last_7 = next_token_logprobas<span class="tok-kw">[</span>-<span class="tok-fn">7</span>:<span class="tok-kw">]</span>
+print<span class="tok-kw">(</span>last_7<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>torch.mean<span class="tok-kw">(</span>last_7<span class="tok-kw">))</span></code></pre>
+<pre><code class="language-python">This prints:
+tensor<span class="tok-kw">(</span>[-<span class="tok-fn">1.1719</span>, <span class="tok-fn">0.0000</span>, -<span class="tok-fn">0.0155</span>, <span class="tok-fn">0.0000</span>, -<span class="tok-fn">0.0078</span>, -<span class="tok-fn">0.0752</span>, -<span class="tok-fn">0.1582</span>],
+       dtype=torch.bfloat16<span class="tok-kw">)</span>
+tensor<span class="tok-kw">(</span>-<span class="tok-fn">0.2041</span>, dtype=torch.bfloat16<span class="tok-kw">)</span></code></pre>
+<p>We can see that the resulting average, <code>-0.2041</code>, is similar to what’s shown in figure 5.18.</p>
+<p>We can combine the <code>calc_next_token_logprobas</code> code with this calculation into a</p>
+<pre><code class="language-python">new function, avg_logprob_answer.</code></pre>
+<figure class="listing"><pre><code class="language-python">@torch.inference_mode<span class="tok-kw">()</span>
+<span class="tok-kw">def</span> avg_logprob_answer(model, tokenizer, prompt, answer, device="cpu"):
+    prompt_ids = tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>
+    answer_ids = tokenizer.encode<span class="tok-kw">(</span>answer<span class="tok-kw">)</span>
+    full_ids = torch.tensor<span class="tok-kw">(</span>prompt_ids + answer_ids, device=device<span class="tok-kw">)</span>
+    logits = model<span class="tok-kw">(</span>full_ids.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">))</span>.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    logprobs = torch.log_softmax<span class="tok-kw">(</span>logits, dim=-<span class="tok-fn">1</span><span class="tok-kw">)</span>
+    start = len<span class="tok-kw">(</span>prompt_ids<span class="tok-kw">)</span> - <span class="tok-fn">1</span>
+    end = full_ids.shape<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]</span> - <span class="tok-fn">1</span></code></pre><figcaption><span class="lbl">Listing 5.8</span>Average log-probability scoring for answer tokens Encode prompt and answer tokens separately to get the prompt length later.</figcaption></figure>
+<pre><code class="language-python">    t_idx = torch.arange<span class="tok-kw">(</span>start, end, device=device<span class="tok-kw">)</span>
+    next_tokens = full_ids<span class="tok-kw">[</span>start + <span class="tok-fn">1</span> : end + <span class="tok-fn">1</span><span class="tok-kw">]</span>
+    next_token_logps = logprobs<span class="tok-kw">[</span>t_idx, next_tokens<span class="tok-kw">]</span></code></pre>
+<pre><code class="language-python">    <span class="tok-kw">return</span> torch.mean<span class="tok-kw">(</span>next_token_logps<span class="tok-kw">)</span>
+The avg_logprob_answer function is similar to the calc_next_token_logprobas func</code></pre>
+<p>tion in listing 5.7, except that we calculate logprobs only for the answer tokens rather than for the whole sequence, including the prompt, and we average the calculated logprob values instead of summing them.</p>
+<p>Let’s apply this new function to the prompt and answer from earlier in this section:</p>
+<pre><code class="language-python">score_1 = avg_logprob_answer<span class="tok-kw">(</span>
+    model, tokenizer,
+    prompt="What <span class="tok-kw">is</span> the capital of Germany?",
+    answer=" The capital of Germany <span class="tok-kw">is</span> Berlin.",
+    device=device
+<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>score_1<span class="tok-kw">)</span></code></pre>
+<p>This returns <code>-0.2041</code>, as before, which indicates that we implemented the function correctly. We can now also apply this function to the nonsensical <code>"Bridge"</code> answer:</p>
+<pre><code class="language-python">score_2 = avg_logprob_answer<span class="tok-kw">(</span>
+    model, tokenizer,
+    prompt="What <span class="tok-kw">is</span> the capital of Germany?",
+    answer=" The capital of Germany <span class="tok-kw">is</span> Bridge.",
+    device=device
+<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>score_2<span class="tok-kw">)</span></code></pre>
+<p>The resulting score here is <code>-3.8906</code>, which is much lower than the <code>"Berlin"</code> score, as expected.</p>
+<p>With the average logprob scoring function now in place, we could also calculate the scores for the MATH-500 prompt (<code>prompt_cot</code>) we defined at the beginning of this chapter and the responses we stored as <code>response_1</code> and <code>response_2</code>. I’ll leave that to you as an exercise.</p>
+<p>We’ve spent a lot of time in this chapter going through the concepts of next-token probability and log-probability scoring. One reason for doing so is that we can use these as scorers in the upcoming section on self-refinement. A second reason is that the concept of log probabilities will also be relevant when we implement the reinforcement learning with verifiable rewards training in the next chapter.</p>
+<p>At the same time, it is important not to assume logprob scoring can be a universal fix. Because it measures what the model itself strongly prefers, logprob scoring can still favor confident mistakes over correct but less strongly preferred answers. In practice, logprob scoring is best viewed as one useful scoring signal among several, not as a guaranteed tiebreaker.</p>
+<h3 id="h3-exercise-5-3-using-the-logprob-scorer-as-a-tiebreaker-in-sel">Exercise 5.3: Using the logprob scorer as a tiebreaker in self-consistency</h3>
+<div class="plainbox">Using the logprob scorer instead of the heuristic scorer in exercise 5.1, extend the self-consistency implementation (<code>self_consistency_vote</code>) from the previous chapter (listing 4.17) so it can handle ties among candidate answers. Then run the two implementations on a subset of the MATH-500 dataset to see which tiebreaking method performs better.</div>
+<h3 id="h3-exercise-5-4-using-the-logprob-scorer-in-a-best-of-n-setup">Exercise 5.4: Using the logprob scorer in a best-of-N setup</h3>
+<div class="plainbox">Extend the self-consistency implementation so that the final answer is chosen using the logprob scorer (<code>avg_logprob_answer</code>) rather than the heuristic scorer or majority voting, as in exercise 5.2. Then run the different implementations on a subset of the MATH-500 dataset to see which tiebreaking method performs better. Tip: You don’t need to modify the <code>self_consistency_vote </code>function itself to apply the tiebreaking. You can apply tiebreaking to the <code>results</code> dictionary returned by <code>self_ consistency_vote</code>, which is used inside the <code>evaluate_math500_stream</code> function from listing 3.15.</div>
+<h2 id="h2-self-refinement-through-iterative-feedback"><span class="num">5.7</span>Self-refinement through iterative feedback</h2>
+<p>Having introduced several methods for scoring LLM answers, let’s now get to the core inference-scaling technique of this chapter, <em>self-refinement</em> (figure 5.19). We’ll first introduce self-refinement and walk through the process manually. In the next section, as shown in figure 5.19, we’ll automate the self-refinement loop and add support for the scoring methods developed earlier in the chapter (the heuristic scorer and the average logprob scorer).</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.19.webp" alt="Figure 5.19The final step in our workflow, where the logprob scorer we developed earlier is used in the self-refinement " loading="lazy" decoding="async" width="1030" height="494"><figcaption><span class="lbl">Figure 5.19</span>The final step in our workflow, where the logprob scorer we developed earlier is used in the self-refinement method</figcaption></figure>
+<p>Self-refinement is a technique in which the LLM analyzes and refines its own answers. As shown in figure 5.20, the LLM starts with an initial answer to the prompt, as in regular LLM usage. Then it critiques the answer and refines it.</p>
+<p>The self-refinement procedure in figure 5.20 may look complicated at first, but it’s essentially just a sequential application of the text generation function to different prompts and inputs. Let’s walk through it step by step with a code example.</p>
+<aside><span class="tag">Note</span>In this example, we won’t use chain-of-thought prompting. In practice, though, you can combine self-refinement with chain-of-thought prompting when working with a base model.</aside>
+<p>We’ll start with the base prompt and the answer (steps 1 and 2 in figure 5.20), based on the code from section 5.2.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.20.webp" alt="Figure 5.20The self-refinement process. The LLM first produces an initial answer to the prompt, and then receives a crit" loading="lazy" decoding="async" width="1142" height="1059"><figcaption><span class="lbl">Figure 5.20</span>The self-refinement process. The LLM first produces an initial answer to the prompt, and then receives a critique prompt that asks it to analyze its own response and produce a short critique with a plan to refine the answer. In the final step, the model is given a refine prompt that contains the original question, its draft answer, and the critique, and it generates a revised answer that incorporates the suggested improvements.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python">raw_prompt = (
+    "Half the value of $3x-<span class="tok-fn">9</span>$ <span class="tok-kw">is</span> $x+<span class="tok-fn">37</span>$. "
+    "What <span class="tok-kw">is</span> the value of $x$?"
+)
+prompt = render_prompt<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span>
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.9</span>Base prompt and answer</figcaption></figure>
+<pre><code class="language-python">initial_response = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.7</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>The LLM responds with <code>" \boxed{18}"</code>, which is incorrect (the correct answer is <code>83</code>).</p>
+<p>Next, we have the LLM critique the answer. To do this, we write a critique prompt that includes the original question (<code>raw_prompt</code>) and the answer (<code>draft</code>), as shown in steps 3 and 4 in figure 5.20.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> make_critique_prompt(raw_prompt, draft):
+    <span class="tok-kw">return</span> (
+        "You are a meticulous reviewer. Identify logical errors, missing "
+        "steps, <span class="tok-kw">or</span> arithmetic mistakes. If the answer seems correct, "
+        "say so briefly. Then propose a concise plan to fix issues.\n\n"
+        f"Question:\n{raw_prompt}\n\n"
+        f"Draft answer:\n{draft}\n\n"
+        "Write a short critique <span class="tok-kw">and</span> bullet-point fix plan "
+        "(under ~<span class="tok-fn">120</span> words).\n"
+        "Critique:"
+    )</code></pre><figcaption><span class="lbl">Listing 5.10</span>Critique prompt and refinement plan</figcaption></figure>
+<pre><code class="language-python">critique_prompt = make_critique_prompt<span class="tok-kw">(</span>raw_prompt, initial_response<span class="tok-kw">)</span>
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+critique = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, critique_prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.7</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>The preceding critique prompt lets the LLM write an elaborate critique that even contains the correct answer itself:</p>
+<pre><code class="language-javascript"> The question seems to have a logical error in its setup. The statement
+"Half the value of $3x-9$ is $x+37$" is incorrect because half of $3x-
+9$ should be $(3x-9)/2$, not $3x-9$. The equation should be $\frac{1}{2}
+(3x-9) = x + 37$.
+Fix Plan:
+1. Correct the equation to $\frac{1}{2}(3x-9) = x + 37$.
+2. Multiply both sides by 2 to eliminate the fraction: $3x - 9 = 2(x + 37)$.
+3. Distribute the 2 on the right side: $3x - 9 = 2x + 74$.
+4. Subtract $2x$ from both sides: $x - 9 = 74$.
+5. Add 9 to both sides: $x = 83$.</code></pre>
+<p>Note that the critique can contain factual errors. For instance, it says <code>"The</code> <code>question itself</code> <code>is</code> <code>incomplete"</code>, which is not true, yet it still proceeds with a correct plan for a fix. This is important because, in self-refinement, a critique can be useful even if parts of it are wrong, as long as it pushes the model toward a better revision overall.</p>
+<p>Finally, we use this refinement prompt to revise the original answer (steps 5 and 6 in figure 5.20).</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> make_refine_prompt(raw_prompt, draft, critique):
+    <span class="tok-kw">return</span> (
+        "Revise the answer using the critique. Keep it concise <span class="tok-kw">and</span> "
+        "end <span class="tok-kw">with</span> a final boxed result: \\boxed{ANSWER}\n\n"
+        f"Question:\n{raw_prompt}\n\n"
+        f"Previous answer:\n{draft}\n\n"
+        f"Critique:\n{critique}\n\n"
+        "Revised answer:"
+    )
+refine_prompt = make_refine_prompt<span class="tok-kw">(</span>raw_prompt, initial_response, critique<span class="tok-kw">)</span>
+torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">123</span><span class="tok-kw">)</span>
+revised_answer = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+    model, tokenizer, refine_prompt, device,
+    max_new_tokens=<span class="tok-fn">2048</span>, verbose=<span class="tok-kw">True</span>,
+    generate_func=generate_text_top_p_stream_cache,
+    temperature=<span class="tok-fn">0.7</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.11</span>Answer refinement</figcaption></figure>
+<p>While the base model is not the best instruction follower, the refinement prompt gets the LLM to generate the correct answer:</p>
+<pre><code class="language-python">...
+ \boxed{83}
+Final result: The value of $x$ is \boxed{83}.</code></pre>
+<p>This example illustrates a single refinement loop. In practice, it’s common to repeat this loop for multiple iterations. Next, we’ll code a function to automate this process.</p>
+<h2 id="h2-coding-the-self-refinement-loop"><span class="num">5.8</span>Coding the self-refinement loop</h2>
+<p>We’ll now package the previous section’s manual self-refinement steps into a convenient function, simplifying the use of self-refinement and allowing the process to be repeated for a fixed number of iterations.</p>
+<p>In addition, the function will support plugging in the scoring methods we developed earlier in the chapter (heuristic scoring and logprob scoring) to compute a score for each answer (figure 5.21). This score can then be used to decide whether a refined answer should be accepted.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.21.webp" alt="Figure 5.21The self-refinement loop with optional scoring. The model produces an initial answer, then critiques it, and " loading="lazy" decoding="async" width="1143" height="1004"><figcaption><span class="lbl">Figure 5.21</span>The self-refinement loop with optional scoring. The model produces an initial answer, then critiques it, and generates a revised answer based on the critique. Both answers can be evaluated with scoring functions (such as logprob scoring), and the revised answer is only accepted if its score improves on the previous one.</figcaption></figure>
+<p>In figure 5.21, the revised answer receives a higher logprob score (<code>-0.377</code>) than the initial answer (<code>-1.258</code>), which makes it reasonable to accept the revision. In practice, self-refinement can also produce worse answers, especially when it’s run for multiple iterations. The scorer therefore provides a way to decide whether a revised answer represents an improvement.</p>
+<aside><span class="tag">Note</span>Scoring does not always improve the results. Whether you should use a scorer in self-refinement, and which one you should use, depends on the LLM. You can determine this by experimenting on a benchmark dataset like MATH-500.</aside>
+<p>The complete code, which combines the steps from the previous section and adds an <code>iterations</code> parameter and a scoring function (<code>score_fn</code>) option, is shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> self_refinement_loop(
+    model,
+    tokenizer,
+    raw_prompt,
+    device,
+    iterations=<span class="tok-fn">2</span>,
+    max_response_tokens=<span class="tok-fn">2048</span>,
+    max_critique_tokens=<span class="tok-fn">256</span>,
+    score_fn=<span class="tok-kw">None</span>,
+    prompt_renderer=render_prompt,
+    prompt_suffix="",
+    verbose=<span class="tok-kw">False</span>,
+    temperature=<span class="tok-fn">0.7</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+):
+    steps = []
+    prompt = prompt_renderer<span class="tok-kw">(</span>raw_prompt<span class="tok-kw">)</span> + prompt_suffix
+    current_full = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+        model=model,
+        tokenizer=tokenizer,
+        prompt=prompt,
+        device=device,
+        max_new_tokens=max_response_tokens,
+        verbose=<span class="tok-kw">False</span>,
+        generate_func=generate_text_top_p_stream_cache,
+        temperature=temperature,
+        top_p=top_p,
+    <span class="tok-kw">)</span>
+    current_extracted = extract_final_candidate<span class="tok-kw">(</span>
+        current_full, fallback="number_then_full"
+    <span class="tok-kw">)</span>
+    <span class="tok-kw">if</span> score_fn:
+        current_score = score_fn<span class="tok-kw">(</span>answer=current_full, prompt=prompt<span class="tok-kw">)</span>
+    <span class="tok-kw">else</span>:
+        current_score = <span class="tok-fn">0.0</span>
+    <span class="tok-kw">for</span> it <span class="tok-kw">in</span> range<span class="tok-kw">(</span>iterations<span class="tok-kw">)</span>:
+        draft_before_full = current_full
+        draft_before_extracted = current_extracted
+        score_before = current_score
+        critique_prompt = make_critique_prompt<span class="tok-kw">(</span>
+            raw_prompt, draft_before_full
+        <span class="tok-kw">)</span>
+        critique_full = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+            model=model,
+            tokenizer=tokenizer,
+            prompt=critique_prompt,
+            device=device,
+            max_new_tokens=max_critique_tokens,
+            verbose=<span class="tok-kw">False</span>,
+            generate_func=generate_text_top_p_stream_cache,
+            temperature=temperature,
+            top_p=top_p,
+        <span class="tok-kw">)</span>
+        refine_prompt = make_refine_prompt<span class="tok-kw">(</span>
+            raw_prompt, draft_before_full, critique_full
+        <span class="tok-kw">)</span>
+        revised_full = generate_text_stream_concat_flex<span class="tok-kw">(</span>
+            model=model,
+            tokenizer=tokenizer,
+            prompt=refine_prompt,
+            device=device,
+            max_new_tokens=max_response_tokens,
+            verbose=<span class="tok-kw">False</span>,
+            generate_func=generate_text_top_p_stream_cache,
+            temperature=temperature,
+            top_p=top_p,
+        <span class="tok-kw">)</span>
+        revised_extracted = extract_final_candidate<span class="tok-kw">(</span>
+            revised_full, fallback="number_then_full"
+        <span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> score_fn:
+            revised_score = score_fn<span class="tok-kw">(</span>
+                answer=revised_full, prompt=prompt
+            <span class="tok-kw">)</span>
+        <span class="tok-kw">else</span>:
+            revised_score = <span class="tok-fn">0.0</span>
+        step = {
+            "iteration": it + <span class="tok-fn">1</span>,
+            "draft_full": draft_before_full,
+            "draft_extracted": draft_before_extracted,
+            "critique": critique_full,
+            "revised_full": revised_full,
+            "revised_extracted": revised_extracted,
+            "score_before": score_before,
+            "score_after": revised_score,
+        }
+        steps.append<span class="tok-kw">(</span>step<span class="tok-kw">)</span>
+        <span class="tok-kw">if</span> verbose:
+            print<span class="tok-kw">(</span>
+                f"[Refinement {it+<span class="tok-fn">1</span>}/{iterations}]"
+                f"\nCurrent: {draft_before_extracted}"
+                f"\nRevised: {revised_extracted}"
+                f"\nScore before: {score_before:.3f}"
+                f"\nScore after: {revised_score:.3f}"
+                f"\n{'=' * 25}\n"
+            <span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.12</span>Self-refinement with multiple iterations and scoring support</figcaption></figure>
+<pre><code class="language-javascript">        <span class="tok-kw">if</span> revised_score &gt;= current_score:
+            current_full = revised_full
+            current_extracted = revised_extracted
+            current_score = revised_score
+    <span class="tok-kw">return</span> {
+        "final_full": current_full,
+        "final_extracted": current_extracted,
+        "steps": steps,
+    }</code></pre>
+<p>The <code>self_refinement_loop</code> function runs the self-refinement procedure from the previous section for one or more iterations (<code>for it in range(iterations)</code>). At the end of each iteration, it compares the revised score to the current score (<code>revised_score &gt;= current_score</code>) and keeps the revised answer only if its score is equal or higher.</p>
+<p>Using a scoring function is optional. When <code>score_fn=None</code> (the default), the score is always set to <code>0.0</code>. Since <code>0.0 &gt;= 0.0</code> evaluates to <code>True</code>, the most recent answer is always accepted when running multiple refinement iterations.</p>
+<p>Then we run the self-refinement loop using the average logprob scorer, <code>avg_logprob_ answer</code>. This function, shown in listing 5.8, takes several arguments (<code>model</code>, <code>tokenizer</code>, <code>prompt</code>, <code>answer</code>, and <code>device</code>). As you can see in the previous listing, the scoring function is called with only two arguments:</p>
+<pre><code class="language-bash"><span class="tok-cm"># ...</span>
+        <span class="tok-kw">if</span> score_fn:
+            revised_score = score_fn<span class="tok-kw">(</span>
+                answer=revised_full, prompt=prompt
+            <span class="tok-kw">)</span>
+<span class="tok-cm"># ...</span></code></pre>
+<p>To make <code>avg_logprob_answer</code> compatible with this <code>score_fn</code> call, we can use the <code>partial</code> function from Python’s built-in <code>functools</code> module to prespecify the remaining arguments.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> functools <span class="tok-kw">import</span> partial
+avg_logprob_score = partial<span class="tok-kw">(</span>
+    avg_logprob_answer,
+    model=model,
+    tokenizer=tokenizer,
+    device=device
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing 5.13</span>Creating an average log-probability scorer</figcaption></figure>
+<p>Now we can use the <code>avg_logprob_score</code> function in the self-refinement loop:</p>
+<pre><code class="language-python">torch.manual_seed<span class="tok-kw">(</span><span class="tok-fn">1</span><span class="tok-kw">)</span>
+results_logprob = self_refinement_loop<span class="tok-kw">(</span>
+    model=model,
+    tokenizer=tokenizer,
+    raw_prompt=raw_prompt,
+    device=device,
+    iterations=<span class="tok-fn">2</span>,
+    max_response_tokens=<span class="tok-fn">2048</span>,
+    max_critique_tokens=<span class="tok-fn">256</span>,
+    score_fn=avg_logprob_score,
+    verbose=<span class="tok-kw">True</span>,
+    temperature=<span class="tok-fn">0.7</span>,
+    top_p=<span class="tok-fn">0.9</span>,
+<span class="tok-kw">)</span></code></pre>
+<p>The output is shown here:</p>
+<pre><code class="language-python">[Refinement 1/2]
+Current: 10
+Revised: 83
+Score before: -0.855
+Score after: -0.226
+=========================
+[Refinement 2/2]
+Current: 83
+Revised: 83
+Score before: -0.226
+Score after: -1.320
+=========================</code></pre>
+<p>Looking at the preceding results, we can see that the model corrected the initially incorrect answer (from <code>10</code> to <code>83</code>) in the first iteration, and the score improved from<code>-0.855</code> to <code>-0.226</code>. In the second iteration, the score gets worse, but that’s okay since we already have the correct answer.</p>
+<p>We can also access the final answer extracted from the best-scoring response, typically from its boxed content when present, via <code>results_logprob["final_extracted"]</code>, which in this case returns <code>83</code>. If you are interested in the full answer, use <code>results_logprob["final_full"]</code>. To read through the critiques and longer answers, you can print the <code>results_logprob</code> dictionary, which contains the detailed results for all iterations.</p>
+<h3 id="h3-exercise-5-5-using-the-heuristic-score-for-self-refinement">Exercise 5.5: Using the heuristic score for self-refinement</h3>
+<div class="plainbox">Run <code>self_refinement_loop</code> using the <code>heuristic_score</code> function, which we defined in listing 5.3.</div>
+<p>The previous example showed that self-refinement can help the model generate the correct answer. To get a better idea of how useful this self-refinement method really is, I ran it on MATH-500 and summarized the results in table 5.1.</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table 5.1</span>MATH-500 task accuracy for different self-refinement methods</caption><thead><tr><th></th><th>Method</th><th>Scoring</th><th>Iterations</th><th>Model</th><th>Accuracy</th><th>Time</th></tr></thead><tbody><tr><td>1</td><td>Baseline (chapter 3)</td><td>-</td><td>-</td><td>Base</td><td>15.2%</td><td>10.1 min</td></tr><tr><td>2</td><td>Self-refinement</td><td>None</td><td>1</td><td>Base</td><td>25.0%</td><td>84.8 min</td></tr><tr><td>3</td><td>Self-refinement</td><td>None</td><td>2</td><td>Base</td><td>22.0%</td><td>165.4 min</td></tr><tr><td>4</td><td>Self-refinement</td><td>Heuristic</td><td>1</td><td>Base</td><td>21.6%</td><td>84.7 min</td></tr><tr><td>5</td><td>Self-refinement</td><td>Heuristic</td><td>2</td><td>Base</td><td>20.8%</td><td>151.4 min</td></tr><tr><td>6</td><td>Self-refinement</td><td>Avg. logprob</td><td>1</td><td>Base</td><td>21.4%</td><td>85.3 min</td></tr><tr><td>7</td><td>Self-refinement</td><td>Avg. logprob</td><td>2</td><td>Base</td><td>22.0%</td><td>165.3 min</td></tr><tr><td>8</td><td>Baseline (chapter 3)</td><td>-</td><td>-</td><td>Reasoning</td><td>48.2%</td><td>182.1 min</td></tr><tr><td>9</td><td>Self-refinement</td><td>None</td><td>1</td><td>Reasoning</td><td>56.6%</td><td>498.8 min</td></tr><tr><td>10</td><td>Self-refinement</td><td>Heuristic</td><td>1</td><td>Reasoning</td><td>57.8%</td><td>498.6 min</td></tr><tr><td>11</td><td>Self-refinement</td><td>Avg. logprob</td><td>1</td><td>Reasoning</td><td>48.4%</td><td>499.7 min</td></tr></tbody></table></div>
+<p>The accuracy values shown in table 5.1 were computed on all 500 samples in the MATH-500 test set using a <code>"cuda"</code> GPU (DGX Spark).</p>
+<p>As shown in table 5.1, self-refinement improves performance over the base model (rows 1–7), but the improvement is very moderate, with the best accuracy achieved when no scoring is used in self-refinement. This means that both the heuristic score and the average logprob score can sometimes lead to incorrect answers being accepted over the initial correct answer.</p>
+<p>Note that when adding <code>"Explain</code> <code>step</code> <code>by</code> <code>step."</code> chain-of-thought to both the base model and the self-refinement, the model failed to improve over the base model (results not shown).</p>
+<p>Looking at the reasoning model results (rows 8–11), we can see that the combination of self-refinement and heuristic scoring improved answer accuracy by almost 10%. (As explained in chapter 3, the reasoning model can be used by changing <code>which_</code></p>
+<pre><code class="language-python">model="base" to which_model="reasoning" in load_model_and_tokenizer in listing 5.1.)</code></pre>
+<p>In both cases, it seems that average logprob scoring results in worse performance than no scorer or the heuristic scorer. This is likely because the average logprob score is more closely related to how natural or expected an answer looks under the model than to whether the answer is actually correct. As a result, it can favor answers that are fluent, familiar, or syntactically clean, even when they are semantically wrong. In other words, the logprob criterion can unintentionally select confident mistakes, whereas the heuristic score is more focused on the format and structure of the answer.</p>
+<p>At this point, it may seem that we’ve spent a lot of time discussing the concept of average logprob scoring. Logprob scoring is a fundamental concept when working with</p>
+<p>LLMs, and it will come in handy in upcoming chapters, when we implement the reinforcement learning training procedure.</p>
+<p>Comparing the results in table 5.1 with those in the previous chapter (table 4.1), we also observe that self-refinement is less effective than self-consistency for this model on this math task. Self-consistency remains widely used because it works well in practice, despite its simplicity.</p>
+<p>Another method we haven’t explored in this chapter is self-refinement with an external model in an LLM-as-a-judge setup, similar to what’s described in appendix F (section F.5). For instance, instead of using the heuristic score or average logprob, we can use a second LLM to compute a score and write the critique.</p>
+<p>In November 2025, with DeepSeekMath-V2, the DeepSeek team demonstrated that self-refinement with a second LLM can be very successful, leading to gold-level performance in several math competitions. Specifically, the team proposed a new method in which they trained a second LLM to be a strong critique model and further trained their base model to become a better math problem solver in the context of self-refinement (by contrast, in this chapter, we applied self-refinement without any additional training).</p>
+<p>This concludes our discussion of inference scaling without additional training (see figure 5.22). In the next chapter, we’ll begin covering training techniques that update the model weights to improve reasoning.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-5.22.webp" alt="Figure 5.22Overview of the book’s progression from basic LLM use to inference-time reasoning methods and finally to trai" loading="lazy" decoding="async" width="1141" height="644"><figcaption><span class="lbl">Figure 5.22</span>Overview of the book’s progression from basic LLM use to inference-time reasoning methods and finally to training-based techniques. This chapter concludes our discussion of inference-scaling methods that don’t require additional training. The next chapters introduce approaches that update model weights to further improve reasoning performance.</figcaption></figure>
+<h3 id="h3-summary-5">Summary</h3>
+<ul><li>Self-refinement extends the inference-time scaling ideas from the previous chapter by iteratively critiquing and improving a single answer, rather than relying on multiple independent samples as in self-consistency.</li></ul>
+<ul><li>A simple rule-based scoring function ranks model outputs by rewarding extractable final answers and shorter, more economical completions.</li></ul>
+<ul><li>Next-token scoring quantifies model confidence by converting logits into normalized probabilities and combining these into a sequence-level likelihood.</li></ul>
+<ul><li>Log probabilities replace raw probabilities to avoid numerical underflow and to turn products over many tokens into stable sums and averages.</li></ul>
+<ul><li>These scoring functions are useful beyond self-refinement, such as for breaking ties in self-consistency or implementing best-of-<em>N</em> selection strategies.</li></ul>
+<ul><li>The self-refinement procedure consists of three stages: generating an initial draft, producing a short critique and fix plan, and generating a revised answer. A reusable refinement function automates the self-refinement workflow across multiple iterations (refinement rounds), and it can use score-based acceptance to keep only revisions that do not degrade the computed answer’s score using one of the scoring functions we developed earlier.</li></ul>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

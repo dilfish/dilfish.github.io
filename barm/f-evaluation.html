@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>F. 常见模型评估方法 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="f-evaluation.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>F. 常见模型评估方法</h1>
+<p class="orig">Appendix F: Common approaches to model evaluation</p>
+<h2 id="h2-understanding-the-main-evaluation-methods-for-llms"><span class="num">F.1</span>Understanding the main evaluation methods for LLMs</h2>
+<p>There are four common ways of evaluating trained LLMs in practice: <em>multiple choice</em>, <em>verifiers</em>, <em>leader boards</em>, and <em>LLM judges</em>, as shown in figure F.1. Research papers, marketing materials, technical reports, and model cards (a term for LLM-specific technical reports) often include results from two or more of these categories.</p>
+<p>As you can see in figure F.1, the four evaluation categories introduced here fall into two groups: <em>benchmark-based evaluation</em> and <em>judgment-based evaluation</em>. Other measures, such as <em>training loss, perplexity</em>, and <em>rewards</em>, are typically used internally during model development. They are covered in the model-training chapters (chapters 6 to 8).</p>
+<h2 id="h2-evaluating-answer-choice-accuracy"><span class="num">F.2</span>Evaluating answer-choice accuracy</h2>
+<p>Historically, one of the most widely used evaluation methods has been multiple-choice benchmarks such as <em>MMLU</em> (short for Massive Multitask Language Understanding, <a href="https://huggingface.co/datasets/cais/mmlu">https://huggingface.co/datasets/cais/mmlu</a>).</p>
+<p>Figure F.2 shows a single example from the MMLU dataset. The complete MMLU dataset consists of 57 subjects (from high school math to biology) and about 16 thousand multiple-choice questions in total. Performance is measured in terms of accuracy (the fraction of correctly answered questions); for example, the score would be 87.5% if 14,000 out of 16,000 questions are answered correctly.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-F.1.webp" alt="Figure F.1A model of the topics covered in this book, with a focus on the two broad evaluation categories covered in thi" loading="lazy" decoding="async" width="1143" height="613"><figcaption><span class="lbl">Figure F.1</span>A model of the topics covered in this book, with a focus on the two broad evaluation categories covered in this appendix: benchmark-based evaluation and judgment-based evaluation LLM-generated answer text (“prediction”) Compare the given LLM solution to the A pretrained LLM that can LLM prediction. follow basic instructions and generate text “How many ways are there to put 4 Input text from distinguishable balls into 2 indistinguishable the MMLU dataset boxes? A. 7 B. 11 The correct answer from C. 16 the MMLU dataset (not D. 8 Answer: “ shown to the LLM)</figcaption></figure>
+<figure class="fig"><img src="../assets/img/barm-figure-F.2.webp" alt="Figure F.2Evaluating an LLM on MMLU by comparing its multiple-choice prediction with the correct answer from the dataset" loading="lazy" decoding="async" width="1092" height="614"><figcaption><span class="lbl">Figure F.2</span>Evaluating an LLM on MMLU by comparing its multiple-choice prediction with the correct answer from the dataset</figcaption></figure>
+<p>Multiple-choice benchmarks, such as MMLU, test an LLM’s knowledge recall in a straightforward, quantifiable way similar to standardized tests, many school exams, or theoretical driving tests.</p>
+<p>Note that figure F.2 shows a simplified version of multiple-choice evaluation, where the model’s predicted answer letter is compared directly to the correct one. Other popular methods use log-probability scoring (log probabilities are discussed in more detail in chapter 4).</p>
+<p>The following subsections illustrate how the MMLU scoring shown in figure F.2 can be implemented in code. End-to-end MMLU scripts, including the different scoring variants, will be provided as bonus materials in this book’s code repository.</p>
+<h3 id="h3-loading-the-model"><span class="num">F.2.1</span>Loading the model</h3>
+<p>Before we can evaluate the model on MMLU, we have to load the pretrained model. The following code is identical to listing 3.1.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> pathlib <span class="tok-kw">import</span> Path
+<span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> get_device
+<span class="tok-kw">from</span> reasoning_from_scratch.qwen3 <span class="tok-kw">import</span> (
+    download_qwen3_small, Qwen3Tokenizer,
+    Qwen3Model, QWEN_CONFIG_06_B
+)
+device = get_device<span class="tok-kw">()</span>
+torch.set_float32_matmul_precision<span class="tok-kw">(</span>"high"<span class="tok-kw">)</span>
+<span class="tok-cm"># device = "cpu"</span></code></pre><figcaption><span class="lbl">Listing F.1</span>Loading a pretrained model</figcaption></figure>
+<pre><code class="language-python">WHICH_MODEL = "base"</code></pre>
+<pre><code class="language-python"><span class="tok-kw">if</span> WHICH_MODEL == "base":</code></pre>
+<pre><code class="language-python">    download_qwen3_small<span class="tok-kw">(</span>
+        kind="base", tokenizer_only=<span class="tok-kw">False</span>, out_dir="qwen3"
+    <span class="tok-kw">)</span>
+    tokenizer_path = Path<span class="tok-kw">(</span>"qwen3"<span class="tok-kw">)</span> / "tokenizer-base.json"
+    model_path = Path<span class="tok-kw">(</span>"qwen3"<span class="tok-kw">)</span> / "qwen3-<span class="tok-fn">0.</span>6B-base.pth"
+    tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>tokenizer_file_path=tokenizer_path<span class="tok-kw">)</span>
+<span class="tok-kw">elif</span> WHICH_MODEL == "reasoning":
+    download_qwen3_small<span class="tok-kw">(</span>
+        kind="reasoning", tokenizer_only=<span class="tok-kw">False</span>, out_dir="qwen3"
+    <span class="tok-kw">)</span>
+    tokenizer_path = Path<span class="tok-kw">(</span>"qwen3"<span class="tok-kw">)</span> / "tokenizer-reasoning.json"
+    model_path = Path<span class="tok-kw">(</span>"qwen3"<span class="tok-kw">)</span> / "qwen3-<span class="tok-fn">0.</span>6B-reasoning.pth"
+    tokenizer = Qwen3Tokenizer<span class="tok-kw">(</span>
+        tokenizer_file_path=tokenizer_path,
+        apply_chat_template=<span class="tok-kw">True</span>,
+        add_generation_prompt=<span class="tok-kw">True</span>,
+        add_thinking=<span class="tok-kw">True</span>,
+    <span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python"><span class="tok-kw">else</span>:
+    <span class="tok-kw">raise</span> ValueError<span class="tok-kw">(</span>f"Invalid choice: WHICH_MODEL={WHICH_MODEL}"<span class="tok-kw">)</span>
+model = Qwen3Model<span class="tok-kw">(</span>QWEN_CONFIG_06_B<span class="tok-kw">)</span>
+model.load_state_dict<span class="tok-kw">(</span>torch.load<span class="tok-kw">(</span>model_path<span class="tok-kw">))</span>
+model.to<span class="tok-kw">(</span>device<span class="tok-kw">)</span>
+USE_COMPILE = <span class="tok-kw">False</span>
+<span class="tok-kw">if</span> USE_COMPILE:
+  torch._dynamo.config.allow_unspec_int_on_nn_module = <span class="tok-kw">True</span>
+  model = torch.compile<span class="tok-kw">(</span>model<span class="tok-kw">)</span></code></pre>
+<h3 id="h3-checking-the-generated-answer-letter"><span class="num">F.2.2</span>Checking the generated answer letter</h3>
+<p>Now we’ll implement the simplest and perhaps most intuitive MMLU scoring method, which relies on checking whether a generated multiple-choice answer letter matches the correct answer. This is similar to what was illustrated in figure F.2.</p>
+<p>We will work with an example from the MMLU dataset:</p>
+<pre><code class="language-javascript">example = {
+    "question": (
+        "How many ways are there to put <span class="tok-fn">4</span> distinguishable"
+        " balls into <span class="tok-fn">2</span> indistinguishable boxes?"
+    ),
+    "choices": ["<span class="tok-fn">7</span>", "<span class="tok-fn">11</span>", "<span class="tok-fn">16</span>", "<span class="tok-fn">8</span>"],
+    "answer": "D",
+}</code></pre>
+<p>Next, we’ll define a function to format the LLM prompts.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> format_prompt(example):
+    <span class="tok-kw">return</span> (
+        f"{example<span class="tok-kw">[</span>'question'<span class="tok-kw">]</span>}\n"
+        f"A. {example<span class="tok-kw">[</span>'choices'<span class="tok-kw">]</span>[<span class="tok-fn">0</span>]}\n"
+        f"B. {example<span class="tok-kw">[</span>'choices'<span class="tok-kw">]</span>[<span class="tok-fn">1</span>]}\n"
+        f"C. {example<span class="tok-kw">[</span>'choices'<span class="tok-kw">]</span>[<span class="tok-fn">2</span>]}\n"
+        f"D. {example<span class="tok-kw">[</span>'choices'<span class="tok-kw">]</span>[<span class="tok-fn">3</span>]}\n"
+        "Answer: "
+    )</code></pre><figcaption><span class="lbl">Listing F.2</span>Formatting the LLM prompt</figcaption></figure>
+<p>Let’s execute the function on the MMLU example to get an idea of what the formatted LLM input looks like:</p>
+<pre><code class="language-python">prompt = format_prompt<span class="tok-kw">(</span>example<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python">How many ways are there to put 4 distinguishable balls into 2
+indistinguishable boxes?</code></pre>
+<pre><code class="language-python">A. 7
+B. 11
+C. 16
+D. 8
+Answer:</code></pre>
+<p>The preceding model prompt provides the model with a list of answer choices, and it ends with an <code>"Answer: "</code> text that encourages the model to generate the correct answer.</p>
+<p>While this is not strictly necessary, it can sometimes be helpful to provide additional questions along with the correct answers as input so that the model can observe how it is expected to solve the task. (For example, cases where five examples are provided are known as 5-shot MMLU.) However, for current generations of LLMs, in which even the base models are quite capable, this is not required.</p>
+<h3 id="h3-loading-different-mmlu-samples">Loading different MMLU samples</h3>
+<div class="plainbox">You can load examples from the MMLU dataset directly from the <code>datasets</code> library (which can be installed with <code>pip install datasets</code> or <code>uv add datasets</code>):</div>
+<pre><code class="language-python"><span class="tok-kw">from</span> datasets <span class="tok-kw">import</span> load_dataset
+configs = get_dataset_config_names<span class="tok-kw">(</span>"cais/mmlu"<span class="tok-kw">)</span>
+dataset = load_dataset<span class="tok-kw">(</span>"cais/mmlu", "high_school_mathematics"<span class="tok-kw">)</span>
+example = dataset<span class="tok-kw">[</span>"test"<span class="tok-kw">]</span>[<span class="tok-fn">0</span>]
+print<span class="tok-kw">(</span>example<span class="tok-kw">)</span></code></pre>
+<div class="plainbox">Here we used the <code>"high_school_mathematics"</code> subset. To get a list of the other subsets, use the following code:</div>
+<pre><code class="language-python"><span class="tok-kw">from</span> datasets <span class="tok-kw">import</span> get_dataset_config_names
+subsets = get_dataset_config_names<span class="tok-kw">(</span>"cais/mmlu"<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>subsets<span class="tok-kw">)</span></code></pre>
+<p>Next, we’ll tokenize the prompt and wrap it in a PyTorch tensor object as input to the LLM (similar to what we did in chapter 2):</p>
+<pre><code class="language-python">prompt_ids = tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>
+prompt_fmt = torch.tensor<span class="tok-kw">(</span>prompt_ids, device=device<span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span></code></pre>
+<p>Now we’ll define the main scoring function, which generates a few tokens (eight by default) and extracts the first instance of the letter A, B, C, or D that the model prints.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
+    generate_text_basic_stream_cache
+)
+<span class="tok-kw">def</span> predict_choice(
+    model, tokenizer, prompt_fmt, max_new_tokens=<span class="tok-fn">8</span>
+):
+    pred = <span class="tok-kw">None</span>
+    <span class="tok-kw">for</span> t <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+        model=model,
+        token_ids=prompt_fmt,
+        max_new_tokens=max_new_tokens,
+        eos_token_id=tokenizer.eos_token_id,
+    <span class="tok-kw">)</span>:
+        answer = tokenizer.decode<span class="tok-kw">(</span>t.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>.tolist<span class="tok-kw">())</span>
+        <span class="tok-kw">for</span> letter <span class="tok-kw">in</span> answer:
+            letter = letter.upper<span class="tok-kw">()</span>
+            <span class="tok-kw">if</span> letter <span class="tok-kw">in</span> "ABCD":
+                pred = letter
+                <span class="tok-kw">break</span>
+        <span class="tok-kw">if</span> pred:
+            <span class="tok-kw">break</span>
+    <span class="tok-kw">return</span> pred</code></pre><figcaption><span class="lbl">Listing F.3</span>Extracting the generated letter</figcaption></figure>
+<p>We can now check the generated letter using the function from listing F.3:</p>
+<pre><code class="language-python">pred1 = predict_choice<span class="tok-kw">(</span>model, tokenizer, prompt_fmt<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>
+    f"Generated letter: {pred1}\n"
+    f"Correct? {pred1 == example<span class="tok-kw">[</span>'answer'<span class="tok-kw">]</span>}"
+<span class="tok-kw">)</span></code></pre>
+<p>This is the result:</p>
+<pre><code class="language-python">Generated letter: C
+Correct? False</code></pre>
+<p>As you can see, the generated answer is incorrect (<code>False</code>) in this case.</p>
+<h3 id="h3-multiple-choice-answer-formats">Multiple-choice answer formats</h3>
+<div class="plainbox">This section implements a simplified version of multiple-choice evaluation for illustration purposes, where the model’s predicted answer letter is compared directly with the correct one. In practice, more widely used variations exist, such as log-probability scoring, where we measure how likely the model considers each candidate answer rather than just checking the final letter choice. (Probability-based scoring is discussed in chapter 5.) For reasoning models, evaluation can also involve assessing the likelihood of generating the correct answer when it is provided as input. Regardless of the variant, evaluation still amounts to checking whether the model selects correctly from the predefined answer options. Examples of these variations are included in the code repository as optional bonus material.</div>
+<p>A limitation of multiple-choice benchmarks like MMLU is that they only measure an LLM’s ability to select from predefined options and thus are not very useful for evaluating reasoning capabilities beyond checking whether, and how much, knowledge the model has forgotten compared to the base model. They do not capture free-form writing ability or real-world utility. Still, they remain a simple and useful diagnostic: a high MMLU score doesn’t necessarily mean the model is strong in practical use, but a low score can highlight potential knowledge gaps.</p>
+<h2 id="h2-using-verifiers-to-check-answers"><span class="num">F.3</span>Using verifiers to check answers</h2>
+<p>Related to the multiple-choice question answering that was discussed in the previous section, verification-based approaches quantify LLM capabilities with an accuracy metric. But unlike multiple-choice benchmarks, verification methods allow LLMs to provide a free-form answer. We then extract the relevant portion of the answer and use a verifier to compare it with the correct answer provided in the dataset, as illustrated in figure F.3.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-F.3.webp" alt="Figure F.3Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free" loading="lazy" decoding="async" width="1047" height="993"><figcaption><span class="lbl">Figure F.3</span>Evaluating an LLM with a verification-based method in free-form question answering. The model generates a free-form answer (which may include multiple steps) and a final boxed answer, which is extracted and compared against the correct answer from the dataset.</figcaption></figure>
+<p>When we compare the extracted answer with the provided answer, as shown in figure F.3, we can use external tools such as code interpreters or calculator software.</p>
+<p>The downside is that this method can only be applied to domains that can be easily (and, ideally, deterministically) verified, such as math and code. Also, this approach can introduce additional complexity and dependencies, and it may shift part of the evaluation burden from the model itself to the external tool.</p>
+<p>Because this method allows us to generate an unlimited number of math problem variations programmatically and it benefits from step-by-step reasoning, it has become a cornerstone of reasoning model evaluation and development. An extensive example of this method is provided in chapter 3, so we’ll skip a code demonstration here.</p>
+<aside class="detail-link"><span class="tag">补充材料</span>本节 Elo 评级的完整数学推导（公式来源、6 场比赛的逐场手算、k 值与顺序效应）在 <a href="f1-elo-math.html"><b>F.4 Elo 评级</b></a>。全部推导页的索引见 <a href="h-math-index.html">数学推导详解</a>。</aside>
+<h2 id="h2-comparing-models-using-preferences-and-leaderboards"><span class="num">F.4</span>Comparing models using preferences and leader boards</h2>
+<p>So far, we’ve covered two methods that offer easily quantifiable metrics such as model accuracy. But none of the methods discussed so far evaluate LLMs in a more holistic way, including the style of the responses. In this section, as illustrated in figure F.4, we’ll discuss a judgment-based method: LLM leader boards.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-F.4.webp" alt="Figure F.4A model of the topics covered in this book, with a focus on the judgment- and benchmark-based evaluation metho" loading="lazy" decoding="async" width="1143" height="689"><figcaption><span class="lbl">Figure F.4</span>A model of the topics covered in this book, with a focus on the judgment- and benchmark-based evaluation methods covered in this appendix. Having already covered benchmark-based approaches in the previous sections (multiple choice and verifiers), we’ll now introduce judgment-based approaches for measuring LLM performance, with this section focusing on leader boards.</figcaption></figure>
+<p>The leaderboard method is a judgment-based approach in which models are ranked not by accuracy values or other fixed benchmark scores but by user (or another LLM’s) preferences regarding their outputs. A popular leaderboard is <em>Arena</em> (formerly Chatbot Arena, <a href="https://arena.ai/leaderboard/text">https://arena.ai/leaderboard/text</a>), where users compare responses from two models, either user-selected or anonymous, and vote for the one they prefer, as shown in figure F.5.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-F.5.webp" alt="Figure F.5Example of a judgment-based leaderboard interface (Arena). Two LLMs are given the same prompt, their responses" loading="lazy" decoding="async" width="1143" height="865"><figcaption><span class="lbl">Figure F.5</span>Example of a judgment-based leaderboard interface (Arena). Two LLMs are given the same prompt, their responses are shown side by side, and users vote for their preferred answer.</figcaption></figure>
+<p>These preference votes, which are collected as shown in figure F.5, are then aggregated across all users into a leaderboard that ranks different models by user preference. In the remainder of this section, we’ll implement a simple example of a leaderboard.</p>
+<p>Let’s consider users prompting different LLMs in a setup similar to figure F.5. The following list represents pairwise votes where the first model is the winner:</p>
+<pre><code class="language-python">votes = [
+    ("GPT-<span class="tok-fn">5</span>", "Claude-<span class="tok-fn">3</span>"),
+    ("GPT-<span class="tok-fn">5</span>", "Llama-<span class="tok-fn">4</span>"),
+    ("Claude-<span class="tok-fn">3</span>", "Llama-<span class="tok-fn">3</span>"),
+    ("Llama-<span class="tok-fn">4</span>", "Llama-<span class="tok-fn">3</span>"),
+    ("Claude-<span class="tok-fn">3</span>", "Llama-<span class="tok-fn">3</span>"),
+    ("GPT-<span class="tok-fn">5</span>", "Llama-<span class="tok-fn">3</span>"),
+]</code></pre>
+<p>In this list, each tuple in the votes list represents a pairwise preference between two models, written as <code>(winner,</code> <code>loser)</code>. So <code>("GPT-5",</code> <code>"Claude-3")</code> means that a user preferred GPT-5’s answer over a Claude-3 model answer.</p>
+<p>In the remainder of this section, we’ll turn the votes list into a leaderboard. We’ll use the popular Elo rating system, which was originally developed for ranking chess players. Each model will start with a baseline score. Then, after each comparison and preference vote, the model’s rating will be updated. If a user prefers the current model over a highly ranked model, the current model will receive a relatively large rating update and move higher in the leaderboard. Conversely, if the current model wins against a low-ranked model, its rating increases only a little. (If the current model loses, it is updated in a similar way, but ranking points are subtracted instead of added.)</p>
+<p>The following listing shows the code to turn these pairwise rankings into a leaderboard.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> elo_ratings(vote_pairs, k_factor=<span class="tok-fn">32</span>, initial_rating=<span class="tok-fn">1000</span>):
+    ratings = {
+        model: initial_rating
+        <span class="tok-kw">for</span> pair <span class="tok-kw">in</span> vote_pairs
+        <span class="tok-kw">for</span> model <span class="tok-kw">in</span> pair
+    }
+    <span class="tok-kw">for</span> winner, loser <span class="tok-kw">in</span> vote_pairs:</code></pre><figcaption><span class="lbl">Listing F.4</span>Constructing a leaderboard</figcaption></figure>
+<pre><code class="language-python">        expected_winner = <span class="tok-fn">1.0</span> / (
+            <span class="tok-fn">1.0</span> + <span class="tok-fn">10</span> ** ((ratings<span class="tok-kw">[</span>loser<span class="tok-kw">]</span> - ratings<span class="tok-kw">[</span>winner<span class="tok-kw">]</span>) / <span class="tok-fn">400.0</span>)
+        )
+        ratings<span class="tok-kw">[</span>winner<span class="tok-kw">]</span> = (
+            ratings<span class="tok-kw">[</span>winner<span class="tok-kw">]</span> + k_factor * (<span class="tok-fn">1</span> - expected_winner)
+        )
+        ratings<span class="tok-kw">[</span>loser<span class="tok-kw">]</span> = (
+            ratings<span class="tok-kw">[</span>loser<span class="tok-kw">]</span> + k_factor * (<span class="tok-fn">0</span> - (<span class="tok-fn">1</span> - expected_winner))
+        )
+    <span class="tok-kw">return</span> ratings</code></pre>
+<p>The <code>elo_ratings</code> function in listing F.4 takes <code>votes</code> as input and turns it into a leaderboard, as follows:</p>
+<pre><code class="language-python">ratings = elo_ratings<span class="tok-kw">(</span>votes, k_factor=<span class="tok-fn">32</span>, initial_rating=<span class="tok-fn">1000</span><span class="tok-kw">)</span>
+<span class="tok-kw">for</span> model <span class="tok-kw">in</span> sorted<span class="tok-kw">(</span>ratings, key=ratings.get, reverse=<span class="tok-kw">True)</span>:
+    print<span class="tok-kw">(</span>f"{model:8s} : {ratings<span class="tok-kw">[</span>model<span class="tok-kw">]</span>:.1f}"<span class="tok-kw">)</span></code></pre>
+<p>This results in the following leaderboard ranking, where the higher the score is, the better:</p>
+<pre><code class="language-python">GPT-5 : 1043.7
+Claude-3 : 1015.2
+Llama-4 : 1000.7
+Llama-3 : 940.4</code></pre>
+<p>So how does this work? For each pair, we compute the expected score of the winner using the following formula:</p>
+<pre><code class="language-python">expected_winner = <span class="tok-fn">1</span> / (<span class="tok-fn">1</span> + <span class="tok-fn">10</span> ** ((rating_loser - rating_winner) / <span class="tok-fn">400</span>))</code></pre>
+<p>The <code>expected_winner</code> value is the model’s predicted chance to win in a no-draw setting based on the current ratings. It determines how large the rating update is.</p>
+<p>Each model starts at <code>initial_rating = 1000</code>. If the winner and loser’s ratings are equal, we have <code>expected_winner = 0.5</code>, which indicates an even match. In this case, the updates are as follows:</p>
+<pre><code class="language-python">rating_winner + k_factor * (1 - 0.5) = rating_winner + 16
+rating_loser + k_factor * (0 - (1 - 0.5)) = rating_loser - 16</code></pre>
+<p>If a heavy favorite (a model with a high rating) wins, we have <code>expected_winner ≈ 1</code>. The favorite gains only a small amount and the loser loses only a little:</p>
+<pre><code class="language-python">rating_winner + 32 * (1 - 0.99) = rating_winner + 0.32
+rating_loser + 32 * (0 - (1 - 0.99)) = rating_loser - 0.32</code></pre>
+<p>But if an underdog (a model with a low rating) wins, we have <code>expected_winner ≈ 0</code>, and the winner gets almost the full <code>k_factor</code> points, while the loser loses about the same number of points:</p>
+<pre><code class="language-python">rating_winner + 32 * (1 - 0.01) = rating_winner + 31.68
+rating_loser + 32 * (0 - (1 - 0.01)) = rating_loser - 31.68</code></pre>
+<h3 id="h3-order-matters">Order matters</h3>
+<div class="plainbox">The Elo approach updates ratings after each match (model comparisons), so later results build on ratings that have already been updated. This means the same set </div>
+<div class="plainbox">of outcomes, when presented in a different order, can end with slightly different final scores. This effect is usually mild, but it can happen, especially when an upset happens earlier rather than later. To reduce this order effect, we can shuffle the <code>votes</code> pairs, run the <code>elo_ratings</code> function multiple times, and average the resulting ratings.</div>
+<p>Leaderboard approaches such as the one described here provide a more dynamic view of model quality than static benchmark scores. But the results can be influenced by user demographics, prompt selection, and voting biases. Benchmarks and leader boards can also be gamed, and users may select responses based on style rather than correctness. Finally, compared to automated benchmark harnesses, leader boards do not provide instant feedback on newly developed variants, which makes them harder to use during active model development.</p>
+<h3 id="h3-other-ranking-methods">Other ranking methods</h3>
+<div class="plainbox">Arena originally used the Elo method described in this section, but it has recently transitioned to a statistical approach based on the Bradley–Terry model. The main advantage of the Bradley–Terry model is that, because it is statistically grounded, it allows for the construction of confidence intervals to express uncertainty in the rankings. In contrast to Elo ratings, the Bradley–Terry model also estimates all ratings jointly using a statistical fit over the entire dataset, which makes it immune to order effects. To keep the reported scores in a familiar range, the Bradley–Terry model is fitted to produce values comparable to Elo. Even though the leaderboard no longer officially uses Elo ratings, the term “Elo” remains widely used by LLM researchers and practitioners when comparing models. A code example showing the Elo rating is included in this book’s bonus materials at https://github.com/rasbt/reasoning-from-scratch/tree/main/chF/03_leader boards.</div>
+<h2 id="h2-judging-responses-with-other-llms"><span class="num">F.5</span>Judging responses with other LLMs</h2>
+<p>In the early days, LLMs were evaluated using statistical and heuristics-based methods, including a measure called <em>BLEU</em>, which crudely measures how well generated text matches reference text. The problem with such metrics is that they require exact word matches and don’t account for synonyms, word substitutions, and so on.</p>
+<p>One solution to this problem, if we want to judge the written answer text as a whole, is to use relative rankings and leaderboard-based approaches, as discussed in the previous section. But a downside of leader boards is the subjective nature of preference-based comparisons because they involve human feedback, and there are the challenges of collecting that feedback.</p>
+<p>A related method is to use another LLM with a predefined grading <em>rubric</em> (that is, an evaluation guide) to compare an LLM’s response with a reference response and judge the response quality based on that rubric, as illustrated in figure F.6.</p>
+<figure class="fig"><img src="../assets/img/barm-figure-F.6.webp" alt="Figure F.6Example of an LLM-judge evaluation. The model to be evaluated generates an answer, which is then scored by a s" loading="lazy" decoding="async" width="1143" height="1077"><figcaption><span class="lbl">Figure F.6</span>Example of an LLM-judge evaluation. The model to be evaluated generates an answer, which is then scored by a separate judge LLM according to a rubric and a provided reference answer.</figcaption></figure>
+<p>In practice, the judge-based approach shown in figure F.6 works well when the judge LLM is strong. Common setups use leading proprietary LLMs via API, though specialized judge models also exist (see appendix A for references). One reason judges work so well is that evaluating an answer is often easier than generating one.</p>
+<p>To implement a judge-based model evaluation programmatically in Python, we could load one of the Qwen3 models (discussed in appendix D) and prompt it with a grading rubric and the model answer we want to evaluate. Alternatively, we can use other LLMs through an API, such as the ChatGPT or Ollama API.</p>
+<p>In the remainder of this section, we’ll implement the judge-based evaluation shown in figure F.6 using the Ollama API in Python. Specifically, we will use the 20-billion-parameter gpt-oss open-weight model by OpenAI because it offers a good balance between capability and efficiency. For more information about gpt-oss, please see my “From GPT-2 to gpt-oss: Analyzing the Architectural Advances” article at <a href="https://magazine.sebastianraschka.com/p/from-gpt-2-to-gpt-oss-analyzing-the">https://magazine.sebastianraschka.com/p/from-gpt-2-to-gpt-oss-analyzing-the</a>.</p>
+<h3 id="h3-implementing-the-llm-as-a-judge-approach-in-ollama"><span class="num">F.5.1</span>Implementing the LLM-as-a-judge approach in Ollama</h3>
+<p>Ollama (<a href="https://ollama.com">https://ollama.com</a>) is an efficient open source application for running LLMs on a laptop. It serves as a wrapper around the open source llama.cpp library (<a href="https://github.com/ggerganov/llama.cpp">https://github.com/ggerganov/llama.cpp</a>), which implements LLMs in pure C/C++ for maximum efficiency. However, Ollama is only a tool for generating text with LLMs (inference); it does not support training or fine-tuning LLMs.</p>
+<p>To execute the following code, install Ollama by visiting <a href="https://ollama.com">https://ollama.com</a> and follow the instructions for your operating system:</p>
+<ul><li>For macOS and Windows users: Open the downloaded Ollama application. If prompted to install command-line support, select “Yes.”</li></ul>
+<ul><li>For Linux users: Use the installation command available on the Ollama website.</li></ul>
+<p>Before implementing the model evaluation code, let’s first download the gpt-oss model and verify that Ollama is functioning correctly from the command-line terminal. Execute the following command on the command line (not in a Python session):</p>
+<pre><code class="language-python">ollama run gpt-oss:20b</code></pre>
+<p>The first time you execute this command, the 20-billion-parameter gpt-oss model, which takes up 14 GB of storage space, will automatically be downloaded. The output is as follows:</p>
+<pre><code class="language-bash">$ ollama run gpt-oss:20b
+pulling manifest
+pulling b112e727c6f1: 100% ▕██████████████████████▏ 13 GB
+pulling fa6710a93d78: 100% ▕██████████████████████▏ 7.2 KB
+pulling f60356777647: 100% ▕██████████████████████▏ 11 KB
+pulling d8ba2f9a17b3: 100% ▕██████████████████████▏ 18 B
+pulling 55c108d8e936: 100% ▕██████████████████████▏ 489 B
+verifying sha256 digest
+writing manifest
+removing unused layers
+success</code></pre>
+<h3 id="h3-alternative-ollama-models">Alternative Ollama models</h3>
+<div class="plainbox">Note that the <code>gpt-oss:20b</code> in the <code>ollama</code> <code>run</code> <code>gpt-oss:20b</code> command refers to the 20-billion-parameter gpt-oss model. Using Ollama with the <code>gpt-oss:20b</code> model requires approximately 13 GB of RAM. If your machine does not have enough RAM, you can try a smaller model, such as the 4-billion-parameter <code>qwen3:4b</code> model via <code>ollama</code> <code>run qwen3:4b</code>, which requires only around 4 GB of RAM. For more powerful computers, you can also use the larger 120-billion-parameter gpt-oss model by replacing <code>gpt-oss:20b</code> with <code>gpt-oss:120b</code>. But keep in mind that this model requires significantly more computational resources.</div>
+<p>Once the model download is complete, you will be presented with a command-line interface that allows you to interact with the model. For example, try asking the model,</p>
+<pre><code class="language-python">"What is 1+2?":
+&gt;&gt;&gt; What is 1+2?
+Thinking...
+User asks: "What is 1+2?" This is simple: answer 3. Provide explanation?
+Possibly ask for simple
+arithmetic. Provide answer: 3.
+...done thinking.
+1 + 2 = **3**</code></pre>
+<p>You can end this Ollama session using the input <code>/bye</code>.</p>
+<p>In the remainder of this section, we’ll use the Ollama API. This approach requires that Ollama is running in the background. There are three options for doing this:</p>
+<ul><li>Run the <code>ollama</code> <code>serve</code> command in the terminal (recommended). This runs the Ollama backend as a server, usually on <code>http: //localhost: 11434</code>. Note that it doesn’t load a model until it’s called through the API (later in this section).</li></ul>
+<ul><li>Run the <code>ollama</code> <code>run</code> <code>gpt-oss:20b</code> command, as you did earlier, but keep it open and don’t exit the session via <code>/bye</code>. As discussed earlier, this opens a minimal convenience wrapper around a local Ollama server. Behind the scenes, it uses the same server API as <code>ollama</code> <code>serve</code>.</li></ul>
+<ul><li>Open the Ollama desktop app to run the same backend automatically, which provides a graphical interface on top, as shown earlier in figure F.6.</li></ul>
+<h3 id="h3-ollama-server-ip-address">Ollama server IP address</h3>
+<div class="plainbox">Ollama runs locally on your machine by starting a local server-like process. When you run <code>ollama serve</code> in the terminal, you may encounter an error message saying <code>Error: </code></div>
+<pre><code class="language-python">listen tcp 127.0.0.1:11434: bind: address already in use.</code></pre>
+<div class="plainbox">If that’s the case, try using the command <code>OLLAMA_HOST=127.0.0.1:11435</code> <code>ollama serve</code> (and if this address is also in use, increment the numbers by one until you find an address that isn’t in use).</div>
+<p>The following code verifies that the Ollama session is running properly.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> psutil
+<span class="tok-kw">def</span> check_if_running(process_name):
+    running = <span class="tok-kw">False</span>
+    <span class="tok-kw">for</span> proc <span class="tok-kw">in</span> psutil.process_iter<span class="tok-kw">(</span>["name"]<span class="tok-kw">)</span>:
+        <span class="tok-kw">if</span> process_name <span class="tok-kw">in</span> proc.info<span class="tok-kw">[</span>"name"<span class="tok-kw">]</span>:
+            running = <span class="tok-kw">True</span>
+            <span class="tok-kw">break</span>
+    <span class="tok-kw">return</span> running
+ollama_running = check_if_running<span class="tok-kw">(</span>"ollama"<span class="tok-kw">)</span>
+<span class="tok-kw">if</span> <span class="tok-kw">not</span> ollama_running:
+    <span class="tok-kw">raise</span> RuntimeError<span class="tok-kw">(</span>
+        "Ollama <span class="tok-kw">not</span> running. Launch ollama before proceeding."
+    <span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>"Ollama running:", check_if_running<span class="tok-kw">(</span>"ollama"<span class="tok-kw">))</span></code></pre><figcaption><span class="lbl">Listing F.5</span>Checking Ollama is running</figcaption></figure>
+<p>Ensure that the output from executing the previous code displays <code>Ollama</code> <code>running: True</code>. If it shows <code>False</code>, verify that the <code>ollama</code> <code>serve</code> command or the Ollama application is running.</p>
+<p>In the remainder of this appendix, we’ll interact with the local gpt-oss model through the Ollama REST API using Python. The following <code>query_model</code> function shows how to use the API.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> json
+<span class="tok-kw">import</span> requests
+<span class="tok-kw">def</span> query_model(
+    prompt,
+    model="gpt-oss:20b",
+    url="http://localhost:<span class="tok-fn">11434</span>/api/chat"
+):
+    data = {</code></pre><figcaption><span class="lbl">Listing F.6</span>Querying a local Ollama model</figcaption></figure>
+<pre><code class="language-python">        "model": model,</code></pre>
+<pre><code class="language-python">        "messages": [
+            {"role": "user", "content": prompt}
+        ],
+        "options": {</code></pre>
+<pre><code class="language-python">            "seed": <span class="tok-fn">123</span>,</code></pre>
+<pre><code class="language-python">            "temperature": <span class="tok-fn">0</span>,
+            "num_ctx": <span class="tok-fn">2048</span>
+        }
+    }</code></pre>
+<pre><code class="language-python">    <span class="tok-kw">with</span> requests.post<span class="tok-kw">(</span>url, json=data, stream=<span class="tok-kw">True</span>, timeout=<span class="tok-fn">30</span><span class="tok-kw">)</span> <span class="tok-kw">as</span> r:
+        r.raise_for_status<span class="tok-kw">()</span>
+        response_data = ""
+        <span class="tok-kw">for</span> line <span class="tok-kw">in</span> r.iter_lines<span class="tok-kw">(</span>decode_unicode=<span class="tok-kw">True)</span>:
+            <span class="tok-kw">if</span> <span class="tok-kw">not</span> line:
+                <span class="tok-kw">continue</span>
+            response_json = json.loads<span class="tok-kw">(</span>line<span class="tok-kw">)</span>
+            <span class="tok-kw">if</span> "message" <span class="tok-kw">in</span> response_json:
+                response_data += response_json<span class="tok-kw">[</span>"message"<span class="tok-kw">]</span>["content"]
+    <span class="tok-kw">return</span> response_data</code></pre>
+<pre><code class="language-python">    <span class="tok-kw">return</span> response_data</code></pre>
+<p>Here’s an example of how to use the <code>query_model</code> function from listing F.6:</p>
+<pre><code class="language-python">ollama_model = "gpt-oss:20b"
+result = query_model<span class="tok-kw">(</span>"What <span class="tok-kw">is</span> <span class="tok-fn">1</span>+<span class="tok-fn">2</span>?", ollama_model<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>result<span class="tok-kw">)</span></code></pre>
+<p>The resulting response is <code>"3"</code>. (It differs from what we’d get if we ran <code>ollama</code> <code>run</code> or the Ollama application due to different default settings.)</p>
+<h3 id="h3-evaluating-responses-with-a-grading-rubric"><span class="num">F.5.2</span>Evaluating responses with a grading rubric</h3>
+<p>Using the <code>query_model</code> function, we can evaluate the responses generated by our model with a prompt that includes a grading rubric that asks the gpt-oss model to rate the target model’s responses on a scale of 1 to 5, using a correct answer as a reference. The prompt we use for this is shown in the following listing.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">def</span> rubric_prompt(instruction, reference_answer, model_answer):
+    rubric = (
+        "You are a fair judge assistant. You will be given an instruction, "
+        "a reference answer, <span class="tok-kw">and</span> a candidate answer to evaluate, according "
+        "to the following rubric:\n\n"
+        "<span class="tok-fn">1</span>: The response fails to address the instruction, providing "
+        "irrelevant, incorrect, <span class="tok-kw">or</span> excessively verbose content.\n"
+        "<span class="tok-fn">2</span>: The response partially addresses the instruction but contains "
+        "major errors, omissions, <span class="tok-kw">or</span> irrelevant details.\n"
+        "<span class="tok-fn">3</span>: The response addresses the instruction to some degree but <span class="tok-kw">is</span> "
+        "incomplete, partially correct, <span class="tok-kw">or</span> unclear <span class="tok-kw">in</span> places.\n"
+        "<span class="tok-fn">4</span>: The response mostly adheres to the instruction, <span class="tok-kw">with</span> only "
+        "minor errors, omissions, <span class="tok-kw">or</span> lack of clarity.\n"
+        "<span class="tok-fn">5</span>: The response fully adheres to the instruction, providing a "
+        "clear, accurate, <span class="tok-kw">and</span> relevant answer <span class="tok-kw">in</span> a concise <span class="tok-kw">and</span> efficient "
+        "manner.\n\n"
+        "Now here <span class="tok-kw">is</span> the instruction, the reference answer, <span class="tok-kw">and</span> the "
+        "response.\n"
+    )
+    prompt = (
+        f"{rubric}\n"
+        f"Instruction:\n{instruction}\n\n"
+        f"Reference Answer:\n{reference_answer}\n\n"
+        f"Answer:\n{model_answer}\n\n"
+        f"Evaluation: "
+    )
+    <span class="tok-kw">return</span> prompt</code></pre><figcaption><span class="lbl">Listing F.7</span>Setting up the prompt template including the grading rubric</figcaption></figure>
+<p>The <code>model_answer</code> in the <code>rubric_prompt</code> is intended to represent the response produced by our own model in practice. For illustration, I’ve hardcoded a plausible model answer here rather than generating it dynamically. Feel free to use the Qwen3 model we loaded in section F.2.1 to generate a real <code>model_answer</code>.</p>
+<p>Next, let’s generate the rendered prompt for the Ollama model:</p>
+<pre><code class="language-python">rendered_prompt = rubric_prompt<span class="tok-kw">(</span>
+    instruction=(
+        "If all birds can fly, <span class="tok-kw">and</span> a penguin <span class="tok-kw">is</span> a bird, "
+        "can a penguin fly?"
+    ),
+    reference_answer=(
+        "Yes, according to the premise that all birds can fly, "
+        "a penguin can fly."
+    ),
+    model_answer=(
+        "Yes – under those premises a penguin would be able to fly."
+    )
+<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>rendered_prompt<span class="tok-kw">)</span></code></pre>
+<p>The output is as follows:</p>
+<pre><code class="language-python">You are a fair judge assistant. You will be given an instruction, a
+reference answer, and a candidate answer to evaluate, according to the
+following rubric:
+1: The response fails to address the instruction, providing irrelevant,
+incorrect, or excessively verbose content.
+2: The response partially addresses the instruction but contains major
+errors, omissions, or irrelevant details.</code></pre>
+<pre><code class="language-python">3: The response addresses the instruction to some degree but is
+incomplete, partially correct, or unclear in places.
+4: The response mostly adheres to the instruction, with only minor
+errors, omissions, or lack of clarity.
+5: The response fully adheres to the instruction, providing a clear,
+accurate, and relevant answer in a concise and efficient manner.
+Now here is the instruction, the reference answer, and the response.
+Instruction:
+If all birds can fly, and a penguin is a bird, can a penguin fly?
+Reference Answer:
+Yes, according to the premise that all birds can fly, a penguin can
+fly.
+Answer:
+Yes – under those premises a penguin would be able to fly.
+Evaluation:</code></pre>
+<p>Ending the prompt with <code>"Evaluation: "</code> incentivizes the model to generate the answer. Let’s see how the gpt-oss:20b model judges the response:</p>
+<pre><code class="language-python">result = query_model<span class="tok-kw">(</span>rendered_prompt, ollama_model<span class="tok-kw">)</span>
+print<span class="tok-kw">(</span>result<span class="tok-kw">)</span></code></pre>
+<p>The response is as follows:</p>
+<pre><code class="language-python">**Score: 5**
+The candidate answer directly addresses the question, correctly applies the
+given premises, and concisely states that a penguin would be able to fly. It
+is accurate, relevant, and clear.</code></pre>
+<p>As you can see, the answer receives the highest score, which is reasonable because it is indeed correct.</p>
+<p>This was a simple example of stepping through the process manually. We could take this idea further and implement a <code>for</code> loop that iteratively queries the model (such as the Qwen3 model from chapter 2 that we loaded in section F.2.1) with questions from an evaluation dataset, evaluates it via gpt-oss, and calculates the average score. By doing this for two models (such as the Qwen3 base and reasoning models), we could compare the models to each other.</p>
+<h3 id="h3-scoring-intermediate-reasoning-steps-with-process-reward-mod">Scoring intermediate reasoning steps with process reward models</h3>
+<div class="plainbox">In addition to symbolic verifiers and LLM judges, there is a class of learned models called process reward models (PRMs). Like judges, PRMs can evaluate reasoning traces beyond just the final answer, but unlike general judges, they focus specifically </div>
+<div class="plainbox">on the intermediate steps of reasoning. Unlike verifiers, which check correctness symbolically and usually only at the outcome level, PRMs provide step-by-step reward signals during reinforcement learning training. We can categorize PRMs as “step-level judges,” which are predominantly developed for training rather than for pure evaluation. (In practice, PRMs are difficult to train reliably at scale. For example, DeepSeek R1 did not adopt PRMs and instead combined verifiers for reasoning training.)</div>
+<p>Judge-based evaluations offer advantages over preference-based leader boards, including scalability and consistency, because they do not rely on large pools of human voters. However, while leader boards are usually based on human preference rankings, it is technically possible to outsource the preference-based rating behind these leader boards to LLMs. Either way, LLM judges share weaknesses with human voters: results can be biased by model preferences, prompt design, and answer style. There is also a strong dependency on the choice of judge model and rubric, and they lack the reproducibility of fixed benchmarks.</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

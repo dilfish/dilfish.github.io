@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>4a. 第 4 章数学详解：温度缩放与 softmax 采样 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="04a-temperature-math.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>4a. 第 4 章数学详解：温度缩放与 softmax 采样</h1>
+<div class="plainbox">
+这一页解释 <b>logits 怎么变成一个采样</b>，以及 temperature 到底在动什么。
+它的重要性在于：<b>self-consistency 采样出不同答案这件事，完全依赖这里的机制。</b>没有温度控制，同一个 prompt 采样 8 次会得到 8 个几乎一样的答案，投票就没有意义了。
+</div>
+<h2>一、生成下一个 token 的三个步骤</h2>
+<p>用原文的例子：<code>ex_prompt = "The capital of Germany is"</code>，作者把流程拆成 figure 4.6 的三步。</p>
+<ol class="steps">
+<li><b>编码</b>：文本转 token ID。原文得到 <code>[785, 6722, 315, 9856, 374]</code>，长度 5。</li>
+<li><b>前向传播</b>：得到 <code>logits</code>，形状 <code>[1, 151936]</code>。151,936 是 Qwen3 0.6B 的词表大小。</li>
+<li><b>选一个</b>：<code>torch.argmax(logits)</code> 给出 <code>19846</code>，即 <code>" Berlin"</code>。</li>
+</ol>
+<pre><code><span class="tok-kw">with</span> torch.inference_mode():
+    next_token_logits = model(input_token_ids)[:, <span class="tok-nu">-1</span>]
+<span class="tok-cm"># 形状 [1, 151936]；[:, -1] 取最后一个位置的预测（下一个 token 的分布）</span>
+max_token_id = torch.argmax(next_token_logits)  <span class="tok-cm"># 19846</span></code></pre>
+<div class="eq-note">
+<b><code>[:, -1]</code> 为什么这样取：</b>输入 5 个 token，模型输出 5 行预测（<code>[5, 151936]</code>），但只有<b>最后一行</b>对应「下一个新 token」。这就是前面 6.8 节讲的因果掩码错位。
+</div>
+<h2>二、logits 是什么，为什么不能直接用</h2>
+<p>logits 是输出层给出的、每个词表条目的一个<b>未归一化的分数</b>，实测范围约 \(-8\) 到 \(20\)，<code>" Berlin"</code> 大约是 20。</p>
+<p>它们有两个问题，所以不能直接当概率用：</p>
+<ol class="steps">
+<li><b>不是概率</b>：可以取负数，且<b>不保证总和为 1</b>。概率必须非负且和为 1。</li>
+<li><b>无法直接采样</b>：因为有负值，你不能写 <code>random() * sum(logits)</code> 这种代码来做按比例抽样。</li>
+</ol>
+<h2>三、softmax：把 logits 变成概率</h2>
+
+
+\[
+\text{softmax}(\mathbf{z})_i = \frac{\exp(z_i)}{\sum_{j=1}^{|V|}\exp(z_j)}, \qquad \sum_i \text{softmax}(\mathbf{z})_i = 1
+\]
+
+
+<div class="prereq">
+<span class="tag">预备知识：指数函数的三条性质与求和记号</span>
+<p>① \(\exp(x) = e^x &gt; 0\) 对一切实数 \(x\) 恒成立；② \(\exp(a-b) = \exp(a)/\exp(b)\)；③ \(\exp\) 严格单调递增：\(a &gt; b \Rightarrow e^a &gt; e^b\)。另注意分母 \(\sum_{j=1}^{|V|}\exp(z_j)\) 里<b>没有 \(i\)</b>——它对每个 \(i\) 都是同一个常数。</p>
+</div>
+<div class="derivation">
+<span class="tag">推导：softmax 的三个性质</span>
+<p><b>恒正。</b>分子 \(\exp(z_i) &gt; 0\)，分母是 \(|V|\) 个正数之和 \(&gt; 0\)，故每一项 \(&gt; 0\)。</p>
+<p><b>归一（和为 1）。</b>把所有项相加：</p>
+<p>\[
+\sum_{i=1}^{|V|} \text{softmax}(\mathbf{z})_i
+= \sum_{i=1}^{|V|} \frac{\exp(z_i)}{\sum_{j=1}^{|V|}\exp(z_j)}
+= \frac{\sum_{i=1}^{|V|}\exp(z_i)}{\sum_{j=1}^{|V|}\exp(z_j)}
+= 1
+\]</p>
+<p>关键一步：分母与求和指标 \(i\) 无关，可以整体提到 \(\sum_i\) 外面；此时分子 \(\sum_i \exp(z_i)\) 与分母 \(\sum_j \exp(z_j)\) 是<b>同一个和</b>（只是哑指标名字不同），相除得 1。</p>
+<p><b>保序。</b>若 \(z_a &gt; z_b\)，由 \(\exp\) 单调递增得 \(\exp(z_a) &gt; \exp(z_b)\)，分母相同，故 \(\text{softmax}_a &gt; \text{softmax}_b\)——logit 的排名原样保留。</p>
+</div>
+<pre><code>rescaled_logits = scale_logits_by_temperature(next_token_logits, <span class="tok-nu">5.0</span>)
+next_token_probas = torch.softmax(rescaled_logits, dim=<span class="tok-nu">-1</span>)
+<span class="tok-fn">print</span>(<span class="tok-st">"Probability sum:"</span>, torch.sum(next_token_probas))  <span class="tok-cm"># 1.0000</span></code></pre>
+<h3>3.1 为什么要减最大值（数值稳定）</h3>
+<p>\(\exp(z_i)\) 里的 \(z_i\) 可以是 20，\(\exp(20) \approx 4.85 \times 10^8\)。如果某个 logit 是 100，\(\exp(100) \approx 2.7 \times 10^{43}\)——float32 的上限约 \(3.4 \times 10^{38}\)，<b>直接溢出</b>。</p>
+<p>标准做法是分子分母同时减去最大值 \(m = \max_j z_j\)：</p>
+
+
+\[
+\frac{\exp(z_i - m)}{\sum_j \exp(z_j - m)} \;\; \xrightarrow{\; \times e^{-m}\;} \;\; \frac{\exp(z_i)}{\sum_j \exp(z_j)}
+\]
+
+
+<div class="derivation">
+<span class="tag">推导：减最大值为什么等价</span>
+<p>用恒等式 \(\exp(a - b) = \exp(a)\cdot\exp(-b)\) 把每项拆开：</p>
+<p>\[
+\frac{\exp(z_i - m)}{\sum_j \exp(z_j - m)}
+= \frac{\exp(z_i)\cdot e^{-m}}{\sum_j \big(\exp(z_j)\cdot e^{-m}\big)}
+= \frac{\exp(z_i)\cdot e^{-m}}{e^{-m}\cdot\sum_j \exp(z_j)}
+\]</p>
+<p>分母里 \(e^{-m}\) 与求和指标 \(j\) 无关，可提到求和号外面；然后分子分母的 \(e^{-m}\) 约掉，得到右边。换句话说，<b>分子分母同乘 \(e^{+m}\)</b>（原文箭头上写 \(e^{-m}\) 是笔误，应为 \(e^{+m}\)）。</p>
+<p>数值意义：减去 \(m\) 后所有指数的输入都 \(\le 0\)，\(\exp\) 的值落在 \((0,1]\)，float32 下既不会上溢，分母也不会下溢成 0。</p>
+</div>
+<p>数学上完全等价（分子分母同乘 \(e^{-m}\)），但所有指数的输入都变成 \(\le 0\)，<b>\(\exp\) 的结果必然在 \((0, 1]\) 区间</b>，永远不会溢出。PyTorch 的 <code>torch.softmax</code> / <code>torch.log_softmax</code> 内部都做了这件事。</p>
+<div class="key">
+<span class="tag">这解释了一个 API 设计</span>
+<p>为什么不写 <code>torch.log(torch.softmax(x))</code>？因为那样要过两次浮点：先 <code>softmax</code> 可能算出极小的数（比如 \(10^{-40}\)，bfloat16 下就是 0），再取 log 就得到 \(-\infty\)。<code>torch.log_softmax</code> 在 log 空间里做数值稳定版本，一次到位。</p>
+<p>原文在 5.5 节也提到：<i>In practice, I prefer to use the torch.softmax function because it has some additional numerical stability improvements</i>，并且有 Warning 说 <code>softmax</code> 配 <code>sum</code>、<code>log_softmax</code> 配 <code>prod</code> 是「技术上可行但数学上错误」的组合。</p>
+</div>
+<h2>四、温度缩放：动的到底是什么</h2>
+<pre><code><span class="tok-kw">def</span> <span class="tok-fn">scale_logits_by_temperature</span>(logits, temperature):
+    <span class="tok-kw">if</span> temperature &lt;= <span class="tok-nu">0</span>:
+        <span class="tok-kw">raise</span> <span class="tok-fn">ValueError</span>(<span class="tok-st">"Temperature must be positive"</span>)
+    <span class="tok-kw">return</span> logits / temperature</code></pre>
+
+
+\[
+z_i^{(T)} = \frac{z_i}{T}, \qquad
+P_T(i) = \text{softmax}\!\left(\frac{\mathbf{z}}{T}\right)_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}
+\]
+
+
+<p>关键在于<b>原文指出的这一点</b>：<i>重要的不是某个 logit 的绝对高度，而是 logit 之间的差异如何变化。</i></p>
+<h3>4.1 温度如何改变「差距」</h3>
+<p>设两个竞争 token 的 logit 差为 \(\Delta = z_1 - z_2\)。它们概率之比是：</p>
+
+
+\[
+\frac{P(1)}{P(2)} = \frac{\exp(z_1/T)}{\exp(z_2/T)} = \exp\!\left(\frac{z_1 - z_2}{T}\right) = \exp\!\left(\frac{\Delta}{T}\right)
+\]
+
+
+<div class="derivation">
+<span class="tag">推导：概率比只看 logit 差</span>
+<p>把 \(P(1), P(2)\) 的定义代入，记公共分母 \(S = \sum_j \exp(z_j/T)\)：</p>
+<p>\[
+\frac{P(1)}{P(2)}
+= \frac{\exp(z_1/T)\,/\,S}{\exp(z_2/T)\,/\,S}
+= \frac{\exp(z_1/T)}{\exp(z_2/T)}
+\]</p>
+<p>分母 \(S\) 在相除时约掉——<b>这就是为什么只有相对差距 \(\Delta\) 重要，绝对高度不重要</b>。再用 \(\exp(a)/\exp(b) = \exp(a-b)\)：</p>
+<p>\[
+\frac{\exp(z_1/T)}{\exp(z_2/T)} = \exp\!\left(\frac{z_1}{T} - \frac{z_2}{T}\right) = \exp\!\left(\frac{\Delta}{T}\right)
+\]</p>
+<p>于是温度的作用一目了然：\(T &lt; 1\) 时 \(\Delta/T &gt; \Delta\)，指数更大，比值拉大（更尖锐）；\(T &gt; 1\) 时反之（更平坦）。</p>
+</div>
+<p>所以：</p>
+<div class="tablewrap">
+<table>
+<thead><tr><th>温度</th><th>对 \(\Delta\) 的作用</th><th>概率比</th><th>行为</th></tr></thead>
+<tbody>
+<tr><td>\(T = 1.0\)</td><td>不变</td><td>\(e^{\Delta}\)</td><td>原始分布</td></tr>
+<tr><td>\(T &lt; 1.0\)</td><td>\(\Delta\) <b>放大</b></td><td>\(e^{\Delta/T}\)，<b>更大</b></td><td>更尖锐（sharper），更确定</td></tr>
+<tr><td>\(T &gt; 1.0\)</td><td>\(\Delta\) <b>压缩</b></td><td>\(e^{\Delta/T}\)，<b>更小</b></td><td>更平坦（flatter），更随机</td></tr>
+</tbody>
+</table>
+</div>
+<div class="key">
+<span class="tag">用原文的实测数字</span>
+<p><code>" Berlin"</code>（logit ≈ 20）在 <b>T = 5.0</b> 时概率是 <b>0.0003</b>（0.03%）；在 <b>T = 0.5</b> 时概率是 <b>0.3398</b>（34%），其他 token 全部趋近 0。</p>
+<p>也就是说，把温度从 5 降到 0.5，那个 token 的概率放大了<b>一千多倍</b>。这就是「sharper」的具体含义。</p>
+</div>
+<h3>4.2 极限情况</h3>
+
+
+\[
+T \to 0^+ \;\Longrightarrow\; P(i) \to \begin{cases} 1 & \arg\max_j z_j = i \\ 0 & \text{otherwise} \end{cases}
+\qquad
+T \to \infty \;\Longrightarrow\; P(i) \to \frac{1}{|V|}
+\]
+
+
+<div class="prereq">
+<span class="tag">预备知识：\(\lim_{x\to-\infty}e^x = 0\)</span>
+<p>\(e^x = 1/e^{-x}\)；当 \(x \to -\infty\) 时分母 \(e^{-x} \to +\infty\)，故极限为 0。另记住 \(\exp(0) = 1\)。</p>
+</div>
+<div class="derivation">
+<span class="tag">推导：两个极限</span>
+<p><b>\(T \to 0^+\)（变 one-hot）。</b>设 \(z_1\) 是唯一的最高 logit，记它与其他项的差距 \(\Delta_j = z_1 - z_j &gt; 0\)（\(j \ne 1\)）。把 \(P(1)\) 的分子分母同除 \(\exp(z_1/T)\)：</p>
+<p>\[
+P(1) = \frac{\exp(z_1/T)}{\sum_j \exp(z_j/T)}
+= \frac{1}{1 + \sum_{j \ne 1}\exp\!\big(\frac{z_j - z_1}{T}\big)}
+= \frac{1}{1 + \sum_{j \ne 1}\exp\!\big(-\frac{\Delta_j}{T}\big)}
+\]</p>
+<p>当 \(T \to 0^+\)，\(-\Delta_j/T \to -\infty\)，每一项 \(\exp(-\Delta_j/T) \to 0\)，分母 \(\to 1\)，故 \(P(1) \to 1\)。而对 \(i \ne 1\)，\(P(i) = P(1)\cdot\exp(-\Delta_i/T) \to 1 \times 0 = 0\)。</p>
+<p><b>\(T \to \infty\)（变均匀）。</b>\(z_i/T \to 0\)，故 \(\exp(z_i/T) \to \exp(0) = 1\)。每个 token 的概率都趋向 \(\frac{1}{\sum_j 1} = \frac{1}{|V|}\)——与 logit 完全无关的均匀分布。</p>
+</div>
+<p>原文的实际演示很有说服力：<b>T = 5.0 下采样 1 个 token，得到的是 <code>65094</code>，即 <code>" mistress"</code></b>——在「德国的首都是」这个语境下完全说不通。就是这么被随机出来的。</p>
+<div class="warn">
+<span class="tag">这就是 <code>multinomial</code> 的意义</span>
+<p>如果用 <code>argmax</code>（贪心解码），温度<b>完全不起作用</b>——argmax 只看排名，不看分值。所以原文的生成函数里是 <code>if temperature is None or temperature == 0.0: next_token = torch.argmax(...)</code>，走另一条分支。</p>
+</div>
+<h2>五、multinomial 采样</h2>
+<pre><code>torch.manual_seed(<span class="tok-nu">123</span>)
+<span class="tok-fn">print</span>(<span class="tok-st">"Sampled token:"</span>, torch.multinomial(next_token_probas.cpu(), num_samples=<span class="tok-nu">1</span>))</code></pre>
+<p>\(\text{multinomial}(\mathbf{p}, k)\) 的定义：按概率 \(p_i\) 抽取 \(k\) 次，<b>有放回</b>。数学上等价于对每个 \(i\) 独立做一次 categorical 采样，\(\Pr(\text{抽到 } i) = p_i\)。</p>
+<p>所以整个采样链是：</p>
+
+
+\[
+\text{logits} \xrightarrow{\ \div T\ } \frac{\mathbf{z}}{T} \xrightarrow{\ \text{softmax}\ } \mathbf{P} \xrightarrow{\ \text{multinomial}\ } y_t
+\]
+
+
+<div class="eq-note">
+<b>关于 <code>.cpu()</code>：</b>原文把采样放在 CPU 上做，并说明原因——<code>torch.multinomial()</code> 在 CUDA 和 MPS 上结果可能不同（作者在 PyTorch 2.9 上观察到大 num_samples 时甚至会崩溃）。放 CPU 保证可复现。
+</div>
+<h2>六、为什么这套机制是 self-consistency 的前提</h2>
+<p>第 4.6 节的 self-consistency 要「同一个 prompt 生成 N 个不同答案，然后对最终答案投票」。它需要：</p>
+<ol class="steps">
+<li>每次采样<b>足够随机</b>，否则 N 个答案完全相同，投票退化为 \(N\) 选 1 → 温度要<b>大于 0</b>（原文用 0.8）。</li>
+<li>但又<b>不能太随机</b>，否则全是废话。top-p 过滤（下一页详解）负责砍掉低概率 token。</li>
+<li>各次采样<b>互相独立</b>，所以可以<b>并行</b>（有多 GPU 的话），用户等待时间不增加。</li>
+</ol>
+<p>原文的措辞：<i>Since the multiple answers generated with this technique are independent of each other, this can be implemented through parallel sampling</i>。</p>
+<div class="key">
+<span class="tag">温度的选择是个权衡</span>
+<p>T 太小 → 每次采样结果一样，self-consistency 退化成单次生成，没有任何增益。<br>
+T 太大 → 答案全是噪声，投票结果比单次生成还差。<br>
+<b>0.8 是这类数学任务上的经验值</b>，既保证多样性又不至于失控。</p>
+</div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

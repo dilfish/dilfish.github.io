@@ -1,0 +1,38 @@
+/* 推理模型：从零构建 —— 系列元信息（由 assets/js/nav.js 读取） */
+window.SERIES = {
+  brand: '推理模型：从零构建',
+  chapters: [
+    { file: '00-preface.html', num: '0', title: '关于本书' },
+    { file: '01-understanding-reasoning.html', num: '1', title: '理解推理模型' },
+    { file: '02-text-generation.html', num: '2', title: '用预训练 LLM 生成文本' },
+    { file: '03-evaluating.html', num: '3', title: '评估推理模型' },
+    { file: '04-inference-scaling.html', num: '4', title: '推理时扩展' },
+    { file: '04a-temperature-math.html', num: '4a', title: '第 4 章数学详解：温度缩放与 softmax 采样', label: '第 4 章 · 数学详解' },
+    { file: '04b-topp-math.html', num: '4b', title: '第 4 章数学详解：top-p（nucleus）过滤', label: '第 4 章 · 数学详解' },
+    { file: '04c-multinomial-math.html', num: '4c', title: '第 4 章数学详解：多项式抽样', label: '第 4 章 · 数学详解' },
+    { file: '05-self-refinement.html', num: '5', title: '自我精炼' },
+    { file: '05a-logprob-math.html', num: '5a', title: '第 5 章数学详解：从概率到 logprob', label: '第 5 章 · 数学详解' },
+    { file: '06-rl-training.html', num: '6', title: '用强化学习训练推理模型' },
+    { file: '06a-rlhf-math.html', num: '6a', title: '第 6 章数学详解：RLHF 偏好目标与 PPO', label: '第 6 章 · 数学详解' },
+    { file: '06b-grpo-math.html', num: '6b', title: '第 6 章数学详解：GRPO 目标函数', label: '第 6 章 · 数学详解' },
+    { file: '06c-seq-logprob-math.html', num: '6c', title: '第 6 章数学详解：序列 logprob 与策略梯度损失', label: '第 6 章 · 数学详解' },
+    { file: '06d-bt-selfcheck.html', num: '6d', title: '第 6 章数学详解：Bradley–Terry 与自查题', label: '第 6 章 · 数学详解' },
+    { file: '07-improving-grpo.html', num: '7', title: '改进 GRPO' },
+    { file: '07a-advantage-math.html', num: '7a', title: '第 7 章数学详解：advantage 统计量与熵', label: '第 7 章 · 数学详解' },
+    { file: '07b-clip-math.html', num: '7b', title: '第 7 章数学详解：裁剪策略比率', label: '第 7 章 · 数学详解' },
+    { file: '07c-kl-math.html', num: '7c', title: '第 7 章数学详解：KL 正则项', label: '第 7 章 · 数学详解' },
+    { file: '08-distillation.html', num: '8', title: '蒸馏推理模型' },
+    { file: '08a-crossentropy-math.html', num: '8a', title: '第 8 章数学详解：交叉熵损失', label: '第 8 章 · 数学详解' },
+    { file: 'a-references.html', num: 'A', title: '参考文献与延伸阅读' },
+    { file: 'b-exercises.html', num: 'B', title: '习题解答' },
+    { file: 'c-qwen3-source.html', num: 'C', title: 'Qwen3 源码' },
+    { file: 'c1-rmsnorm-math.html', num: 'C1', title: '附录 C 数学详解：RMSNorm', label: '附录 C · 数学详解' },
+    { file: 'c2-rope-math.html', num: 'C2', title: '附录 C 数学详解：RoPE', label: '附录 C · 数学详解' },
+    { file: 'd-larger-llms.html', num: 'D', title: '使用更大的 LLM' },
+    { file: 'e-batching.html', num: 'E', title: '批处理与吞吐' },
+    { file: 'f-evaluation.html', num: 'F', title: '常见模型评估方法' },
+    { file: 'f1-elo-math.html', num: 'F1', title: '附录 F 数学详解：Elo 评级', label: '附录 F · 数学详解' },
+    { file: 'g-chat-interface.html', num: 'G', title: '构建聊天界面' },
+    { file: 'h-math-index.html', num: 'H', title: '数学推导详解（索引）', label: '附录 H' }
+  ]
+};

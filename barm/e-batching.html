@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>E. 批处理与吞吐 · 推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="e-batching.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<h1>E. 批处理与吞吐</h1>
+<p class="orig">Appendix E: Batching and throughput-oriented execution</p>
+<p>In the code implemented through the book’s chapters, we usually processed one prompt or example at a time. This kept the code compact and easier to understand, and it also helped keep the resource requirements more manageable. The code in this book is already expensive to run, so adding batching support everywhere would often increase complexity without providing much real benefit, depending on your available hardware.</p>
+<p>That being said, if you have access to relatively modern GPUs with enough memory, batched execution, illustrated in figure E.1, can be very useful. For example, if we want to evaluate many problems, sample several responses per prompt, or train on multiple examples at once, batching can help increase throughput and reduce the overall time required.</p>
+<p>This appendix explains the broad idea behind batching and shows how you can use the batched implementations in the supplementary materials across various chapters.</p>
+<h2 id="h2-why-batching-helps"><span class="num">E.1</span>Why batching helps</h2>
+<p>When we talk about computational performance, it helps to separate the following overall goals:</p>
+<ul><li>Latency: how quickly we get the answer for one prompt</li></ul>
+<ul><li>Throughput: how many prompts we can process in a fixed amount of time</li></ul>
+<p>Single-example generation is often best used for understanding the conceptual implementation of a concept, minimizing latency, and debugging. Batching can be seen</p>
+<pre><code class="language-python"><span class="tok-nu">x = 4</span>
+24
+8.</code></pre>
+<pre><code class="language-python"><span class="tok-nu">Solve 2x + 3 = 11</span>
+Compute 7^2 - 5^2
+Simplify 12/3 + 4
+implify 12/3 +</code></pre>
+<pre><code class="language-python"><span class="tok-nu">x = 4</span></code></pre>
+<pre><code class="language-python">24</code></pre>
+<pre><code class="language-python">8.</code></pre>
+<pre><code class="language-python"><span class="tok-nu">Solve 2x + 3 = 11</span>
+Compute 7^2 - 5^2
+Simplify 12/3 + 4</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-E.1.webp" alt="Figure E.1An overview of single-example versus batched generation. In batched generation, several prompts are packed int" loading="lazy" decoding="async" width="870" height="846"><figcaption><span class="lbl">Figure E.1</span>An overview of single-example versus batched generation. In batched generation, several prompts are packed into one batch, processed in parallel, and then decoded together to improve throughput.</figcaption></figure>
+<p>as an extension of single-example generation that primarily targets throughput. For example, if we want to evaluate hundreds of problems on MATH-500, generate several self-consistency samples, or train on a larger distillation dataset, batching can reduce total runtime substantially on suitable hardware.</p>
+<p>But batching is not automatically faster on every device. Small models on CPUs or less optimized GPUs may benefit only a little, or not at all, because they introduce additional code complexity, including padding and other overheads, that can offset the gains from batching parallelism.</p>
+<p>Batching is best understood as a throughput optimization, not as a universal speedup.</p>
+<h2 id="h2-running-batched-generation"><span class="num">E.2</span>Running batched generation</h2>
+<p>The main technical obstacle in batching is that prompts usually have different lengths. One math problem may tokenize to 40 tokens while another may tokenize to 120 tokens, but PyTorch tensors still have to be rectangular. So if we want to run several prompts together, we need a way to pad shorter rows and keep track of which positions are real tokens and which are just padding tokens.</p>
+<p>Padding tokens are placeholder tokens that are added to a prompt to make it a certain length. For example, to extend a three-token prompt <code>"3 + 3"</code> to a five-token prompt, we may add two additional padding tokens to the right or the left: <code>"&lt;pad&gt;&lt;pad&gt; 3 + 3"</code>. (In practice, it doesn’t matter which token we use as a padding token; it’s common to use an end-of-sequence token like <code>&lt;eos&gt;</code> or <code>&lt;|endoftext|&gt;</code>.)</p>
+<p>Conceptually, padding and keeping track of padded positions make batched generation more complicated than single-prompt generation. In the book, we used the <code>Qwen3Model</code> class from <code>reasoning_from_scratch.qwen3</code>, which is the plain single-example implementation explained in appendix C.</p>
+<p>For batched generation, the book’s supplementary materials therefore include a</p>
+<pre><code class="language-python">separate Qwen3Model class in reasoning_from_scratch.qwen3_batched. It can be used as</code></pre>
+<p>a drop-in replacement, and it adds the bookkeeping needed for padding-aware execution in batching.</p>
+<p>Let’s look at a single-sequence example that looks very similar to the code we used earlier in book. In the following listing, we apply it to two very small prompts, but we still run them one after the other.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">import</span> torch
+<span class="tok-kw">from</span> reasoning_from_scratch.ch02 <span class="tok-kw">import</span> (
+    get_device,
+    generate_text_basic_stream_cache,
+)
+<span class="tok-kw">from</span> reasoning_from_scratch.ch03 <span class="tok-kw">import</span> (
+    load_model_and_tokenizer,
+    render_prompt,
+)
+device = get_device<span class="tok-kw">()</span>
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model="base",
+    device=device,
+    use_compile=<span class="tok-kw">False</span>,
+<span class="tok-kw">)</span>
+<span class="tok-kw">for</span> problem <span class="tok-kw">in</span> ["<span class="tok-fn">2</span>+<span class="tok-fn">2</span>?", "<span class="tok-fn">3</span>+<span class="tok-fn">3</span>=<span class="tok-fn">6</span>?"]:
+    prompt = render_prompt<span class="tok-kw">(</span>problem<span class="tok-kw">)</span>
+    input_ids = torch.tensor<span class="tok-kw">(</span>
+        tokenizer.encode<span class="tok-kw">(</span>prompt<span class="tok-kw">)</span>,
+        dtype=torch.long,
+        device=device,
+    <span class="tok-kw">)</span>.unsqueeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+    <span class="tok-kw">for</span> token <span class="tok-kw">in</span> generate_text_basic_stream_cache<span class="tok-kw">(</span>
+        model=model,
+        token_ids=input_ids,
+        max_new_tokens=<span class="tok-fn">32</span>,
+        eos_token_id=tokenizer.eos_token_id,
+    <span class="tok-kw">)</span>:
+        next_token_id = token.squeeze<span class="tok-kw">(</span><span class="tok-fn">0</span><span class="tok-kw">)</span>
+        print<span class="tok-kw">(</span>tokenizer.decode<span class="tok-kw">(</span>next_token_id.tolist<span class="tok-kw">())</span>, end="", flush=<span class="tok-kw">True)</span></code></pre><figcaption><span class="lbl">Listing E.1</span>Single-example generation</figcaption></figure>
+<pre><code class="language-python">    print<span class="tok-kw">()</span></code></pre>
+<p>This is the resulting output:</p>
+<pre><code class="language-python"> \boxed{4}
+ \boxed{6}</code></pre>
+<p>The code in listing E.1 is still ordinary single-example generation. We render the prompt, tokenize it, add a batch dimension of size 1, and then stream the generated tokens as they arrive. This is conceptually simple, which is why we used this style in the book.</p>
+<p>Listing E.2 shows the corresponding batched version. The overall workflow is similar, but now we switch to <code>reasoning_from_scratch.qwen3_batched</code>, tokenize both prompts up front, left-pad them to the same length, and generate them together.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.qwen3_batched <span class="tok-kw">import</span> (
+    generate_text_basic_batched_cache,
+    load_model_and_tokenizer,
+)
+model, tokenizer = load_model_and_tokenizer<span class="tok-kw">(</span>
+    which_model="base",
+    device=device,
+    use_compile=<span class="tok-kw">False</span>,
+<span class="tok-kw">)</span>
+problems = ["<span class="tok-fn">2</span>+<span class="tok-fn">2</span>?", "<span class="tok-fn">3</span>+<span class="tok-fn">3</span>=<span class="tok-fn">6</span>?"]
+prompts = [render_prompt<span class="tok-kw">(</span>problem<span class="tok-kw">)</span> <span class="tok-kw">for</span> problem <span class="tok-kw">in</span> problems]
+tokenized = [tokenizer.encode<span class="tok-kw">(</span>p<span class="tok-kw">)</span> <span class="tok-kw">for</span> p <span class="tok-kw">in</span> prompts]
+pad_id = tokenizer.pad_token_id
+max_len = max<span class="tok-kw">(</span>len<span class="tok-kw">(</span>t<span class="tok-kw">)</span> <span class="tok-kw">for</span> t <span class="tok-kw">in</span> tokenized<span class="tok-kw">)</span>
+left_padded = [
+    [pad_id] * (max_len - len<span class="tok-kw">(</span>t<span class="tok-kw">)</span>) + t
+    <span class="tok-kw">for</span> t <span class="tok-kw">in</span> tokenized
+]
+input_ids = torch.tensor<span class="tok-kw">(</span>left_padded, dtype=torch.long, device=device<span class="tok-kw">)</span>
+generated = generate_text_basic_batched_cache<span class="tok-kw">(</span>
+    model=model,
+    token_ids=input_ids,
+    max_new_tokens=<span class="tok-fn">32</span>,
+    eos_token_id=tokenizer.eos_token_id,
+    pad_id=pad_id,</code></pre><figcaption><span class="lbl">Listing E.2</span>Batched generation</figcaption></figure>
+<pre><code class="language-python"><span class="tok-kw">)</span></code></pre>
+<pre><code class="language-python"><span class="tok-kw">for</span> row <span class="tok-kw">in</span> generated:
+    eos_pos = (row == tokenizer.eos_token_id).nonzero<span class="tok-kw">(</span>as_tuple=<span class="tok-kw">True)</span>[<span class="tok-fn">0</span>]
+    <span class="tok-kw">if</span> len<span class="tok-kw">(</span>eos_pos<span class="tok-kw">)</span> &gt; <span class="tok-fn">0</span>:
+        row = row<span class="tok-kw">[</span>:eos_pos<span class="tok-kw">[</span><span class="tok-fn">0</span><span class="tok-kw">]]</span>
+    print<span class="tok-kw">(</span>tokenizer.decode<span class="tok-kw">(</span>row.tolist<span class="tok-kw">()))</span></code></pre>
+<p>The results are the same as before, but this time they are produced in parallel:</p>
+<pre><code class="language-python"> \boxed{4}
+ \boxed{6}</code></pre>
+<p>In this example, we used the nonstreaming batched helper, so we need to wait until the whole batch is finished before decoding and printing the results. That keeps the example simple and makes it easier to see the role of the padding before we dig into the internal masking logic.</p>
+<p>There is also a more optimized variant of the text generation function, <code>generate_ text_basic_batched_cache_stop</code>, which removes finished rows from the active compute batch instead of carrying them along until the longest row finishes. In contrast, the <code>generate_text_basic_batched_cache</code> we used in listing E.2 keeps every row in the active batch for every decode step.</p>
+<p>In <code>generate_text_basic_batched_cache</code>, once a row has emitted EOS, the implementation forces that row to keep producing EOS so that the batch shape stays aligned, even though the row is already finished from the perspective of the final decoded output. The difference between these two functions is illustrated in figure E.2. Note that Qwen3 uses <code>&lt;|endoftext|&gt;</code> as the EOS token for the base model, but figure E.2 labels it simply as <code>&lt;eos&gt;</code> for visual compactness.</p>
+<p>The next section goes into a bit more detail about how the padding is handled internally.</p>
+<h2 id="h2-padding-and-attention-masks"><span class="num">E.3</span>Padding and attention masks</h2>
+<p>In single-example mode, if we tokenize a short prompt such as <code>"2+2?"</code>, we can pass it to the model as a simple tensor of shape <code>(1, 4)</code>:</p>
+<pre><code class="language-python">input_ids = torch.tensor<span class="tok-kw">(</span>[[<span class="tok-fn">17</span>, <span class="tok-fn">10</span>, <span class="tok-fn">17</span>, <span class="tok-fn">30</span>]]<span class="tok-kw">)</span></code></pre>
+<p>Internally, the model builds a standard <em>causal attention mask</em> so that each position can attend only to itself and earlier tokens. If you are unfamiliar with causal attention masks and self-attention, my article titled “Understanding and Coding Self-Attention, Multi-Head Attention, Causal-Attention, and Cross-Attention in LLMs,” provides more background information: <a href="https://magazine.sebastianraschka.com/p/understanding-and-coding-self-attention">https://magazine.sebastianraschka.com/p/understanding-and-coding-self-attention</a>.</p>
+<pre><code class="language-python"> <span class="tok-nu">4</span>
+<span class="tok-nu">"Solve 2x + 3 = 11"</span>
+<span class="tok-nu">x</span>
+<span class="tok-nu">=</span>
+<span class="tok-nu">&lt;eos&gt;</span></code></pre>
+<pre><code class="language-python"><span class="tok-nu">4</span>
+<span class="tok-nu">&lt;eos&gt;</span>
+<span class="tok-nu">x</span>
+<span class="tok-nu">=</span>
+<span class="tok-nu">"Solve 2x + 3 = 11"</span>
+24
+&lt;eos&gt;
+&lt;eos&gt;
+&lt;eos&gt;
+"Compute 7^2 - 5^2"</code></pre>
+<pre><code class="language-python">8
+.
+&lt;eos&gt;
+&lt;eos&gt;
+"Simplify 12/3 + 4"</code></pre>
+<pre><code class="language-python">In batched generation via generate_text_basic_batched_cache_stop, we</code></pre>
+<pre><code class="language-python"><span class="tok-nu">4</span>
+<span class="tok-nu">&lt;eos&gt;</span>
+<span class="tok-nu">"Solve 2x + 3 = 11"</span>
+<span class="tok-nu">x</span>
+<span class="tok-nu">=</span>
+"Compute 7^2 - 5^2"
+24
+&lt;eos&gt;</code></pre>
+<pre><code class="language-python">"Simplify 12/3 + 4"
+8
+.
+&lt;eos&gt;</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-E.2.webp" alt="Figure E.2Sequential generation (1) versus regular batched generation (2) and early-stop batched generation (3). The reg" loading="lazy" decoding="async" width="1045" height="1052"><figcaption><span class="lbl">Figure E.2</span>Sequential generation (1) versus regular batched generation (2) and early-stop batched generation (3). The regular batched helper (2) keeps finished rows in the batch as placeholder EOS rows, whereas the _stop variant (3) removes finished rows from the active compute batch as soon as they emit EOS.</figcaption></figure>
+<p>The causal attention mask for the <code>"2+2?" </code>prompt is illustrated in figure E.3. In the causal mask, the value <code>1</code> means “masked out” and <code>0</code> means “allowed.” In this figure, the first token cannot look ahead to later positions, the second token can look only at the first two positions, and so on. This is the standard autoregressive masking pattern.</p>
+<p>Batching changes the situation because different prompts usually have different lengths. Suppose we process <code>"2+2?"</code> together with the slightly longer prompt,</p>
+<pre><code class="language-python">"3+3=6?".</code></pre>
+<pre><code class="language-python">obtained via tokenizer.encode(prompt)
+prompt = "2+2?"</code></pre>
+<pre><code class="language-python">tokenized = [17, 10, 17, 30]</code></pre>
+<pre><code class="language-python">input_ids = torch.tensor([[17, 10, 17, 30]])</code></pre>
+<pre><code class="language-python">17 10 17 30
+17
+causal_mask = [</code></pre>
+<pre><code class="language-python">    [0, 1, 1, 1],
+10
+    [0, 0, 1, 1],
+17
+    [0, 0, 0, 1],
+    [0, 0, 0, 0],
+30
+]</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-E.3.webp" alt="Figure E.3The causal mask used in single-example generation. Tokens can attend only to themselves and earlier positions," loading="lazy" decoding="async" width="1030" height="848"><figcaption><span class="lbl">Figure E.3</span>The causal mask used in single-example generation. Tokens can attend only to themselves and earlier positions, which is the standard autoregressive setup.</figcaption></figure>
+<p>Since PyTorch tensors must be rectangular, the shorter row has to be padded to match the longer one, as illustrated in figure E.4 with left padding.</p>
+<p>Figure E.4 shows that we keep an additional <code>attn_mask</code> internally. This mask is used to keep track of the padded positions, where <code>True</code> means padded and <code>False</code> means not padded. We use this additional <code>attn_mask</code> to identify the tokens in the causal mask that correspond to pad token IDs. Masking padded keys and zeroing padded queries are important steps to make batching behave similarly to the single-example execution.</p>
+<p>In the remainder of this appendix, you will see how to use scripts from the book’s supplementary materials that implement the optional batched variants for different chapters.</p>
+<h2 id="h2-chapter-3-batched-math-500-evaluation"><span class="num">E.4</span>Chapter 3: Batched MATH-500 evaluation</h2>
+<p>The book’s supplementary materials include a script for the single-example evaluation method from chapter 3 that you can download and run directly using the download function we introduced in chapter 7.</p>
+<pre><code class="language-python">prompts = ["2+2?", "3+3=6?"]</code></pre>
+<pre><code class="language-python">tokenizer.encode(prompt).</code></pre>
+<pre><code class="language-python">tokenized = [</code></pre>
+<pre><code class="language-python">    [17, 10, 17, 30],
+mask_prompt_1 = [</code></pre>
+<pre><code class="language-python">    [18, 10, 18, 28, 21, 30],</code></pre>
+<pre><code class="language-python">]
+    [1, 1, 1, 1, 1, 1],</code></pre>
+<pre><code class="language-python">    [1, 1, 1, 1, 1, 1],</code></pre>
+<pre><code class="language-python">    [1, 1,
+ 0, 1, 1, 1],</code></pre>
+<pre><code class="language-python">    [1, 1,
+0, 0, 1, 1],</code></pre>
+<pre><code class="language-python">padded = [
+    [1, 1,
+0, 0, 0, 1],</code></pre>
+<pre><code class="language-python">    [151643, 151643, 17, 10, 17, 30],</code></pre>
+<pre><code class="language-python">    [1, 1,
+0, 0, 0, 0],
+    [ 18, 10, 18, 28, 21, 30],
+]
+]</code></pre>
+<pre><code class="language-python">mask_prompt_2 = [</code></pre>
+<pre><code class="language-python">    [0, 1, 1, 1, 1, 1],
+attn_mask = torch.tensor([</code></pre>
+<pre><code class="language-python">    [0, 0, 1, 1, 1, 1],
+    [True, True,   False, False, False, False],
+    [0, 0, 0, 1, 1, 1],
+    [False, False, False, False, False, False],
+    [0, 0, 0, 0, 1, 1],
+])
+    [0, 0, 0, 0, 0, 1],
+    [0, 0, 0, 0, 0, 1],</code></pre>
+<pre><code class="language-python">]</code></pre>
+<figure class="fig"><img src="../assets/img/barm-figure-E.4.webp" alt="Figure E.4Left padding in batched generation. The shorter row is padded up to the maximum sequence length in the batch, " loading="lazy" decoding="async" width="1137" height="769"><figcaption><span class="lbl">Figure E.4</span>Left padding in batched generation. The shorter row is padded up to the maximum sequence length in the batch, and the padding-aware mask ensures that these padded positions do not affect attention.</figcaption></figure>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch07 <span class="tok-kw">import</span> download_from_github
+download_from_github<span class="tok-kw">(</span>
+    "ch03/02_math500-verifier-scripts/evaluate_math500.py"
+<span class="tok-kw">)</span>
+download_from_github<span class="tok-kw">(</span>
+    "ch03/01_main-chapter-code/math500_test.json",
+    out="math500_test.json",
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.3</span>Downloading the single-example evaluation script</figcaption></figure>
+<p>After downloading the script and dataset via listing E.3, we can run the single-example evaluation from the terminal as follows (if you are not using <code>uv</code>, simply replace <code>uv</code> <code>run with </code><code>python</code>):</p>
+<pre><code class="language-python">uv run evaluate_math500.py \
+  --dataset_size 500 \
+  --which_model "reasoning"</code></pre>
+<p>The supplementary material also includes a batched version that applies the batching method we discussed previously. The download is almost identical, except that we</p>
+<pre><code class="language-python">replace evaluate_math500.py with evaluate_math500_batched.py.</code></pre>
+<figure class="listing"><pre><code class="language-python">download_from_github<span class="tok-kw">(</span>
+    "ch03/02_math500-verifier-scripts/evaluate_math500_batched.py"
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.4</span>Downloading the evaluation script with batch support</figcaption></figure>
+<p>The use of the batched script is very similar to the nonbatched version, except that we now provide an additional <code>--batch_size</code> argument to specify how many prompts and answers the model should process in parallel:</p>
+<pre><code class="language-python">uv run evaluate_math500_batched.py \
+  --dataset_size 500 \
+  --which_model "reasoning" \
+  --batch_size 64</code></pre>
+<p>The ideal batch size depends entirely on what your hardware can handle, so it’s best to start with a smaller value and scale upward until you hit the throughput and memory limit that makes sense for your setup.</p>
+<p>We will return to a comparison of single-example and batched generation performance at the end of this appendix.</p>
+<h2 id="h2-chapter-4-batched-self-consistency-sampling"><span class="num">E.5</span>Chapter 4: Batched self-consistency sampling</h2>
+<p>The optional <code>self_consistency_math500_batched.py</code> script for chapter 4 does not mix different prompts into one padded tensor. Instead, it repeats the same prompt <code>num_ samples</code> times and samples several continuations in parallel for self-consistency voting, because parallelizing over the different numbers of samples for each prompt is a natural angle we can take advantage of.</p>
+<p>Because every row starts from the same prompt length, this script can use the regu</p>
+<pre><code class="language-python">lar Qwen3Model from reasoning_from_scratch.qwen3 instead of reasoning_from_scratch</code></pre>
+<p><code>.qwen3_batched</code>. In other words, the batch dimension here is used for multiple sampled rollouts of the same prompt, not for padding together unrelated prompts of different lengths.</p>
+<p>You can download the script as shown next.</p>
+<figure class="listing"><pre><code class="language-python">download_from_github<span class="tok-kw">(</span>
+    "ch04/02_math500-inference-scaling-scripts/"
+    "self_consistency_math500_batched.py"
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.5</span>Downloading self-consistency sampling with batch support</figcaption></figure>
+<p>To download the nonbatched version instead, simply remove the <code>"_batched"</code> part from the filename in listing E.5.</p>
+<p>We can run the batched script as follows, and the syntax for the nonbatched script is otherwise the same:</p>
+<pre><code class="language-python">uv run self_consistency_math500_batched.py \
+  --which_model base \
+  --temperature 0.9 \
+  --top_p 0.9 \
+  --num_samples 3 \
+  --dataset_size 500 \
+  --prompt_suffix "\n\nExplain step by step."</code></pre>
+<h2 id="h2-chapter-6-batched-grpo-rollouts"><span class="num">E.6</span>Chapter 6: Batched GRPO rollouts</h2>
+<p>Self-refinement in chapter 5 is fundamentally sequential and therefore does not benefit much from simple batching. In principle, you could run self-refinement loops for multiple inputs in parallel, but that is nontrivial to implement and is therefore not part of the book’s supplementary material. Instead, the next batched example appears in the chapter 6 RLVR code.</p>
+<p>In chapter 6, we again use the same prompt for multiple rollouts, so no padding is required. As in section E.5, the code can therefore stay with the regular <code>Qwen3Model</code> class from <code>reasoning_from_scratch.qwen3</code>. The relevant scripts can be fetched as follows.</p>
+<figure class="listing"><pre><code class="language-python">download_from_github<span class="tok-kw">(</span>
+    "ch06/02_rlvr_grpo_scripts_intro/"
+    "rlvr_grpo_original_no_kl_batched.py"
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.6</span>Downloading the RLVR script with batch support</figcaption></figure>
+<p>As before, to download the single-generation script, simply drop <code>"_batched"</code> from the filename in listing E.6.</p>
+<p>A typical batched run looks like this:</p>
+<pre><code class="language-python">uv run rlvr_grpo_original_no_kl_batched.py \
+  --num_rollouts 8 \
+  --batch_size 4 \
+  --max_new_tokens 512</code></pre>
+<p>Here, <code>--batch_size</code> controls how many rollouts are generated in parallel within one training step. This improves throughput, but it also increases memory pressure, so you</p>
+<pre><code class="language-python">may need to reduce --num_rollouts or --max_new_tokens.</code></pre>
+<h2 id="h2-chapter-8-batched-distillation"><span class="num">E.7</span>Chapter 8: Batched distillation</h2>
+<p>Chapter 8 returns to the padding-aware style from chapter 3 because the distillation examples have different prompt and answer lengths. In other words, we are again batching unrelated examples of different lengths into a single rectangular tensor, which means that masking and padding matter again. You can download the batched training script and fetch a sample training dataset as follows.</p>
+<figure class="listing"><pre><code class="language-python"><span class="tok-kw">from</span> reasoning_from_scratch.ch08 <span class="tok-kw">import</span> load_distill_data
+download_from_github<span class="tok-kw">(</span>
+    "ch08/04_train_with_distillation/distill_batched.py"
+<span class="tok-kw">)</span>
+_ = load_distill_data<span class="tok-kw">(</span>
+    partition="deepseek-r1-math-train",
+    local_path="deepseek-r1-math-train.json",
+<span class="tok-kw">)</span></code></pre><figcaption><span class="lbl">Listing E.7</span>Downloading the distillation script with batch support</figcaption></figure>
+<p>For the nonbatched version, remove the <code>"_batched"</code> part from the filename in listing E.7. A representative run of the batched version looks like this:</p>
+<pre><code class="language-python">uv run distill_batched.py \
+  --data_path deepseek-r1-math-train.json \
+  --dataset_size 500 \
+  --validation_size 10 \
+  --epochs 2 \
+  --use_think_tokens \
+  --batch_size 32</code></pre>
+<p>Here, <code>--batch_size</code> lets us process multiple distillation examples per optimization step. But because training also has to store activations, the resource demands can be much higher than in the chapter 3 evaluator, so chapter 8 introduces the training analogue of the padding-aware batching strategy discussed earlier in this appendix.</p>
+<h2 id="h2-single-sequence-vs-batch-generation"><span class="num">E.8</span>Single-sequence vs. batch generation</h2>
+<p>The supplementary scripts in chapters 3 and 8 batch together different-length examples, so they need padding-aware attention masks and more careful bookkeeping. Chapters 4 and 6 batch repeated copies of the same prompt or rollout setup, so they can stay with the regular model implementation and avoid the more complicated padding logic.</p>
+<p>Either way, batched generation can result in higher throughput and shorter runtimes, at the cost of increased RAM use. Table 8.1 compares single to batched generation using the settings shown in the previous sections.</p>
+<div class="tablewrap"><table><caption><span class="lbl">Table E.1</span>RAM use and runtime comparison</caption><thead><tr><th>Script</th><th>Batch size</th><th>RAM</th><th>H100 total time</th><th>DGX Spark total time</th></tr></thead><tbody><tr><td>1</td><td>-</td><td>1.8 GB</td><td>90 min</td><td>174 min</td></tr><tr><td>2</td><td>64</td><td>23.39 GB</td><td>16 min</td><td>108 min</td></tr><tr><td>3</td><td>-</td><td>1.79 GB</td><td>252 min</td><td>340 min</td></tr></tbody></table></div>
+<pre><code class="language-python">evaluate_math500.py</code></pre>
+<pre><code class="language-python">evaluate_math500_batched.py</code></pre>
+<pre><code class="language-python">self_consistency_math500.py</code></pre>
+<p>432.45 GB129 min243 min</p>
+<pre><code class="language-python">self_consistency_math500_
+batched.py</code></pre>
+<p>5-43.35 GB68 min63 min</p>
+<pre><code class="language-python">rlvr_grpo_original_no_kl.py</code></pre>
+<p>6444.91 GB19 min23 min</p>
+<pre><code class="language-python">rlvr_grpo_original_no_kl_
+batched.py</code></pre>
+<p>7-8.29 GB10 min32 min</p>
+<pre><code class="language-python">distill.py</code></pre>
+<p>848.34 GB9 min28 min</p>
+<pre><code class="language-python">distill_batched.py</code></pre>
+<p>As shown in table E.1, the batched variants are always faster than the single-sequence variants. In most cases, the difference is very noticeable. One exception is distillation (rows 7 and 8), where batching only yields a modest advantage. This could be because the GPU is already well utilized in single-batch mode, and the extra overhead of batched generation from the additional mask generation is not worth it, given the small size of the Qwen3 6-billion-parameter model.</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>推理模型：从零构建</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3ER%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">推理模型：从零构建</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>推理模型：从零构建</h1>
+<div class="plainbox">
+<p>Sebastian Raschka《Build a Reasoning Model (From Scratch)》的站内副本：按章合并后的英文正文，加十五篇中文数学推导。</p>
+<p>书分三段：先用预训练 LLM 生成文本并评估它，再讲推理时扩展（采样、自我精炼），最后用强化学习（GRPO）训练推理模型，并以蒸馏和工程附录收尾。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>先跑通流程：</b>第 1～3 章建环境、生成文本、做评估，理解「推理」在模型里长什么样。</li>
+<li><b>再看推理时扩展：</b>第 4～5 章是采样策略与自我精炼，性价比最高的两条路。</li>
+<li><b>最后训练：</b>第 6～8 章从策略梯度推到 GRPO、再蒸馏到小模型；附录补源码与工程细节。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">1</span><a href="01-understanding-reasoning.html">理解推理模型</a></div><p class="note">Understanding reasoning models</p></li>
+<li><div class="row"><span class="n">2</span><a href="02-text-generation.html">用预训练 LLM 生成文本</a></div><p class="note">Generating text with a pretrained LLM</p></li>
+<li><div class="row"><span class="n">3</span><a href="03-evaluating.html">评估推理模型</a></div><p class="note">Evaluating reasoning models</p></li>
+<li><div class="row"><span class="n">4</span><a href="04-inference-scaling.html">推理时扩展</a></div><p class="note">Improving reasoning with inference-time scaling</p></li>
+<li><div class="row"><span class="n">5</span><a href="05-self-refinement.html">自我精炼</a></div><p class="note">Inference-time scaling via self-refinement</p></li>
+<li><div class="row"><span class="n">6</span><a href="06-rl-training.html">用强化学习训练推理模型</a></div><p class="note">Training reasoning models with reinforcement learning</p></li>
+<li><div class="row"><span class="n">7</span><a href="07-improving-grpo.html">改进 GRPO</a></div><p class="note">Improving GRPO for reinforcement learning</p></li>
+<li><div class="row"><span class="n">8</span><a href="08-distillation.html">蒸馏推理模型</a></div><p class="note">Distilling reasoning models for efficient reasoning</p></li>
+<li><div class="row"><span class="n">A</span><a href="a-references.html">参考文献与延伸阅读</a></div><p class="note">Appendix A: References and further reading</p></li>
+<li><div class="row"><span class="n">B</span><a href="b-exercises.html">习题解答</a></div><p class="note">Appendix B: Exercise solutions</p></li>
+<li><div class="row"><span class="n">C</span><a href="c-qwen3-source.html">Qwen3 源码</a></div><p class="note">Appendix C: Qwen3 LLM source code</p></li>
+<li><div class="row"><span class="n">D</span><a href="d-larger-llms.html">使用更大的 LLM</a></div><p class="note">Appendix D: Using larger LLMs</p></li>
+<li><div class="row"><span class="n">E</span><a href="e-batching.html">批处理与吞吐</a></div><p class="note">Appendix E: Batching and throughput-oriented execution</p></li>
+<li><div class="row"><span class="n">F</span><a href="f-evaluation.html">常见模型评估方法</a></div><p class="note">Appendix F: Common approaches to model evaluation</p></li>
+<li><div class="row"><span class="n">G</span><a href="g-chat-interface.html">构建聊天界面</a></div><p class="note">Appendix G: Building a chat interface</p></li>
+</ul>
+<h2>数学推导详解</h2>
+<ul class="index">
+<li><div class="row"><span class="n">4a</span><a href="04a-temperature-math.html">第 4 章数学详解：温度缩放与 softmax 采样</a></div><p class="note">4.4 温度如何改变概率比值、为什么 T→0 是 argmax、T→∞ 是均匀分布。</p></li>
+<li><div class="row"><span class="n">4b</span><a href="04b-topp-math.html">第 4 章数学详解：top-p（nucleus）过滤</a></div><p class="note">4.5 累积概率截断的集合定义、重归一化前后每个 token 的相对比例。</p></li>
+<li><div class="row"><span class="n">4c</span><a href="04c-multinomial-math.html">第 4 章数学详解：多项式抽样</a></div><p class="note">4.6 用 torch.multinomial 抽样的概率含义，以及「0.40 是 0.10 的 4 倍」怎么读。</p></li>
+<li><div class="row"><span class="n">5a</span><a href="05a-logprob-math.html">第 5 章数学详解：从概率到 logprob</a></div><p class="note">5.5–5.6 连乘为什么变连加、logprob 怎么给候选答案打分。</p></li>
+<li><div class="row"><span class="n">6a</span><a href="06a-rlhf-math.html">第 6 章数学详解：RLHF 偏好目标与 PPO</a></div><p class="note">6.1.1 偏好目标、奖励模型与 PPO 的数学形式，一步不跳。</p></li>
+<li><div class="row"><span class="n">6b</span><a href="06b-grpo-math.html">第 6 章数学详解：GRPO 目标函数</a></div><p class="note">6.2 从策略梯度推到 GRPO 的组内归一化目标。</p></li>
+<li><div class="row"><span class="n">6c</span><a href="06c-seq-logprob-math.html">第 6 章数学详解：序列 logprob 与策略梯度损失</a></div><p class="note">6.8–6.9 序列 logprob 从哪来、为什么用 sum、advantage 怎么变成学习信号。</p></li>
+<li><div class="row"><span class="n">6d</span><a href="06d-bt-selfcheck.html">第 6 章数学详解：Bradley–Terry 与自查题</a></div><p class="note">从「排序」推 BT 公式、解释它为何长成 sigmoid，并把三道自查题逐字手算。</p></li>
+<li><div class="row"><span class="n">7a</span><a href="07a-advantage-math.html">第 7 章数学详解：advantage 统计量与熵</a></div><p class="note">7.3 组内 z-score、std + 1e-4 在防什么、熵如何度量策略坍缩。</p></li>
+<li><div class="row"><span class="n">7b</span><a href="07b-clip-math.html">第 7 章数学详解：裁剪策略比率</a></div><p class="note">7.4 裁剪目标为什么取 min、上下界的几何含义。</p></li>
+<li><div class="row"><span class="n">7c</span><a href="07c-kl-math.html">第 7 章数学详解：KL 正则项</a></div><p class="note">7.5 KL 项的推导、方向、以及它在什么情况下失效。</p></li>
+<li><div class="row"><span class="n">8a</span><a href="08a-crossentropy-math.html">第 8 章数学详解：交叉熵损失</a></div><p class="note">8.6 蒸馏里的交叉熵、温度与软标签。</p></li>
+<li><div class="row"><span class="n">C1</span><a href="c1-rmsnorm-math.html">附录 C 数学详解：RMSNorm</a></div><p class="note">C.1 归一化的定义式与手算验证。</p></li>
+<li><div class="row"><span class="n">C2</span><a href="c2-rope-math.html">附录 C 数学详解：RoPE</a></div><p class="note">C.3 旋转位置编码的两种写法为什么等价。</p></li>
+<li><div class="row"><span class="n">F1</span><a href="f1-elo-math.html">附录 F 数学详解：Elo 评级</a></div><p class="note">F.4 Elo 的公式、逐场手算与 k 值的作用。</p></li>
+<li><div class="row"><span class="n">H</span><a href="h-math-index.html">数学推导详解（索引）</a></div><p class="note">十五篇数学推导的索引与建议阅读顺序。</p></li>
+</ul>
+<div class="note">
+<p>正文是原书 PDF 转 HTML 后按章合并的版本，保留英文原文与全部插图（已转 WebP）；页眉页码、逐页翻页条等版面残留已清理。数学推导为本站中文整理。</p>
+<p>配套阅读：<a href="../bllm/index.html">从零构建大语言模型</a>（前一本书）、<a href="../bllmmath/index.html">大语言模型的数学</a>、<a href="../barmmath/index.html">推理模型的数学</a>（本书的数学伴读）。</p>
+</div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -305,3 +305,35 @@ div.deriv-nav>a .dir{display:block;font:600 .68rem/1 var(--sans);letter-spacing:
 .eq-note{margin:.1rem 0 1.1rem;font-size:.94rem;color:var(--muted)}
 .eq-note b{color:var(--ink)}
 
+/* ---- 推理模型：从零构建（barm）----
+   正文按章合并自逐页镜像；代码 token 类名与 bllm 不同（tok-*）。 */
+
+p.summary{font-weight:700;margin:1.4em 0 .4em}
+h2>span.num,h3>span.num{margin-right:.5em;color:var(--accent)}
+figure.fig figcaption .lbl{font-weight:700;margin-right:.4em}
+
+.tok-kw{color:#a626a4}
+.tok-st{color:#2f8a3e}
+.tok-cm{color:#7d8590}
+.tok-nu{color:#9a6700}
+.tok-fn{color:#2f6feb}
+.tok-bi{color:#7c4dbd}
+.tok-op{color:#5a6472}
+
+pre.listing{font-size:12.4px}
+
+details.fold,details.mtoc{margin:1.1em 0;padding:.15rem .75rem .5rem;
+  border:1px solid var(--rule);border-radius:10px;background:var(--panel)}
+details.fold>summary,details.mtoc>summary{font:600 .9rem/1.4 var(--sans);
+  color:var(--accent);cursor:pointer;padding:.35rem 0}
+details.fold[open]>summary,details.mtoc[open]>summary{border-bottom:1px solid var(--rule);
+  margin-bottom:.6rem}
+
+dl.gloss{display:grid;grid-template-columns:max-content 1fr;gap:.35rem .8rem;
+  margin:1.1em 0;font-size:.95rem}
+dl.gloss dt{font-weight:600;color:var(--accent)}
+dl.gloss dd{margin:0}
+
+pre.inline-note{font-size:12px}
+.swipe-hint{font:12.5px/1.5 var(--sans);color:var(--muted)}
+
