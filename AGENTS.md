@@ -20,6 +20,9 @@ math/               《inferserver 的数学基础》系列（index.html + 章�
 nn/                 《神经网络的数学基础》系列（index.html + 章节 + series.js）
 kvcache/            《KV Cache 系统：流程、数学与账本》系列（index.html + 章节 + series.js）
 dsv4.1/             《DSv4.1 Flash 架构导读》系列（index.html + 章节 + series.js）
+bllmmath/           《大语言模型的数学》系列（index.html + 章节 + series.js）
+barmmath/           《推理模型的数学》系列（index.html + 章节 + series.js）
+rlhfmath/           《RLHF 的数学》系列（index.html + 章节 + series.js）
 assets/
   css/site.css      站点首页 / 404 的样式
   css/math.css      各系列共享的排版样式

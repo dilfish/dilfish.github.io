@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EΣ%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>大语言模型的数学</h1>
+<div class="plainbox">
+<p>《Build a Large Language Model from Scratch》的数学伴读。起点是大一的导数与概率定义，一步不跳地推导出书中出现的全部数学公式：点积、softmax、注意力、归一化、交叉熵、采样、梯度下降。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>先补基础：</b>第 0～4 节是导数、积分、概率、向量矩阵，忘了就从这里捡。</li>
+<li><b>再对齐模型：</b>第 5～9 节从相似度走到激活函数，对应 attention 与 MLP 的每一行公式。</li>
+<li><b>最后到训练：</b>第 10～12 节是损失、采样与梯度下降；附录 A 是 KL 散度的互动讲解。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">0</span><a href="00-preface.html">前言</a></div><p class="note">这本书是什么、怎么读、四种提示框、符号约定。</p></li>
+<li><div class="row"><span class="n">1</span><a href="01-derivatives.html">导数</a></div><p class="note">极限定义 → 几何意义 → 四则运算 → 链式法则 → 常用函数求导。</p></li>
+<li><div class="row"><span class="n">2</span><a href="02-integration.html">积分初步</a></div><p class="note">定积分、牛顿-莱布尼茨公式、换元法（为 erf / GELU 铺垫）。</p></li>
+<li><div class="row"><span class="n">3</span><a href="03-probability.html">概率基础</a></div><p class="note">样本空间、随机变量、期望、方差、独立性。</p></li>
+<li><div class="row"><span class="n">4</span><a href="04-vectors-matrices.html">向量与矩阵</a></div><p class="note">向量、模长、点积、夹角、矩阵乘法、转置、正交矩阵。</p></li>
+<li><div class="row"><span class="n">5</span><a href="05-similarity.html">相似度</a></div><p class="note">从点积定义推余弦相似度：attention 分数的来源。</p></li>
+<li><div class="row"><span class="n">6</span><a href="06-softmax.html">softmax</a></div><p class="note">定义、三性质证明、数值稳定、温度系数。</p></li>
+<li><div class="row"><span class="n">7</span><a href="07-attention.html">注意力机制</a></div><p class="note">QKV、点积方差为 d_k、缩放因子、因果掩码、多头维度流转。</p></li>
+<li><div class="row"><span class="n">8</span><a href="08-normalization.html">归一化</a></div><p class="note">LayerNorm（均值 0 方差 1 证明）、Bessel 修正、RMSNorm。</p></li>
+<li><div class="row"><span class="n">9</span><a href="09-activation.html">激活函数</a></div><p class="note">sigmoid 导数、GELU（erf 的换元推导）。</p></li>
+<li><div class="row"><span class="n">10</span><a href="10-loss.html">损失函数</a></div><p class="note">负对数似然、交叉熵 = 信息熵 + KL、困惑度。</p></li>
+<li><div class="row"><span class="n">11</span><a href="11-sampling.html">采样</a></div><p class="note">温度缩放、top-k、top-p、Gumbel-max trick 完整证明。</p></li>
+<li><div class="row"><span class="n">12</span><a href="12-gradient-descent.html">梯度下降</a></div><p class="note">泰勒展开、为什么沿负梯度走、学习率、反向传播直觉。</p></li>
+<li><div class="row"><span class="n">A</span><a href="kl-divergence.html">KL 散度：从零讲起</a></div><p class="note">从分布、期望、对数讲起：自信息 → 熵 → 交叉熵 → KL，含滑块实时演示。</p></li>
+</ul>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../nn/index.html">神经网络的数学基础</a>、<a href="../math/index.html">inferserver 的数学基础</a>、<a href="../dsv4.1/index.html">DSv4.1 架构导读</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

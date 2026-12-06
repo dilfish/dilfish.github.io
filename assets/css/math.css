@@ -178,3 +178,73 @@ footer{margin-top:3em;padding-top:1.2em;border-top:1px solid var(--rule);
   .katex-display{overflow:visible}
   .key,.warn,.tablewrap,pre{break-inside:avoid}
 }
+
+/* ---- 数学伴读（bllmmath / barmmath / rlhfmath）共享组件 ----
+   三个系列从 musetask.github.io 并入，正文沿用其语义化类名，
+   这里只补样式，配色一律取本站变量、只有浅色。 */
+
+/* 定义框：紫，与 key(蓝)/warn(红)/prereq(橙) 区分 */
+.def{background:#f6f0ff;border:1px solid #d9c8f5;border-left:3px solid #6b3fc4;
+  border-radius:0 6px 6px 0;padding:.75rem .9rem;margin:1.1rem 0}
+.def .tag{font:700 .7rem/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;
+  color:#6b3fc4;display:block;margin-bottom:.3rem}
+.def p:last-child{margin-bottom:0}
+
+/* 推导框：面板 + 左侧强调线 */
+.derivation{background:var(--panel);border:1px solid var(--rule);border-left:3px solid var(--accent);
+  border-radius:0 6px 6px 0;padding:.75rem .9rem;margin:1.1rem 0}
+.derivation .tag{font:700 .7rem/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;
+  color:var(--accent);display:block;margin-bottom:.3rem}
+.derivation p:last-child{margin-bottom:0}
+
+/* 预备知识：橙 */
+.prereq{background:#fdf4e8;border:1px solid #f0dcc0;border-left:3px solid #b26a00;
+  border-radius:0 6px 6px 0;padding:.75rem .9rem;margin:1.1rem 0}
+.prereq .tag{font:700 .7rem/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;
+  color:#b26a00;display:block;margin-bottom:.3rem}
+.prereq p:last-child{margin-bottom:0}
+
+/* 延伸阅读：虚线框 */
+.further{border:1px dashed var(--rule);border-radius:10px;padding:.75rem .9rem;
+  margin:1.2rem 0;font-size:.95rem}
+.further .tag{font:700 .7rem/1 var(--sans);letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);display:block;margin-bottom:.3rem}
+.further p:last-child{margin-bottom:0}
+
+/* rlhfmath 的公式块：展示式用 HTML 排（不是 KaTeX），样式对齐 .katex-display */
+.math{display:block;margin:1.1em 0;padding:.75rem .85rem;background:var(--accent-soft);
+  border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:6px;
+  overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+  font-size:.95rem;line-height:2;text-align:center}
+.eqtag{display:inline-block;font:700 .68rem/1.4 var(--sans);color:var(--accent);
+  border:1px solid var(--rule);border-radius:999px;padding:.1rem .55rem;margin-bottom:.35rem;
+  background:var(--panel)}
+
+/* 带小标签的提示块：callout / recall / warnbox */
+.callout,.recall,.warnbox{border-radius:0 6px 6px 0;padding:.75rem .9rem;margin:1.1rem 0;
+  font-size:.95rem}
+.callout{background:var(--accent-soft);border-left:3px solid var(--accent)}
+.recall{background:#f1f6fa;border-left:3px solid #4a7fa5}
+.warnbox{background:#fdf1ef;border-left:3px solid var(--warm)}
+.callout .lab,.recall .lab,.warnbox .lab{font:700 .7rem/1.4 var(--sans);letter-spacing:.08em;
+  text-transform:uppercase;display:block;margin-bottom:.35rem}
+.callout .lab{color:var(--accent)}
+.recall .lab{color:#4a7fa5}
+.warnbox .lab{color:var(--warm)}
+.callout ul{margin:0;padding-left:1.15rem}
+.callout li{margin:.2rem 0}
+.callout p:last-child,.recall p:last-child,.warnbox p:last-child{margin-bottom:0}
+ol.lst,ul.lst{margin:.3rem 0 1.05rem}
+
+/* 符号小卡 */
+.kv{display:grid;grid-template-columns:auto 1fr;gap:.3rem .7rem;font-size:.92rem;margin:0 0 1rem}
+.kv dt{color:var(--accent);font-weight:600;white-space:nowrap}
+.kv dd{margin:0}
+.pill{display:inline-block;font:600 .75rem/1.6 var(--sans);background:var(--accent-soft);
+  color:var(--accent);border-radius:999px;padding:0 .6em;margin:0 .15em}
+
+/* 互动演示 */
+.big-num{font-size:1.5rem;font-weight:700;font-variant-numeric:tabular-nums}
+.demo-grid{display:grid;gap:.8rem;min-width:0}
+@media (min-width:560px){.demo-grid{grid-template-columns:1fr 1fr}}
+
