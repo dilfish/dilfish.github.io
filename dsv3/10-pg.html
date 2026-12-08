@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>10. 从策略梯度到组相对优势 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="10-pg.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>10. 从策略梯度到组相对优势</h1>
+
+<p>前面九章的目标函数都是"对每个位置拟合一个已知的标签"。从这一章起标签消失了：只有一条完整的回答，和一个标量奖励。这是两种完全不同的优化问题，必须从头推。</p>
+
+<h2>10.1 目标</h2>
+<p>给定问题 \(q\)，策略 \(\pi_\theta(\cdot\mid q)\) 是词表上的分布；采样出一条回答 \(o=(o_1,\dots,o_{|o|})\) 后，奖励函数给一个实数 \(R(q,o)\)。要最大化</p>
+\[
+J(\theta)=\mathbb E_{q\sim\mu}\,
+\mathbb E_{o\sim\pi_\theta(\cdot\mid q)}\big[R(q,o)\big].
+\]
+<p>难点在第二个期望：<b>它依赖 \(\theta\)</b>。不能像监督学习那样"固定标签、对参数求导"，因为改参数就改了采样分布本身。</p>
+
+<h2>10.2 序列概率的因子分解</h2>
+<p>因果模型下，一条回答的概率是逐 token 条件概率的乘积：</p>
+\[
+\pi_\theta(o\mid q)=\prod_{t=1}^{|o|}
+\pi_\theta\big(o_t\mid q,o_{<t}\big).
+\]
+<p>取对数，乘积变求和：</p>
+\[
+\log\pi_\theta(o\mid q)=\sum_{t=1}^{|o|}
+\log\pi_\theta\big(o_t\mid q,o_{<t}\big).
+\]
+<p>这个式子是整章的地基。它意味着"整条序列的得分函数"等于"每个 token 的得分函数之和"，于是序列级的奖励可以分配给每一个 token。</p>
+
+<h2>10.3 REINFORCE：把梯度写成期望</h2>
+<div class="derivation"><span class="tag">推导</span>
+<p>从定义出发，先对离散求和求导：</p>
+\[
+\nabla_\theta J
+=\nabla_\theta\sum_o \pi_\theta(o\mid q)R(o)
+\]
+\[
+=\sum_o R(o)\,\nabla_\theta\pi_\theta(o\mid q).
+\]
+<p>用恒等式 \(\nabla\pi=\pi\nabla\log\pi\)（只需 \(\pi>0\)）：</p>
+\[
+\nabla_\theta J
+=\sum_o \pi_\theta(o\mid q)\,R(o)
+\]
+\[
+\times\nabla_\theta\log\pi_\theta(o\mid q)
+\]
+\[
+=\mathbb E_{o\sim\pi_\theta}\big[R(o)\,
+\nabla_\theta\log\pi_\theta(o\mid q)\big].
+\]
+<p>代进 10.2 的分解：</p>
+\[
+\nabla_\theta J
+=\mathbb E\Big[R(o)\sum_{t=1}^{|o|}
+\nabla_\theta\log\pi_\theta(o_t\mid q,o_{<t})\Big].
+\]
+<p>这就是 REINFORCE。它的实用价值在于：<b>右边只含"采样"和"求梯度"，不含对分布的积分</b>，所以可以用一条样本估计。</p>
+</div>
+<p>三种常见的等价写法，读论文时会遇到：</p>
+<ul>
+<li>用整条序列的奖励 \(R(o)\) 乘每个 token 的 \(\nabla\log\pi\)；</li>
+<li>只对"生成出来的 token"求梯度（prompt 部分不乘）；</li>
+<li>把 \(R\) 换成"从 \(t\) 开始的回报"，那就是带折扣的版本。</li>
+</ul>
+<p>GRPO 用的是第一种：<b>同一个 \(R\) 乘序列里所有 token</b>。这一点很关键，它意味着 GRPO 的"优势"是序列级的，不像 PPO 那样逐 token 给不同的值。</p>
+
+<h2>10.4 baseline：为什么不改变期望</h2>
+<p>REINFORCE 的方差很大，因为 \(R\) 的绝对值可能很大而梯度方向几乎随机。标准做法是减一个基线 \(b(q)\)（只依赖问题，不依赖回答）：</p>
+\[
+\mathbb E\big[(R-b)\nabla\log\pi_\theta\big]
+\]
+\[
+=\nabla J-b\,\mathbb E\big[\nabla\log\pi_\theta\big].
+\]
+<div class="derivation"><span class="tag">一行证明</span>
+<p>第二项是零：</p>
+\[
+\mathbb E_{o\sim\pi_\theta}\big[\nabla_\theta\log\pi_\theta(o\mid q)\big]
+\]
+\[
+=\sum_o\pi_\theta(o\mid q)
+\frac{\nabla_\theta\pi_\theta(o\mid q)}{\pi_\theta(o\mid q)}
+\]
+\[
+=\nabla_\theta\sum_o\pi_\theta(o\mid q)
+=\nabla_\theta 1=0 .
+\]
+<p>所以减任何 \(b(q)\) 都不改变梯度的期望，只改变方差。</p>
+</div>
+<p>这是策略梯度里最容易被记住又最容易被误用的一条：<b>它只保证期望不变</b>。如果 \(b\) 依赖样本、而且和 \(\nabla\log\pi\) 相关（比如用同一条样本算出的 \(b\)），无偏性就需要另外检查——GRPO 的组均值恰好满足"同组内其他样本的奖励"，与第 \(i\) 条样本独立，所以仍然无偏。</p>
+
+<h2>10.5 最小方差基线</h2>
+<p>既然 \(b\) 随便取都不偏，就取让方差最小的那个。把单样本估计写成 \(g=(R-b)s\)，其中 \(s=\nabla\log\pi\)。注意 \(\mathbb E[s]=0\)，于是</p>
+\[
+\operatorname{Var}(g)=\mathbb E\big[(R-b)^2\lVert s\rVert^2\big]
+\]
+\[
+-\big\lVert\mathbb E[(R-b)s]\big\rVert^2 .
+\]
+<p>第二项等于 \(\lVert\mathbb E[Rs]\rVert^2\)，与 \(b\) 无关。所以只需最小化第一项：</p>
+\[
+\frac{d}{db}\mathbb E\big[(R-b)^2\lVert s\rVert^2\big]
+\]
+\[
+=-2\,\mathbb E\big[(R-b)\lVert s\rVert^2\big]
+=0,
+\]
+\[
+\boxed{\;b^\star=\frac{\mathbb E\big[R\lVert s\rVert^2\big]}
+{\mathbb E\big[\lVert s\rVert^2\big]}\;}
+\]
+<p>若 \(\lVert s\rVert^2\) 与 \(R\) 近似独立（各 token 的梯度范数差不多），就退化成</p>
+\[
+b^\star\approx\mathbb E[R].
+\]
+<p>这就是"用平均奖励做基线"的全部理由。<b>它不是启发式，是方差最小化的解在一个简化假设下的形式。</b></p>
+
+<h2>10.6 组均值：一个不用训练的基线</h2>
+<p>PPO 的做法是训练一个价值网络 \(V_\phi(q)\) 来估计 \(\mathbb E[R]\)。GRPO 的做法是不训练：对同一个问题采 \(G\) 条回答，用它们的样本均值代替期望。</p>
+\[
+\bar r=\frac1G\sum_{i=1}^G r_i,\qquad
+A_i=r_i-\bar r .
+\]
+<p>为什么这是合法的？因为 \(r_i\) 是同一个分布 \(\pi_{\theta_{\text{old}}}\) 的独立样本，\(\bar r\) 是 \(\mathbb E[R]\) 的无偏估计；而且 \(\bar r\) 用到的是<b>其他</b>样本，与第 \(i\) 条独立，10.4 节的零期望论证成立。</p>
+<div class="derivation"><span class="tag">方差</span>
+<p>\(A_i=r_i-\bar r\) 的方差可以直接算。设单条奖励方差为 \(\sigma^2\)：</p>
+\[
+\operatorname{Cov}(r_i,\bar r)=\frac{\sigma^2}{G},\qquad
+\operatorname{Var}(\bar r)=\frac{\sigma^2}{G},
+\]
+\[
+\operatorname{Var}(A_i)=\sigma^2+\frac{\sigma^2}{G}
+-2\frac{\sigma^2}{G}
+\]
+\[
+=\sigma^2\Big(1-\frac1G\Big).
+\]
+<p>\(G=4\) 时只降到原来的 \(75\%\)。看起来不多——但真正被消掉的不是这点方差，而是<b>均值那部分</b>：奖励里"这道题本身很难/很简单"的公共分量，在 \(A_i\) 里被减掉了。在不同问题之间，这部分方差可以远大于组内方差。</p>
+</div>
+<p>代价是采样成本：\(G\) 条回答要 \(G\) 次完整生成。教程取 \(G=4\)，也就是每个 prompt 的生成成本是 PPO 的 4 倍（PPO 一条 rollout 加一次价值网络前向）。<b>GRPO 用算力换了一个网络。</b></p>
+
+<h2>10.7 再除一个标准差</h2>
+<p>GRPO 的完整写法还要再除组内标准差：</p>
+\[
+A_i\leftarrow\frac{r_i-\bar r}{\operatorname{std}(r_1,\dots,r_G)} .
+\]
+<p>理由有两个。其一，<b>尺度不变</b>：把奖励整体乘 \(c\)（比如从 \(0/1\) 改成 \(0/100\)），分子分母同乘 \(c\)，优势不变。这让学习率可以跨任务复用。其二，它把奖励的"难度"归一化了：一道所有人都对的题，组内方差小，除完仍然给出有界信号。</p>
+<p>但归一化会把"接近零方差"放大成爆炸。看二值奖励这个最重要的特例：设一条回答正确的概率是 \(p\)，则</p>
+\[
+\mathbb E[r]=p,\qquad \operatorname{std}(r)=\sqrt{p(1-p)} .
+\]
+<p>一条正确样本的优势是</p>
+\[
+A_{+}=\frac{1-p}{\sqrt{p(1-p)}}=\sqrt{\frac{1-p}{p}},
+\]
+<p>一条错误样本的优势是</p>
+\[
+A_{-}=\frac{0-p}{\sqrt{p(1-p)}}=-\sqrt{\frac{p}{1-p}} .
+\]
+<p>两者乘积恒为 \(-1\)。几个值：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>\(p\)</th><th>0.02</th><th>0.10</th><th>0.50</th><th>0.90</th><th>0.98</th></tr></thead>
+<tbody>
+<tr><td>\(A_{+}\)</td><td class="num">7.00</td><td class="num">3.00</td><td class="num">1.00</td><td class="num">0.33</td><td class="num">0.14</td></tr>
+<tr><td>\(A_{-}\)</td><td>−0.14</td><td>−0.33</td><td>−1.00</td><td>−3.00</td><td>−7.00</td></tr>
+</tbody></table></div>
+<p>\(p=0.02\) 时，一条正确回答的权重是 7——它会被狠狠地强化。这正是"早期靠少量成功样本爬坡"的机制，也是"后期一条偶然的错误回答被罚得很重"的来源。</p>
+<div class="key"><span class="tag">为什么必须有 ε</span>
+<p>\(p\to0\) 或 \(p\to1\) 时 \(\operatorname{std}\to0\)，除出来的是 \(0/0\)。实现里都写成</p>
+\[
+\frac{r_i-\bar r}{\operatorname{std}+\epsilon},\qquad \epsilon\approx10^{-4},
+\]
+<p>于是极端组给出的优势被 \(\epsilon\) 截断在 \(1/\epsilon=10^{4}\) 量级。<b>没有这个 \(\epsilon\)，一次全对或全错的组就会产生 inf/nan，毁掉整个训练步。</b></p>
+</div>
+
+<h2>10.8 全对与全错：最容易忽略的死区</h2>
+<p>若一组 \(G\) 条回答<b>全部正确</b>，则 \(r_i\) 全相同，\(\bar r=r_i\)，\(A_i=0\)（分子精确为零，不管 \(\epsilon\) 多小）。全错同理。这一组<b>没有梯度</b>。</p>
+<p>发生概率：</p>
+\[
+\Pr(\text{无信号})=p^{G}+(1-p)^{G}.
+\]
+<p>取 \(G=4\)：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>\(p\)</th><th>0.10</th><th>0.30</th><th>0.50</th><th>0.70</th><th>0.90</th></tr></thead>
+<tbody>
+<tr><td>无信号的组</td><td class="num">66%</td><td class="num">25%</td><td class="num">12.5%</td><td class="num">25%</td><td class="num">66%</td></tr>
+</tbody></table></div>
+<p>这个表说明了一件反直觉的事：<b>模型太弱（\(p=0.1\)）和太强（\(p=0.9\)）时，大部分采样都被浪费</b>。前者是因为全错，后者是因为全对。GRPO 最"有信号"的区间是组内既有对也有错，也就是 \(p\) 在 0.3–0.7 附近、且 \(G\) 足够大能采到两类。</p>
+<p>这也解释了为什么训练初期要做难度筛选：<b>不是为了让模型见更多题，而是为了让组内有方差</b>。</p>
+
+<h2>10.9 与下一章的接口</h2>
+<p>到这里我们有了</p>
+\[
+\nabla J=\mathbb E\Big[\frac1G\sum_{i=1}^G A_i
+\sum_t\nabla\log\pi_\theta(o_{i,t}\mid q,o_{i,<t})\Big].
+\]
+<p>但这个式子里采样的分布是 \(\pi_\theta\)，而实际的实现只能采一批、然后<b>对同一批数据做多步更新</b>。一旦更新一步，采样分布就变成了"旧的"\(\pi_{\theta_{\text{old}}}\)，与当前的 \(\pi_\theta\) 不一致。第 11 章的两个部件——重要性采样比与 clip——就是为这件事准备的。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

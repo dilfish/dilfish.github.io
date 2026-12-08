@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>2. 块内：MLA 的吸收与 MoE 的路由 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="02-block.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>2. 块内：MLA 的吸收与 MoE 的路由</h1>
+
+<p>第 1 章把块写成 \(x+F_\ell(N_\ell(x))\)，没管 \(F_\ell\) 里面是什么。这一章补两个 \(F_\ell\)：注意力和前馈。原文假定你已经读过 MLA 与 MoE 那两课，所以代码里只有形状，没有推导。</p>
+
+<h2>2.1 MLA：只缓存一个低维向量</h2>
+<p>普通多头注意力每个头各自算 \(q,k,v\)，缓存里存每个头的 \(k\) 和 \(v\)。MLA 换一个分解：先用一个所有头共用的降维矩阵把输入压到一个低维空间，</p>
+\[
+c_t=W_D\,x_t\in\mathbb{R}^{d_c},
+\]
+<p>再让每个头的键和值都是 \(c_t\) 的线性函数：</p>
+\[
+k_t^{(h)}=W_K^{(h)}c_t,\qquad v_t^{(h)}=W_V^{(h)}c_t .
+\]
+<p>缓存里只放 \(c_t\)。<b>V3 里 \(d_c=512\)。</b>接下来的问题是：只存了 \(c_t\)，历史位置的 \(k_j,v_j\) 每次都要现算吗？答案是不用，因为矩阵乘法对线性组合是分配的。</p>
+
+<div class="derivation"><span class="tag">吸收</span>
+<p>分数：</p>
+\[
+s_{tj}^{(h)}=\big\langle q_t^{(h)},k_j^{(h)}\big\rangle
+=\big\langle q_t^{(h)},W_K^{(h)}c_j\big\rangle
+\]
+\[
+=\big\langle \underbrace{W_K^{(h)\top}q_t^{(h)}}_{=:\,\tilde q_t^{(h)}},\,c_j\big\rangle .
+\]
+<p>\(\tilde q_t^{(h)}\) 在算 \(q\) 的那一步就能算好，与 \(j\) 无关。历史侧只剩 \(c_j\)。</p>
+<p>输出：</p>
+\[
+o_t^{(h)}=\sum_j p_{tj}v_j^{(h)}
+=\sum_j p_{tj}W_V^{(h)}c_j
+\]
+\[
+=W_V^{(h)}\Big(\sum_j p_{tj}c_j\Big).
+\]
+<p>加权求和与 \(W_V^{(h)}\) 可以交换顺序，于是整条通路是"用 \(\tilde q\) 对 \(c_j\) 加权求和，最后乘一次 \(W_V\)"。<b>64 个 Q 头共用同一批 \(c_j\)。</b></p>
+</div>
+
+<p>这里没有近似：只要模型真的把 K、V 写成 \(W_Kc\)、\(W_Vc\)，存 \(c\) 就能无损重建两者。把 128 个头的键竖着拼起来，</p>
+\[
+\begin{bmatrix}k^{(1)}\\ \vdots\\ k^{(128)}\end{bmatrix}
+=\begin{bmatrix}W_K^{(1)}\\ \vdots\\ W_K^{(128)}\end{bmatrix}c_j
+=\mathcal W_Kc_j,
+\]
+<p>"内容到键"的映射秩不超过 \(d_c=512\)，这是结构假设，不是压缩损失。代价是模型被限制在这个假设族里——V3 用更多参数（\(W_K,W_V\) 的上投影、以及低秩的 Q 通路）补表达力。</p>
+
+<h2>2.2 为什么缓存是 576 个数字，不是 512</h2>
+<p>上面那套吸收有一个前提：分数只依赖 \(q\) 和 \(c_j\)。RoPE 打破了这个前提。RoPE 在每个键<b>自己的</b>位置上旋转：</p>
+\[
+s_{tj}=\big\langle R_tq_t,\;R_jW_Kc_j\big\rangle
+\]
+\[
+=\big\langle W_K^{\top}R_j^{\top}R_tq_t,\;c_j\big\rangle .
+\]
+<p>\(R_j^{\top}R_t=R_{t-j}\)，吸收后的查询是 \(W_K^{\top}R_{t-j}q_t\)。它依赖 \(j\)——每个历史位置对应一个不同的吸收查询，预计算一次就不够了。所以 V3 把每个头的 QK 维拆成两半：</p>
+<ul>
+<li><b>64 维 RoPE 部分</b>：随位置旋转，<b>不能吸收</b>，于是把旋转后的 \(k^R_j\) 和 \(c_j\) 一起存下来；</li>
+<li><b>128 维 NoPE 部分</b>：走上面的吸收。</li>
+</ul>
+<p>于是每 token、每层的缓存是</p>
+\[
+\underbrace{512}_{c^{KV}}+\underbrace{64}_{k^R}=576\ \text{个数字}.
+\]
+<p>bf16 每数字 2 字节：</p>
+\[
+576\times2=\boxed{1{,}152\ \text{B}} .
+\]
+<p>FP8 存：576 B。乘以 61 层，每 token 分别是 70,272 B 与 35,136 B。128K 上下文、单条会话：</p>
+\[
+70{,}272\times131{,}072=9.21\times10^{9}\ \text{B},
+\]
+\[
+\text{即 }9.2\ \text{GB}.
+\]
+<p>对比同配置的 MHA（128 个头，K 每头 \(128+64\) 维、V 每头 128 维）：</p>
+\[
+128\times(128+64+128)\times2
+\]
+\[
+=81{,}920\text{ B},
+\]
+<p>比值 \(81{,}920/1{,}152=71.1\)。若改用 8 组 GQA，是 \(8\times320\times2=5{,}120\) B，MLA 仍小 4.4 倍。</p>
+
+<div class="warn"><span class="tag">常见错误</span>
+<p>把 512 当成"缓存条目大小"来算字节。512 是<b>NoPE 潜在维</b>；真正被写进缓存的是 576 个数字，其中 64 个是 RoPE 键。两者相差 12.5%，在 1M 上下文的账上就是 1 GB 量级的差。</p>
+</div>
+
+<h2>2.3 MoE：路由是什么</h2>
+<p>MoE 把"一个大前馈"换成"很多个专家 + 一个路由器"。V3 的写法（先算亲和分，取 Top-\(K\)，再归一化）：</p>
+\[
+s_{i,t}=\sigma\big(u_t^{\top}e_i\big),\qquad
+s_{i,t}\in(0,1),
+\]
+\[
+g_{i,t}=
+\begin{cases}
+s_{i,t}, & s_{i,t}\in\operatorname{TopK}_t\\[2pt]
+0, & \text{否则}
+\end{cases}
+\]
+\[
+g'_{i,t}=\gamma\,\frac{g_{i,t}}{\sum_j g_{j,t}},
+\]
+\[
+h'_t=u_t+\sum_{i=1}^{E}g'_{i,t}\,\mathrm{FFN}_i(u_t).
+\]
+<p>其中 \(u_t\) 是进入 MoE 的隐状态（已经过 \(\text{LN}_2\)），\(e_i\) 是第 \(i\) 个专家的<b>质心</b>（一行可学参数），\(\gamma\) 是缩放因子。\(E=256\)、\(K=8\)，另有一个所有 token 都走的共享专家。</p>
+<p>用 sigmoid 而不是 softmax，是为了让"每个专家的门值"互不竞争：softmax 下提高一个专家必然压低其他所有专家，归一化就变成了零和游戏；sigmoid 加分后归一化把"选谁"和"给多少权重"解耦。</p>
+
+<h2>2.4 路由的梯度：为什么需要平衡损失</h2>
+<p>Top-\(K\) 选择是一个<b>分段常数</b>函数：在 \(s\) 的小邻域内，被选中的集合不变时，指示量 \(\mathbb 1[s_{i,t}\in\operatorname{TopK}]\) 的导数为零。所以对某个 token，</p>
+\[
+\frac{\partial h'_t}{\partial \theta}=
+\sum_{i\in\operatorname{TopK}_t}
+g'_{i,t}\frac{\partial\,\mathrm{FFN}_i(u_t)}{\partial\theta}
+\]
+\[
++\sum_{i\in\operatorname{TopK}_t}
+\mathrm{FFN}_i(u_t)\frac{\partial g'_{i,t}}{\partial\theta},
+\]
+<p>求和只在被选中的 \(K\) 个专家上。没被选中的专家，这个 token 对它<b>没有任何梯度</b>——包括它的质心 \(e_i\)。这就是 MoE 的自增强陷阱：某个专家一开始被选得多，它的参数学得快，以后更容易被选中；被冷落的专家永远拿不到任务梯度，<b>光靠主损失它自己回不来</b>。</p>
+<p>平衡损失就是补这个缺口的。V3 用两个，系数都是 \(0.001\)：</p>
+\[
+\mathcal L_{\text{ExpBal}}=\alpha_1\sum_{j=1}^{E}f_jP_j,
+\]
+\[
+f_j=\frac{1}{KT}\sum_{t}\mathbb 1[\,j\in\operatorname{TopK}_t\,],
+\]
+\[
+P_j=\frac{1}{T}\sum_t s_{j,t}.
+\]
+<p>\(f_j\) 是该专家实际分到的 token 份额（\(\sum_jf_j=1\)），\(P_j\) 是它平均亲和分。为什么乘积能起到平衡作用？因为这两项<b>正相关</b>：分到的 token 多，路由为了继续选中它会抬高 \(s\)，于是 \(P_j\) 也大，产生 \(f_jP_j\) 的二次放大。取 \(E=2\) 看两端：</p>
+<ul>
+<li>均匀：\(f=(0.5,0.5)\)、\(P=(p,p)\)，损失是 \(p\)；</li>
+<li>塌缩：\(f=(1,0)\)，被用的那个专家亲和分已经升到 \(q\ge p\)，损失是 \(q\)。</li>
+</ul>
+<p>所以最小化这个损失，等价于把 \(f\) 从"集中"推向"均匀"。设备级那个把 \(f_j\) 换成"落在第 \(j\) 台设备上的 token 份额"，用来防止通信瓶颈，形式一样。</p>
+
+<div class="key"><span class="tag">量级</span>
+<p>\(\alpha=0.001\) 不是随手取的。主损失在训练早期约在 \(5\sim10\) 之间（perplexity 150–20000 的对数），平衡损失在均匀时约等于平均亲和分，量级 \(0.1\sim1\)。乘 \(0.001\) 后是 \(10^{-4}\) 量级，只够"推一把"，不会和语言建模目标抢梯度。</p>
+</div>
+
+<h2>2.5 专家内部：SwiGLU</h2>
+<p>每个专家是一个 SwiGLU 前馈：</p>
+\[
+\begin{aligned}
+\mathrm{FFN}_i(u)&=W^{i}_{\text{down}}\big(z\big),\\
+z&=\operatorname{SiLU}\big(W^{i}_{\text{gate}}u\big)
+\odot W^{i}_{\text{up}}u,
+\end{aligned}
+\]
+\[
+\operatorname{SiLU}(z)=z\,\sigma(z),
+\]
+\[
+\frac{d}{dz}\operatorname{SiLU}(z)
+=\sigma(z)\big(1+z(1-\sigma(z))\big).
+\]
+<p>三个矩阵 \(W_{\text{gate}},W_{\text{up}}\in\mathbb{R}^{d_{\text{ff}}\times d}\)、\(W_{\text{down}}\in\mathbb{R}^{d\times d_{\text{ff}}}\)，所以单个专家的参数量是 \(3dd_{\text{ff}}\)。V3 取 \(d_{\text{ff}}=2048\)：</p>
+\[
+3\times7168\times2048=44{,}040{,}192
+\]
+\[
+\approx44.0\text{M}.
+\]
+<p>这一章只需要这个数：第 6 章会把 257 个专家乘起来，得到 671B 里的大头。</p>
+
+<h2>2.6 两个 \(F_\ell\) 的分工</h2>
+<p>回到第 1 章的块结构。注意力负责<b>跨位置</b>搬运信息，MoE 负责<b>逐位置</b>变换，两者的计算特征完全不同：</p>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th></th><th>MLA</th><th>MoE</th></tr></thead>
+<tbody>
+<tr><td>跨位置</td><td>是（\(T\times T\) 分数）</td><td>否（逐 token）</td></tr>
+<tr><td>参数量</td><td>每层 \(0.187\)B（V3）</td><td>每层 \(11.32\)B（V3）</td></tr>
+<tr><td>每 token 算多少</td><td>全部</td><td>\(K+1\) 个专家</td></tr>
+<tr><td>长上下文成本</td><td>KV 缓存线性增长</td><td>不随上下文变</td></tr>
+</tbody></table></div>
+<p>最后一行是全文反复出现的那个不对称：V3 的 671B 参数里 98% 在 MoE，但 MoE 的成本与上下文长度无关；真正随上下文爆炸的是注意力那一项，而 MLA 的 576 个数字正是为它准备的。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

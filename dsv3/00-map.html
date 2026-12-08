@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>0. 地图：三篇教程讲完了什么，没讲什么 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="00-map.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>0. 地图：三篇教程讲完了什么，没讲什么</h1>
+
+<h2>0.1 三篇各自站在哪</h2>
+<p>三篇教程是同一个系列里的第 5、6 课加一节番外。第 1–4 课分别讲配置与 RoPE、MLA、MoE、MTP，我们手上这三篇从"把所有部件装进一个模型"开始。所以读原文会有一个明显的感觉：<b>代码是完整的，推导是跳过的</b>。比如原文写</p>
+<pre class="fig">x = x + self.attn(self.ln1(x))
+moe_output, router_logits = \
+    self.moe(self.ln2(x))
+x = x + moe_output</pre>
+<p>然后解释"残差连接让梯度直接流过网络，缓解梯度消失"。这句话是对的，但它没有说"直接流过"在雅可比上具体是什么，也没有说为什么加了 LayerNorm 之后残差投影要按 \(1/\sqrt{2L}\) 缩放。这些就是本书要补的。</p>
+
+<h2>0.2 三篇的覆盖面</h2>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>篇章</th><th>给了什么</th><th>留给读者补的</th></tr></thead>
+<tbody>
+<tr><td>架构组装</td><td>DeepSeekBlock、整机 forward、权重共享、MTP 接入、参数量与显存估算</td><td>pre-norm 的梯度论证、MLP 吸收的细节、路由的梯度、MTP 的索引对齐</td></tr>
+<tr><td>训练器</td><td>Hugging Face Trainer 适配、数据管道、超参、TinyStories、生成测试</td><td>累积与大批量等价的证明、退火的总位移、loss scaling 的数值依据</td></tr>
+<tr><td>GRPO</td><td>目标函数、组内标准化、clip、KL 惩罚、可验证奖励、LoRA、训练脚本</td><td>REINFORCE 到组优势的推导、最优 baseline、clip 的分段梯度、KL 估计器的性质</td></tr>
+</tbody></table></div>
+
+<h2>0.3 四块缺口，和它们的补法</h2>
+<p>原文在第 5 课开头说"前四课已经建好了积木"。那四块积木本书不重讲，但也不假装它们不存在——它们是后面所有算式的前提。补法是一句话加一个式子，够用就停：</p>
+<ul>
+<li><b>配置与 RoPE</b>：位置信息用旋转矩阵作用在 \(q,k\) 的每一对上，\(\langle R_tq,R_jk\rangle\) 只依赖 \(t-j\)。第 1 章会指出它与教程里 <code>wpe</code>（可学习位置嵌入）的冲突。</li>
+<li><b>MLA</b>：K、V 都是同一个低维向量 \(c_t\) 的线性函数，缓存只存 \(c_t\)。第 2 章补"矩阵吸收"的两行推导和 576 这个数字。</li>
+<li><b>MoE</b>：每个 token 选 Top-\(K\) 个专家，门值归一化后加权求和。第 2 章补路由的梯度和平衡损失。</li>
+<li><b>MTP</b>：在主干之外再挂几个"小 transformer 头"，每个头预测更远的未来 token。第 4 章补索引对齐和推理侧收益。</li>
+</ul>
+
+<h2>0.4 一条从 V3 到 R1 的线</h2>
+<p>把三篇连起来，会看到一条很干净的分界：<b>V3 改的是"函数的形式"，R1 改的是"优化的目标"</b>。</p>
+\[
+\mathcal L_{\text{V3}}=\mathcal L_{\text{main}}
++\lambda\mathcal L_{\text{MTP}}+\alpha\mathcal L_{\text{aux}},
+\]
+\[
+\longrightarrow\quad J_{\text{GRPO}} .
+\]
+<p>左边是第 5 章那三项损失，右边是第 10–11 章的目标函数。左边是一个<b>稠密的、逐位置的</b>监督信号：每个位置都有一个人工标注的"正确答案"（下一个 token）。右边是一个<b>稀疏的、序列级的</b>信号：一整条回答只拿一个标量奖励。这两类信号的性质完全不同，所以第 10 章要从头推一遍策略梯度，而不是把左边的公式改一改。</p>
+
+<div class="key"><span class="tag">关键区别</span>
+<p>交叉熵对每个位置都有梯度，且梯度是 \((p_i-y_i)\)；策略梯度对每个<b>序列</b>才有奖励，梯度是 \(R\) 乘以序列里每个 token 的得分函数。前者的信号密度是 \(T\)，后者是 1。这就是为什么 GRPO 要用一组 \(G\) 个样本、还要做组内标准化——它在用采样换信号。</p>
+</div>
+
+<h2>0.5 两种配置，两套数字</h2>
+<p>全书会同时出现两套数字，不要混：</p>
+<ul>
+<li><b>教程小模型</b>：\(V=50259\)、\(d=256\)、\(L=6\)、\(T=1024\)，8 个专家选 2 个。参数量 30M 量级，单卡可训。它用来验证算式，因为每一项都能手算。</li>
+<li><b>DeepSeek-V3</b>：\(d=7168\)、\(L=61\)、128 个 Q 头、256 个路由专家选 8 个。总参数 671B、每 token 激活 37B。它用来验证量级，因为报告给了足够的配置。</li>
+</ul>
+<p>两套数字的差别不只是等比例放大。小模型里注意力参数占比不低，V3 里专家参数占了 98%。这个变化会改变很多东西的结论（比如"参数多在哪"、"显存花在哪"），所以第 6 章会把两边都数一遍。</p>
+
+<h2>0.6 怎么读</h2>
+<ul>
+<li><b>顺着读</b>：0 → 12。第 1 章建立整机的记号，后面所有章节都用它。</li>
+<li><b>只想看 V3</b>：0、1、2、3、4、5、6。第 7–8 章可以跳，除非你要自己训。</li>
+<li><b>只想看 R1</b>：0、1.3（序列概率的记号）、9（采样分布）、10、11、12。</li>
+<li><b>只想查数</b>：附录 A。每个数字都带算式，能一行复现。</li>
+</ul>
+
+<div class="note"><p>本书不假设你读过第 1–4 课，但假设你见过一次"注意力"这个东西。如果连 \(QK^{\top}/\sqrt{d_h}\) 都没写过，建议先看<a href="../bllm/03-attention.html">从零构建大语言模型第 3 章</a>，再回来。</p></div>
+
+<div class="warn"><span class="tag">先提醒一句</span>
+<p>原文的实现里有几处是为了"在一个 Colab 里跑通"而做的取舍：补零对齐 MTP 的序列长度、<code>compute_loss</code> 里除以累积步数、<code>prediction_step</code> 里的 4 维兼容分支。这些在书里会明确标成"实现的权宜"，不要当成 V3 的定义。第 4、7、8 章各有一处。</p>
+</div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

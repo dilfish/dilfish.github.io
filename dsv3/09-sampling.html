@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>9. 采样：温度是指数倾斜，top-k 是投影 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="09-sampling.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>9. 采样：温度是指数倾斜，top-k 是投影</h1>
+
+<p>教程最后用 <code>temperature=0.8, top_k=50</code> 生成故事，只解释成"控制随机性"。这一章把那两个参数写成两个算子，并说明它们各自对分布做了什么。<b>第 10 章的 GRPO 需要从这个分布里采样</b>，所以这里的记号会直接用上。</p>
+
+<h2>9.1 温度：一个恒等式</h2>
+<p>模型输出 logits \(z\in\mathbb{R}^{V}\)，默认分布是</p>
+\[
+p_i=\frac{e^{z_i}}{\sum_j e^{z_j}} .
+\]
+<p>温度为 \(\tau\) 的分布定义为</p>
+\[
+p_i^{(\tau)}=\frac{e^{z_i/\tau}}{\sum_j e^{z_j/\tau}} .
+\]
+<div class="derivation"><span class="tag">恒等式</span>
+<p>把 \(e^{z_i}=p_i\sum_j e^{z_j}=p_iZ\) 代进去：</p>
+\[
+e^{z_i/\tau}=(e^{z_i})^{1/\tau}
+\]
+\[
+=(p_iZ)^{1/\tau}=p_i^{1/\tau}Z^{1/\tau}.
+\]
+<p>分子分母的 \(Z^{1/\tau}\) 约掉，得到</p>
+\[
+\boxed{\;p_i^{(\tau)}=\frac{p_i^{1/\tau}}{\sum_j p_j^{1/\tau}}\;}
+\]
+<p>所以温度不是"加噪声"，是<b>把概率向量做幂次再归一化</b>。\(\tau<1\) 时指数 \(1/\tau>1\)，大的概率被放大得更快；\(\tau>1\) 时 \(1/\tau<1\)，分布被压平。</p>
+</div>
+<p>两端极限可以直接读出：</p>
+<ul>
+<li>\(\tau\to0\)：\(1/\tau\to\infty\)，最大的那一项独占全部质量，退化成 argmax（贪心）。</li>
+<li>\(\tau\to\infty\)：\(1/\tau\to0\)，所有 \(p_i^{1/\tau}\to1\)，退化成均匀分布 \(1/V\)。</li>
+</ul>
+<p>这两个极限在数学上是"同一个算子的两端"，不是两种不同的采样策略。</p>
+<p>顺带得到熵的行为：\(\tau\) 越小，\(H(p^{(\tau)})\) 越小。因为幂次把差距拉大，而熵是分布的凹函数、在均匀分布处最大。</p>
+
+<h2>9.2 top-k：先投影，再重归一化</h2>
+<p>记 \(S_k(z)\) 是 logits 最大的 \(k\) 个下标。top-\(k\) 采样用的分布是</p>
+\[
+q_i=
+\begin{cases}
+\dfrac{p_i}{\sum_{j\in S_k}p_j}, & i\in S_k,\\[8pt]
+0, & \text{否则}.
+\end{cases}
+\]
+<p>几何上这是"把概率向量投影到只有 \(k\) 个非零坐标的子空间，再拉回单纯形"。它做两件事：<b>截断</b>（把长尾置零）与<b>放大</b>（剩下的按比例抬高，使总和仍为 1）。</p>
+<div class="key"><span class="tag">性质</span>
+<p>记 \(A=S_k\)、\(p_A=\sum_{j\in A}p_j\)、\(\epsilon=1-p_A\)，并让 \(q\) 表示 \(p\) 在 \(A\) 上的条件分布、\(r\) 表示在尾部上的条件分布。按"先选集合、再条件化"两步展开熵：</p>
+\[
+H(p)=h(\epsilon)+p_A H(q)+\epsilon H(r),
+\]
+<p>其中 \(h\) 是二元熵。截断之后我们留下的正是 \(q\)，所以</p>
+\[
+H(p)-H(q)=h(\epsilon)
+\]
+\[
++\epsilon\big(H(r)-H(q)\big).
+\]
+<p>在 top-\(k\) 的定义下 \(A\) 里的每一项都不小于尾部任何一项，条件化到 \(A\) 会把分布压得更尖；数值上这个差总是非负的（等号只在 \(\epsilon=0\) 时成立）。用 9.3 节的例子检验：\(H(p)=1.165\) nat，\(H(q)=0.582\) nat，差 \(0.583\)；右边 \(h(0.2689)=0.582\)、\(\epsilon(H(r)-H(q))=0.2689\times0=0\)，对上。</p>
+</div>
+
+<h2>9.3 温度与 top-k 可交换，与 top-p 不可交换</h2>
+<p>一个常见说法是"先温度还是先 top-k 会得到不同结果"。对 top-\(k\) 来说这是错的，原因只有一句：<b>幂次映射 \(x\mapsto x^{1/\tau}\) 是严格单调的，保持大小顺序</b>，所以两者的截断集合相同，而在该集合内的重归一化也相同。两种顺序都等价于</p>
+\[
+q_i\propto p_i^{1/\tau}\cdot\mathbb 1[i\in S_k].\]
+<p>但换成 top-\(p\)（nucleus）就不成立了，因为它的集合由<b>累积质量</b>定义，而累积质量随 \(\tau\) 改变。取 \(z=(2,1,1,0)\)、\(p=0.8\)：</p>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>顺序</th><th>保留集合</th><th>重归一化后的分布</th></tr></thead>
+<tbody>
+<tr><td>先 top-p，\(\tau=1\)</td><td>3 个</td><td>(0.576, 0.212, 0.212)</td></tr>
+<tr><td>先 \(\tau=0.5\)，再 top-p</td><td>2 个</td><td>(0.881, 0.119)</td></tr>
+</tbody></table></div>
+<p>同一组 logits、同一组参数，保留的 token 数都不一样。这就是实现里必须先固定顺序的原因：<b>温度 → top-k → top-p → 采样</b>，顺序错一个，输出分布就变。</p>
+<div class="warn"><span class="tag">常见错误</span>
+<p>把 top-k 的 \(k\) 和 MoE 的 \(K\) 混为一谈。前者是"保留几个候选 token"，后者是"激活几个专家"。两者都写作 \(K\)，但一个作用在词表维度、一个作用在专家维度。本书从这一章起把采样那个写成 \(k_{\text{s}}\)。</p>
+</div>
+
+<h2>9.4 生成长度是几何分布</h2>
+<p>设每个位置输出 EOS 的概率是常数 \(q\)（实际不是常数，但作为一阶近似很好用）。生成长度 \(L\) 的分布是</p>
+\[
+\Pr(L=\ell)=(1-q)^{\ell-1}q,\quad \ell\ge1 .
+\]
+<p>这是成功概率为 \(q\) 的几何分布，于是</p>
+\[
+\mathbb E[L]=\frac1q,\qquad
+\operatorname{Var}(L)=\frac{1-q}{q^2}.
+\]
+<p>取 \(q=0.02\)：期望长度 50 个 token，标准差 \(\sqrt{1.96/0.0004}=70\)——<b>标准差比均值还大</b>。这就是为什么自回归生成的输出长度极不稳定。</p>
+<p>再算截断率：设最大长度 \(N\)，到 \(N\) 还没出 EOS 的概率是</p>
+\[
+\Pr(L>N)=(1-q)^{N}.
+\]
+<p>\(q=0.02\)、\(N=150\)：\((0.98)^{150}=0.0483\)，约 4.8% 的样本被强行截断。这个数在第 12 章会变成一个具体问题：<b>被截断的 rollout 没有 EOS，奖励函数往往判它错</b>，于是模型学到"要短"而不是"要正确"。</p>
+
+<h2>9.5 采样在训练里出现在哪</h2>
+<p>预训练不用采样：教师强制，每个位置都喂真值。采样只在两处出现：</p>
+<ul>
+<li><b>推理</b>：第 4.5 节的投机解码、这一章的生成测试；</li>
+<li><b>强化学习</b>：GRPO 要从当前策略采一组 \(G\) 个完整回答，<b>这正是采样分布第一次进入梯度</b>。</li>
+</ul>
+<p>所以 \(\tau\) 与 \(k_{\text{s}}\) 不只是生成时的"风格旋钮"，它们决定了 GRPO 看到什么样的样本。\(\tau\) 太小，一组 \(G\) 个回答几乎一样，组内标准差趋零，优势全为零（第 10 章会证明这一点）；\(\tau\) 太大，回答质量太差，奖励全是 0，同样没有梯度。<b>采样参数是 GRPO 的超参，不是推理的装饰。</b></p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

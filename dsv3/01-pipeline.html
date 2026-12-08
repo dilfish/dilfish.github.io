@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>1. 整机前向：从 token 到 logits · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="01-pipeline.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>1. 整机前向：从 token 到 logits</h1>
+
+<h2>1.1 形状先行</h2>
+<p>一个 batch 的输入是整数矩阵 \(X\in\{1,\dots,V\}^{B\times T}\)，输出是实数张量</p>
+\[
+Z=\text{model}(X)\in\mathbb{R}^{B\times T\times V}.
+\]
+<p>整本书只用四种形状：</p>
+<ul>
+<li>词嵌入表 \(E_{\text{tok}}\in\mathbb{R}^{V\times d}\)，位置表 \(E_{\text{pos}}\in\mathbb{R}^{T_{\max}\times d}\)；</li>
+<li>残差流 \(x^{(\ell)}\in\mathbb{R}^{B\times T\times d}\)；</li>
+<li>块函数 \(f_\ell:\mathbb{R}^{T\times d}\to\mathbb{R}^{T\times d}\)（对每个位置独立作用，除了注意力那一步跨位置）；</li>
+<li>输出头 \(W_{\text{lm}}\in\mathbb{R}^{d\times V}\)。</li>
+</ul>
+<p>原文的整机 forward 就是这四样的组合：</p>
+\[
+x^{(0)}=\text{Dropout}\big(E_{\text{tok}}[X]+E_{\text{pos}}[1{:}T]\big),
+\]
+\[
+x^{(\ell)}=f_\ell\big(x^{(\ell-1)}\big),\quad \ell=1,\dots,L,
+\]
+\[
+h=\text{LN}\big(x^{(L)}\big),\qquad Z=hW_{\text{lm}}.
+\]
+<p>三个式子，三处值得停下来算一算：位置是怎么进来的、\(L\) 次复合之后梯度还剩多少、最后的投影为什么共享权重（第 3 章）。</p>
+
+<h2>1.2 位置：<code>wpe</code> 与 RoPE 的冲突</h2>
+<p>第一行里 \(E_{\text{pos}}[1{:}T]\) 是一个<b>可学习的绝对位置嵌入</b>，这是 GPT-2 的写法。但 DeepSeek 用的是 RoPE：位置信息通过旋转 \(q\) 和 \(k\) 进入注意力分数，而不是加到残差流上。教程的配置里两者都在，如果两处同时生效，需要知道代价是什么。</p>
+<p>设 \(q_t=W_q(x_t+p_t)\)、\(k_j=W_k(x_j+p_j)\)，其中 \(p_t\) 是位置嵌入。RoPE 之后分数是</p>
+\[
+s_{tj}=\big\langle R_tq_t,\;R_jk_j\big\rangle
+=\big\langle q_t,\;R_{j-t}k_j\big\rangle ,
+\]
+<p>旋转矩阵的正交性 \(R_t^{\top}R_j=R_{j-t}\) 让分数只依赖相对位移 \(j-t\)。但只要 \(p_t\) 进了 \(q_t\)、\(p_j\) 进了 \(k_j\)，展开就多出</p>
+\[
+\langle W_qp_t,\;R_{j-t}W_kp_j\rangle
+\]
+<p>这样的交叉项，它<b>同时依赖 \(t\) 和 \(j\) 的绝对值</b>，相对性没有了。所以这两个机制不是"多一层保险"，是互相拆台：RoPE 提供的那条"只看距离"的结构假设被绝对位置项破坏了。</p>
+<div class="warn"><span class="tag">常见错误</span>
+<p>把 <code>wpe</code> 和 RoPE 都留着，然后说"位置信息更充分"。真实后果是外推性变差：训练时只见过 \(t\le 1024\) 的位置嵌入，推理到 1025 就没有对应的行。原文的 <code>assert seq_len &lt;= block_size</code> 正是这个约束。<b>要 RoPE 就删掉 <code>wpe</code></b>；本书后面所有推导都按"只有 RoPE"来写。</p>
+</div>
+
+<h2>1.3 一个块做了什么</h2>
+<p>忽略 dropout（推理时它恒等），一个块是两个"归一化 + 子层 + 加回"：</p>
+\[
+x'=x+\text{MLA}\big(\text{LN}_1(x)\big),
+\]
+\[
+x''=x'+\text{MoE}\big(\text{LN}_2(x')\big).
+\]
+<p>这叫 pre-norm：归一化在子层<b>之前</b>，残差加回的是未经归一化的主干。与之相对的是 post-norm，\(x''=\text{LN}(x'+\text{MoE}(x'))\)，归一化在加回之后。两种写法在表达能力上几乎一样，但梯度性质差别很大，原因在下一个式子。</p>
+
+<h2>1.4 残差的雅可比：梯度的恒等通路</h2>
+<div class="derivation"><span class="tag">推导</span>
+<p>记 \(u_\ell=x^{(\ell-1)}\)，块写成 \(x^{(\ell)}=u_\ell+F_\ell(N_\ell(u_\ell))\)。对 \(u_\ell\) 求导：</p>
+\[
+\frac{\partial x^{(\ell)}}{\partial u_\ell}
+=I+\underbrace{\frac{\partial F_\ell}{\partial N}\cdot
+\frac{\partial N_\ell}{\partial u_\ell}}_{\;=:\;J_\ell}.
+\]
+<p>整机是复合，所以 \(x^{(L)}\) 对 \(x^{(0)}\) 的雅可比是 \(L\) 个 \((I+J_\ell)\) 的乘积。按分配律展开：</p>
+\[
+\prod_{\ell=1}^{L}(I+J_\ell)
+=I+\sum_\ell J_\ell
+\]
+\[
++\sum_{\ell<\ell'}J_\ell J_{\ell'}+\cdots
+\]
+<p>损失对输入的梯度是它的转置作用在末端梯度上：</p>
+\[
+\nabla_{x^{(0)}}\mathcal L
+=\Big(\prod(I+J_\ell)\Big)^{\!\top}\nabla_{x^{(L)}}\mathcal L
+\]
+\[
+=\nabla_{x^{(L)}}\mathcal L
++\sum_\ell J_\ell^{\top}\nabla_{x^{(L)}}\mathcal L+\cdots
+\]
+<p>第一项是<b>恒等项</b>：末端梯度原封不动地到达第 0 层，中间隔了多少层都不衰减。第二项是一阶修正，量级是 \(\lVert J_\ell\rVert\)。只要 \(J_\ell\) 的谱范数不爆炸（pre-norm 里 \(\lVert J\rVert\) 被 LayerNorm 的雅可比压住，见下），高次项就按 \(\lVert J\rVert^k\) 衰减，而不是按 \(L\) 指数衰减。</p>
+</div>
+<p>对比 post-norm：\(x^{(\ell)}=N_\ell\big(u_\ell+F_\ell(u_\ell)\big)\)，雅可比是</p>
+\[
+\frac{\partial x^{(\ell)}}{\partial u_\ell}
+=\underbrace{\frac{\partial N_\ell}{\partial v}}_{J^N}\Big(I+J_\ell^{F}\Big),
+\]
+<p>没有单独的那一项 \(I\)。\(L\) 个这样的矩阵相乘，如果每个的谱范数都略小于 1（归一化通常如此），乘积按 \(\rho^L\) 衰减。这就是"post-norm 训练深了不收敛、pre-norm 能到几百层"的线性代数版本。</p>
+
+<h3>LayerNorm 的雅可比长什么样</h3>
+<p>设 \(y=(x-\mu\mathbf 1)/\sqrt{\sigma^2+\epsilon}\odot\gamma\)，其中 \(\mu=\frac1d\sum_kx_k\)、\(\sigma^2=\frac1d\sum_k(x_k-\mu)^2\)，\(\hat y\) 是归一化后未乘 \(\gamma\) 的向量。可以验证</p>
+\[
+\frac{\partial y}{\partial x}
+=\frac{1}{\sqrt{\sigma^2+\epsilon}}\,
+\operatorname{diag}(\gamma)\,
+\]
+\[
+\times\Big(I-\tfrac1d\mathbf 1\mathbf 1^{\top}
+-\tfrac1d\hat y\hat y^{\top}\Big).
+\]
+<p>括号里是一个<b>正交投影</b>：它把向量投影到与 \(\mathbf 1\) 和 \(\hat y\) 都正交的子空间。投影的谱范数是 1，所以整个雅可比的谱范数不超过 \(\lVert\gamma\rVert_\infty/\sqrt{\sigma^2+\epsilon}\)——有界，不随深度增长。这解释了 1.4 节里"\(\lVert J_\ell\rVert\) 不爆炸"的前提；同时也说明 LayerNorm 丢掉了两个方向的信息（均值方向与当前归一化方向），它是不可逆的。</p>
+
+<h2>1.5 残差为什么按 \(1/\sqrt{2L}\) 初始化</h2>
+<p>原文有一行容易看漏的代码：</p>
+<pre class="fig">for pn, p in self.named_parameters():
+    if pn.endswith(('o_proj.weight',
+                    'down_proj.weight')):
+        nn.init.normal_(p, 0.0,
+            0.02 / math.sqrt(2 * n_layer))</pre>
+<p>它只改两类矩阵：MLA 的输出投影 <code>o_proj</code> 和专家的 <code>down_proj</code>。这两类的共同点是<b>它们的输出直接加进残差流</b>。为什么是 \(1/\sqrt{2L}\)？</p>
+<div class="derivation"><span class="tag">推导</span>
+<p>把残差流写成累加：\(x^{(L)}=x^{(0)}+\sum_{\ell=1}^{L}\big(F^{\text{attn}}_\ell+F^{\text{moe}}_\ell\big)\)，共 \(2L\) 次加法。假设各次加回近似独立、零均值、单个协方差为 \(\Sigma\)，则</p>
+\[
+\operatorname{Cov}\big(x^{(L)}\big)
+=\operatorname{Cov}\big(x^{(0)}\big)+2L\,\Sigma .
+\]
+<p>要保持末端的尺度与初端同阶，需要 \(2L\Sigma\) 不随 \(L\) 增长，也就是每次加回的标准差按 \(1/\sqrt{2L}\) 缩。因为 \(F=W_{\text{out}}\cdot(\cdots)\)，把 \(W_{\text{out}}\) 的初始化标准差从 \(0.02\) 缩到 \(0.02/\sqrt{2L}\)，正好让 \(\lVert F\rVert\) 缩 \(1/\sqrt{2L}\)。</p>
+<p>取 \(L=6\)：\(1/\sqrt{12}=0.2887\)，标准差从 \(0.02\) 降到 \(5.77\times10^{-3}\)，方差是原来的 \(1/12\)。</p>
+</div>
+<p>注意这个论证只对<b>初始化</b>成立。训练开始后各层的 \(F\) 不再独立同分布，"方差守恒"退化成一个经验性的稳定条件。它真正保证的是：训练第 0 步时，前向没有把激活放大 \(L\) 倍，反向没有把梯度放大 \(L\) 倍。</p>
+
+<h2>1.6 输出头与交叉熵</h2>
+<p>最后两步：</p>
+\[
+h=\text{LN}\big(x^{(L)}\big),\qquad Z=hW_{\text{lm}} .
+\]
+<p>训练时 \(Z\) 与右移一位的标签做交叉熵。对单个位置，设 \(z=Z_{t,:}\in\mathbb{R}^{V}\)、正确 token 是 \(y\)：</p>
+\[
+p=\operatorname{softmax}(z),\quad
+p_i=\frac{e^{z_i}}{\sum_j e^{z_j}},
+\]
+\[
+\mathcal L=-\log p_y .
+\]
+<div class="derivation"><span class="tag">一行推导</span>
+<p>先算 \(\partial\mathcal L/\partial z\)。用 \(p_y=e^{z_y}/S\)、\(S=\sum_j e^{z_j}\)：</p>
+\[
+\frac{\partial\mathcal L}{\partial z_i}
+=-\frac{\partial}{\partial z_i}\big(z_y-\log S\big)
+\]
+\[
+=-(\mathbb 1[i=y]-p_i)=p_i-\mathbb 1[i=y].
+\]
+<p>于是 \(\partial\mathcal L/\partial h=W_{\text{lm}}(p-e_y)\)，写成按列展开就是</p>
+\[
+\frac{\partial\mathcal L}{\partial h}
+=\sum_{i=1}^{V}(p_i-\mathbb 1[i=y])\,w_i ,
+\]
+<p>其中 \(w_i\) 是 \(W_{\text{lm}}\) 的第 \(i\) 列。这个式子的意思是：梯度是<b>所有词向量的加权和</b>，权重是"预测概率减标签"。和为 \(0\)（因为 \(\sum p_i=1\)），所以梯度里没有"整体加一个常数"的方向。</p>
+</div>
+<div class="key"><span class="tag">记住这个式子</span>
+<p>\(p-e_y\) 会在第 3 章（权重共享）、第 5 章（三项损失）、第 11 章（策略梯度与重要性采样）各出现一次。它是全书出现频率最高的一个向量。</p>
+</div>
+
+<h2>1.7 一个能手算的例子</h2>
+<p>取 \(d=2\)、\(V=3\)、一个位置。设 \(h=(1,0)\)，输出头三列是 \(w_1=(1,0)\)、\(w_2=(0,1)\)、\(w_3=(1,1)\)，标签 \(y=3\)。</p>
+<p>logits：\(z=(1,0,1)\)。分母 \(S=e+e^0+e=2e+1=6.4366\)。</p>
+\[
+p=\Big(\frac{e}{S},\;\frac{1}{S},\;\frac{e}{S}\Big)
+\]
+\[
+=(0.4223,\;0.1554,\;0.4223).
+\]
+<p>损失 \(\mathcal L=-\log0.4223=0.8620\)。梯度</p>
+\[
+p-e_3=(0.4223,\;0.1554,\;-0.5777),
+\]
+<p>三个数加起来是 \(0.0000\)，和上面"梯度里没有常数方向"对上了。代回 \(h\)：</p>
+\[
+\frac{\partial\mathcal L}{\partial h}
+=\sum_i(p_i-\mathbb 1[i=3])w_i
+\]
+\[
+=(0.4223-0.5777,\;0.1554-0.5777),
+\]
+<p>即 \((-0.1554,\,-0.4223)\)。梯度指向"让损失变大"的方向，所以沿负梯度走，两个坐标都增大，其中第二维增得更多：\(e_3=(1,1)\) 在第二维上有分量，而 \(h\) 当前第二维是 \(0\)，抬高它能把 \(z_3\) 拉起来。</p>
+
+<div class="note"><p>这一章没有出现的两样东西：注意力的具体形式（第 2 章）、MoE 的具体形式（第 2 章）。到这里只需要知道它们是两个"形状不变、内部跨位置或跨专家"的函数 \(F_\ell\)；1.4 节的雅可比论证对任何 \(F_\ell\) 都成立。</p></div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

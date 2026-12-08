@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>12. 把 GRPO 跑起来：奖励、LoRA 与失败模式 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="12-practice.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>12. 把 GRPO 跑起来：奖励、LoRA 与失败模式</h1>
+
+<h2>12.1 两个奖励：为什么要加格式项</h2>
+<p>原文用两个可验证的奖励：</p>
+\[
+R_{\text{fmt}}(o)=\mathbb 1\big[\text{可解析且含两个键}\big],
+\]
+<p>两个键分别是 <code>THINKING</code> 与 <code>ANSWER</code>。第二项判"答案对不对"：</p>
+\[
+R_{\text{acc}}(o)=\mathbb 1\big[\text{答案与标准答案等价}\big],
+\]
+<p>交给 <code>math_verify</code> 做符号等价判断（不是字符串匹配）。总奖励是两项之和，取值 \(\{0,1,2\}\)。</p>
+<p>看起来格式项只是"锦上添花"，其实它是<b>训练早期唯一的信号源</b>。第 10.8 节说过：一组 \(G\) 条全错时，\(R_{\text{acc}}\) 的组内方差为零，优势为零。但加上格式项之后，一组回答的奖励变成了 \(r=(0,0,1,1)\)——均值 \(0.5\)、标准差 \(0.5\)——于是</p>
+\[
+A=(+1,+1,-1,-1)\neq 0,
+\]
+<p>于是"至少把 JSON 写对"这件事拿到了梯度。没有它，一个准确率接近 0 的模型会长期卡在零梯度上。</p>
+<div class="key"><span class="tag">自限性</span>
+<p>格式项不会把模型带歪。一旦所有样本都写对格式，\(r\) 里的格式分量对每条都是 1，组内方差只由准确率决定，格式项<b>自动退出</b>。这和第 10.8 节的"全对无梯度"是同一个机制：常数项在标准化之后消失。</p>
+</div>
+
+<h2>12.2 LoRA：为什么初始化时 \(\Delta W=0\)</h2>
+<p>LoRA 把权重更新约束成低秩：</p>
+\[
+W'=W+\frac{\alpha}{r}BA,
+\]
+\[
+A\in\mathbb{R}^{r\times k},\quad B\in\mathbb{R}^{d\times r},
+\]
+<p>初始化是 \(A\sim\mathcal N(0,\sigma^2)\)、\(B=0\)。于是训练第 0 步</p>
+\[
+\Delta W=\frac{\alpha}{r}\,BA=0,
+\]
+<p>模型与原始模型<b>逐位相同</b>。这不是"近似地从原模型出发"，是严格相同——所以 LoRA 不会在初始化时破坏已经学好的能力。</p>
+<p>参数量的账：\(r(d+k)\) 对 \(dk\)。取 \(r=8\)、\(d=k=1024\)：</p>
+\[
+\frac{8\times2048}{1024\times1024}=\frac{16{,}384}{1{,}048{,}576}=1.56\%.
+\]
+<p>对 \(q_{\text{proj}}\)（\(1024\to2048\)）是 \(8\times3072=24{,}576\)，对 \(v_{\text{proj}}\)（\(1024\to1024\)）是 \(16{,}384\)。Qwen3-0.6B 有 28 层，于是</p>
+\[
+28\times(24{,}576+16{,}384)
+\]
+\[
+=28\times40{,}960=1{,}146{,}880 .
+\]
+<p>这正是原文打印的可训练参数量。<b>这个数能精确对上，说明“28 层、16 个 Q 头、8 个 KV 头、head_dim=128、hidden=1024”这组配置是对的。</b></p>
+\[
+\frac{1{,}146{,}880}{597{,}196{,}800}=0.1920\%,
+\]
+<p>与打印值一致。\(\alpha/r=8/8=1\)，所以 \(\Delta W=BA\) 没有额外缩放；若把 \(\alpha\) 改成 16，等效于把 LoRA 部分的学习率乘 2。</p>
+
+<h2>12.3 这套配置能跑几步</h2>
+<p>NuminaMath-TIR 取 1% 训练集，约 700 条。原文的参数是</p>
+<pre class="fig">num_generations = 4
+max_completion_length = 128
+gradient_accumulation_steps = 16</pre>
+<p>按 TRL 默认的 <code>per_device_train_batch_size=8</code> 估算，一个优化器步吃掉</p>
+\[
+8\times16=128\ \text{条题},
+\]
+<p>700 条只够</p>
+\[
+\left\lceil\frac{700}{128}\right\rceil=6\ \text{步}.
+\]
+<p>每步生成的序列数是 \(128\times4=512\) 条，总生成量 \(6\times512=3{,}072\) 条。这个量级解释了一个现象：<b>训练后模型学会了格式，但答案还是错的</b>。6 步梯度更新不可能改变 0.6B 模型的数学能力，但足够把"输出 JSON"这个高概率路径强化出来——因为它在奖励里占了整整 1 分，而且组内方差大。</p>
+<div class="note"><p>原文也明确写了"经过 <1000 个样本的训练，模型已经能生成正确的 THINKING/ANSWER 标签，尽管答案本身仍然错误"。这不是失败，这是<b>在给定算力下的正确结果</b>。要提升正确率，需要的是数量级更多的题、更长的 completion、更大的 \(G\)。</p></div>
+
+<h2>12.4 失败模式一：全对与全错</h2>
+<p>第 10.8 节给了公式 \(\Pr=p^{G}+(1-p)^{G}\)。这套配置里 \(G=4\)，二值奖励，直接查表：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>\(p\)</th><th>0.05</th><th>0.30</th><th>0.50</th><th>0.70</th><th>0.95</th></tr></thead>
+<tbody>
+<tr><td>无梯度</td><td class="num">81%</td><td class="num">25%</td><td class="num">12.5%</td><td class="num">25%</td><td class="num">81%</td></tr>
+</tbody></table></div>
+<p>一个刚开始的模型 \(p\approx0.05\)，<b>81% 的组不产生梯度</b>。这就是为什么原文必须先加格式奖励：它把有效 \(p\) 从 0.05 抬到"至少有一半分量的组"，把死区从 81% 拉下来。</p>
+
+<h2>12.5 失败模式二：128 个 token 装不下推理</h2>
+<p><code>max_completion_length=128</code>。用第 9.4 节的几何分布粗算：若一条完整推理平均要 \(m\) 个 token，那么在 128 内结束的概率大约是指数衰减的 \(1-(1-q)^{128}\)，其中 \(q\approx1/m\)。\(m=300\) 时</p>
+\[
+1-(1-1/300)^{128}=0.348 .
+\]
+<p>也就是 <b>65% 的回答会被截断</b>。截断的回答没有闭合的 JSON、没有 ANSWER，两个奖励都是 0。于是梯度把模型推向"短"——不管短得对不对。</p>
+<p>原文其实处理了这个坑（见下一条），但截断本身仍是 128 这个数字带来的硬约束。</p>
+
+<h2>12.6 失败模式三：模板不注入 <code>&lt;think&gt;&lt;/think&gt;</code></h2>
+<p>Qwen3 是混合思考模型：它的聊天模板只在你显式传 <code>enable_thinking=False</code> 时才注入空的思考块。而 <code>GRPOTrainer</code> 内部调 <code>apply_chat_template()</code> 时不传这个参数。结果每条 rollout 都自由发挥一大段推理，撞上 128 个 token 的上限，两个奖励都是 0。</p>
+<p>这解释了原文那段"改模板字符串"的补丁：它把</p>
+<pre class="fig">{%- if enable_thinking is defined
+    and enable_thinking is false %}</pre>
+<p>改成</p>
+<pre class="fig">{%- if enable_thinking is not defined
+    or enable_thinking is false %}</pre>
+<p>这不是数据问题，是<b>接口问题</b>：模板的默认分支和训练器的调用方式不匹配。数学上它的后果很直接——<code>max_completion_length</code> 截断把一个"高方差"的采样变成了"恒定零奖励"的采样，组内标准差为 0，梯度为 0。</p>
+
+<h2>12.7 失败模式四：奖励的漏洞</h2>
+<p>原文的准确率奖励里有一行：</p>
+<pre class="fig">if len(gold_parsed) != 0:
+    rewards.append(float(verify(...)))
+else:
+    rewards.append(1.0)</pre>
+<p>后半段的意思是"标准答案解析不出来，就给满分"。初衷大概是"没法判就放过"，但作为奖励函数，它给模型开了一个洞：</p>
+<ul>
+<li>设数据里有比例 \(\phi\) 的题，其标准答案无法解析；</li>
+<li>这些题对<b>任何</b>回答都给 1.0，于是组内方差为 0，整组白采；</li>
+<li>更糟的是，这些题和别的题混在同一目标里，等于把平均奖励抬高 \(\phi\)，降低了"答对"这件事的相对权重。</li>
+</ul>
+<p>\(\phi=0.05\) 就是 5% 的采样算力被浪费。正确做法是<b>跳过</b>（返回 0、并从损失里 mask 掉），或者修数据。<b>奖励函数里的每一个 <code>else</code> 分支都是一个可以被利用的策略</b>。</p>
+<div class="key"><span class="tag">判断方法</span>
+<p>审一个奖励函数，只问一句：模型能不能用"与题目无关的行为"拿到正分？能，就是 reward hacking 的入口。格式奖励可以被"输出空 JSON"满足，准确率奖励可以被"gold 解析失败"满足——两者都在原文的实现里存在，区别只是前者会自限、后者不会。</p>
+</div>
+
+<h2>12.8 一个方法论提醒</h2>
+<p>原文训练前测的是 <code>test_dataset[0]</code>，训练后测的是 <code>test_dataset[5]</code>。<b>它们不是同一道题。</b>所以"模型学会了格式"这个结论，严格说没有被同一输入的对照证明——两张截图的差异里，混进了题目难度的差异。</p>
+<p>这不是说结论错（格式确实学会了，12.3 节的机制足够解释），而是说<b>可验证的任务应该用可验证的评测</b>：同一批题、训练前后各跑一次、报告准确率，而不是贴两张不同题的截图。第 8 章讲 loss 口径时说的是同一件事。</p>
+
+<h2>12.9 从 V3 到 R1 的最后一格</h2>
+<p>把三篇连起来，R1 相对 V3 多出来的东西其实只有三样：</p>
+<ul>
+<li><b>一个可验证的奖励</b>（答案对不对、格式对不对），把"人写的标签"换成"可计算的标量"；</li>
+<li><b>一个组内基线</b>，用 \(G\) 条采样代替价值网络（第 10 章）；</li>
+<li><b>一个信任区域</b>，用 \(\rho\) 与 \(k_3\) 守住"别离参考模型太远"（第 11 章）。</li>
+</ul>
+<p>而这三样能成立，前提是第 1–6 章那个模型已经会写流畅的推理文本——RL 不是从零教语言，它是在已有的分布上<b>重新加权</b>。这就是为什么 R1 的配方里先有冷启动 SFT，再有 RL；也是为什么一个 30M 的 TinyStories 模型做 GRPO 只会学到格式，而不是推理。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

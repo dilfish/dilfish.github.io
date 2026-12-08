@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>4. 多 token 预测：索引、权重与投机解码 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="04-mtp.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>4. 多 token 预测：索引、权重与投机解码</h1>
+
+<h2>4.1 为什么下一个 token 的目标"太稀"</h2>
+<p>因果语言模型的训练目标是</p>
+\[
+\mathcal L_{\text{main}}
+=-\frac1T\sum_{t=1}^{T}\log p_\theta(x_{t+1}\mid x_{\le t}).
+\]
+<p>一条长 \(T\) 的序列只提供 \(T\) 个监督信号，<b>每个位置一个</b>。而且越靠后的位置，其"要预测的东西"已经在上下文里被间接见过一次——信息密度不高。</p>
+<p>MTP 的做法是在主干之外再挂 \(D\) 个预测头，第 \(d\) 个头负责 \(t+d+1\)。这样一条序列的监督信号变成</p>
+\[
+N_{\text{labels}}(D)=T+\sum_{d=1}^{D}(T-d-1).
+\]
+<p>取 \(T=1024\)、\(D=1\)：从 1024 变成 2046，接近翻倍。取 \(D=3\)：3072 左右。这是"稀疏变稠密"最直接的一种。</p>
+
+<h2>4.2 V3 的串行 MTP 模块</h2>
+<p>第 \(d\) 个深度不是独立的小模型，它在前一个深度的输出上继续叠：</p>
+\[
+\begin{aligned}
+h_i^{\prime(k)}=M_k\big[&
+\operatorname{RMSNorm}\big(h_i^{(k-1)}\big);\\
+&\operatorname{RMSNorm}\big(\mathrm{Emb}(x_{i+k})\big)\big],
+\end{aligned}
+\]
+\[
+h_i^{(k)}=\mathrm{Block}_k\big(h_i^{\prime(k)}\big),
+\]
+\[
+P^{(k)}_{i+k+1}=\mathrm{OutHead}\big(h_i^{(k)}\big).
+\]
+<p>三点要注意：</p>
+<ul>
+<li>方括号是<b>拼接</b>：两个 \(d\) 维拼成 \(2d\)，再由 \(M_k\in\mathbb{R}^{d\times2d}\) 投影回 \(d\)。所以每个 MTP 模块多出的参数是 \(2d^2\)，在小模型里是 \(2\times256^2=131{,}072\)。</li>
+<li>输入里带了 \(x_{i+k}\) 的<b>真值嵌入</b>。训练时这是 teacher forcing；推理时把它换成模型自己生成的前缀。</li>
+<li>输出头 \(\mathrm{OutHead}\) 与主头<b>共享</b>（第 3 章的 \(W_{\text{lm}}\)）。所以 MTP 头不是"另训一个分类器"，而是把隐状态推到共享嵌入空间里的正确区域。</li>
+</ul>
+<p>\(k=1\) 时公式说：位置 \(i\) 的头用 \(x_{i+1}\) 的嵌入，预测 \(x_{i+2}\)。比主头多看一步。</p>
+
+<h2>4.3 索引对齐：三种写法，一个目标</h2>
+<p>教程代码里这段最容易读错，因为它同时用了三个偏移量。把 \(T=8\)、\(d=1\) 摊开：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>位置 \(i\)</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody>
+<tr><td>输入 token \(x_i\)</td><td>a</td><td>b</td><td>c</td><td>d</td><td>e</td><td>f</td><td>g</td><td>h</td></tr>
+<tr><td>主头标签 \(x_{i+1}\)</td><td>b</td><td>c</td><td>d</td><td>e</td><td>f</td><td>g</td><td>h</td><td>—</td></tr>
+<tr><td>MTP 用的未来嵌入 \(x_{i+1}\)</td><td>b</td><td>c</td><td>d</td><td>e</td><td>f</td><td>g</td><td>h</td><td>零</td></tr>
+<tr><td>MTP 标签 \(x_{i+2}\)</td><td>c</td><td>d</td><td>e</td><td>f</td><td>g</td><td>h</td><td>—</td><td>—</td></tr>
+</tbody></table></div>
+<p>三种写法都指同一张表：</p>
+<ul>
+<li><b>报告</b>：\(P^{(k)}_{i+k+1}\)，\(k=1\) 时是 \(i+2\)。</li>
+<li><b>代码注释</b>：<code>Each depth d predicts token[i+d+1]</code>。</li>
+<li><b>切片</b>：<code>shift_logits = mtp_logits[:, :-(d+1)]</code> 配 <code>shift_labels = targets[:, d+1:]</code>，也就是位置 \(0..T-d-2\) 对标签 \(d+1..T-1\)。</li>
+</ul>
+<p>sanity check：位置 \(i=T-d-2\) 的标签是 \(x_{T-1}\)，正好是最后一个可用 token；再往后的位置没有标签，被切掉。有效位置数是 \(T-d-1\)，与 4.1 节的 \(N_{\text{labels}}\) 对上。</p>
+
+<h3>补零那一段在做什么</h3>
+<p>代码里 \(x_{i+d}\) 的嵌入只有 \(T-d\) 个，而隐状态有 \(T\) 个，于是它<b>在末尾补 \(d\) 个零向量</b>再拼。补出来的位置对应 \(i=T-d,\dots,T-1\)，它们的预测本来就被切片排除了，所以不进入损失。</p>
+<p>但零嵌入会进入 MTP 模块自身的注意力（每个头是一个 mini-transformer）。这会不会污染前面的位置？不会，因为 MTP 模块里的注意力是<b>因果</b>的：位置 \(i\le T-d-2\) 只能看到 \(\le i\) 的位置，而零向量都在 \(i\ge T-d\)。若把 MTP 头改成双向，这里就会漏。</p>
+<div class="warn"><span class="tag">实现的权宜</span>
+<p>补零是"为了形状对齐"的写法，不是 V3 的定义。更干净的做法是把序列先右移 \(d\) 位再算损失，或者在 collator 里就准备好 \(D\) 份错位的标签。看到 <code>torch.zeros(...)</code> 出现在 embedding 路径上，第一反应应该是检查它有没有被切片排除。</p>
+</div>
+
+<h2>4.4 权重：为什么是 \(\lambda/D\)</h2>
+<p>每一项都是平均交叉熵，量级与主损失相同（都是 nat/token）。若不除 \(D\)，深度越多，MTP 在总损失里的占比越大，主目标被稀释。V3 的写法是</p>
+\[
+\mathcal L_{\text{MTP}}=\frac{\lambda}{D}\sum_{k=1}^{D}
+\mathcal L^{(k)},\qquad \lambda=0.3,
+\]
+<p>于是无论 \(D\) 取几，MTP 的总权重恒为 \(\lambda\)。教程里只有一个深度，代码里写死 \(0.3\)，与公式一致。</p>
+<p>\(\lambda=0.3\) 的含义可以这样读：把"预测两步之后"当成一个辅助任务，它的梯度贡献是主任务的三成。太大（比如 1.0）会让模型把容量花在更远的未来上，而下一 token 的困惑度变差；太小则等于没加。</p>
+
+<h2>4.5 推理侧的收益：投机解码</h2>
+<p>训练完之后，MTP 头可以直接当"草稿模型"：主头出 1 个 token，MTP 头顺着出 \(D\) 个，然后用主模型一次前向并行验证。设第 \(k\) 个草稿被接受的概率是 \(\alpha_k\)（独立近似）。</p>
+<div class="derivation"><span class="tag">推导</span>
+<p>第 \(k\) 个草稿被接受，要求前 \(k\) 个都被接受，概率是 \(\prod_{j=1}^{k}\alpha_j\)。所以期望接受数</p>
+\[
+\mathbb E[\text{accepted}]=\sum_{k=1}^{D}\prod_{j=1}^{k}\alpha_j .
+\]
+<p>验证那一步无论接受几个，主模型都会额外产生 1 个 token（要么是被拒绝位置的重采样，要么是全接受后的额外奖励 token）。所以每步的期望输出长度是</p>
+\[
+\mathbb E[\text{len}]=1+\sum_{k=1}^{D}\prod_{j=1}^{k}\alpha_j .
+\]
+<p>若 \(\alpha_k\equiv\alpha\)，等比求和给出</p>
+\[
+\mathbb E[\text{len}]=1+\frac{\alpha(1-\alpha^{D})}{1-\alpha}
+\]
+\[
+=\frac{1-\alpha^{D+1}}{1-\alpha}.
+\]
+<p>\(\alpha=0.8,\ D=5\)：\(1+0.8(1-0.8^5)/0.2=3.689\) 个接受，输出 4.689 个 token/步，加速上限 \(4.69\times\)。\(\alpha=0.5\) 时只剩 \(1.969\)。</p>
+</div>
+<div class="key"><span class="tag">口径提醒</span>
+<p>"4.69 倍"是<b>token/步</b>，不是墙钟加速。墙钟还要除以"一次验证前向比一次解码前向贵多少"。5 个草稿一次验证，前向是 \(O(6T)\) 而不是 \(O(T)\)，真正的加速比是 \(4.69/\text{(验证成本倍数)}\)。</p>
+</div>
+<p>这里有一个容易被忽略的差别：MTP 训练出来的头与主头共享输出层，它给出的草稿分布是"主模型的一步外推"，不是独立的草稿模型。所以 \(\alpha\) 不是超参，而是"模型对自己两步之后的预测有多准"，只能靠训练数据与容量决定。</p>
+
+<h2>4.6 MTP 还改变了什么</h2>
+<p>除了推理加速，MTP 对表示有一个副作用：位置 \(i\) 的隐状态现在要同时服务"预测 \(i+1\)"和"预测 \(i+2\)"两个目标。反传时</p>
+\[
+\frac{\partial\mathcal L}{\partial h_i^{(0)}}\ni
+\frac{\partial\mathcal L_{\text{main}}}{\partial h_i^{(0)}}+
+\lambda\frac{\partial\mathcal L^{(1)}}{\partial h_i^{(1)}}\frac{\partial h_i^{(1)}}{\partial h_i^{(0)}} .
+\]
+<p>第二项要求 \(h_i^{(0)}\) 里含有"下一步之后会发生什么"的信息。这是 V3 报告里说的 planning：模型被迫提前组织后续内容，而不是只做局部接龙。它的代价是主干表示要承载更多东西，容量不够时主损失会退步——这也是 \(\lambda\) 必须小的另一个原因。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

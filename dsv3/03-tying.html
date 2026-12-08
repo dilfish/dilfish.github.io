@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>3. 权重共享：W_lm=E^T 到底省了什么 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="03-tying.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>3. 权重共享：\(W_{\text{lm}}=E^{\top}\) 到底省了什么</h1>
+
+<h2>3.1 一行赋值</h2>
+<p>原文的模型构造函数里有一行不起眼的代码：</p>
+<pre class="fig">self.transformer.wte.weight = \
+    self.lm_head.weight</pre>
+<p>它不是"把值拷过去"，是把两个模块指向<b>同一个 Parameter 对象</b>。于是整机只有一张 \(V\times d\) 的矩阵，既当输入嵌入表，又当输出投影。</p>
+<p>这一行省掉的参数量是</p>
+\[
+V\times d=50{,}259\times256
+\]
+\[
+=12{,}866{,}304\approx12.9\text{M}.
+\]
+<p>对 33M 的小模型是 39%；对 V3（\(V=129{,}280\)、\(d=7168\)）是</p>
+\[
+129{,}280\times7168=926{,}679{,}040
+\]
+\[
+\approx0.93\text{B},
+\]
+<p>只占 671B 的 0.14%。<b>同一个技巧，在两套配置里的意义完全不同</b>——这也是第 6 章要分开数两套账的原因。</p>
+
+<h2>3.2 三重含义</h2>
+<p>共享之后，\(E\in\mathbb{R}^{V\times d}\) 的第 \(i\) 行 \(e_i\) 同时是三个东西：</p>
+<ul>
+<li><b>输入编码</b>：token \(i\) 进入网络时的向量；</li>
+<li><b>输出方向</b>：预测 token \(i\) 时的打分方向；</li>
+<li><b>测度</b>：隐状态 \(h\) 与 \(e_i\) 的内积 \(\langle h,e_i\rangle\)，衡量 \(h\) 有多"像" \(i\)。</li>
+</ul>
+<p>第三个身份是共享的核心理由。不共享时，输出头的第 \(i\) 列 \(w_i\) 与嵌入行 \(e_i\) 是两个独立参数，模型要额外学会"这两个应该指向类似的方向"；共享把这个约束写进了参数化里。</p>
+
+<h2>3.3 梯度：一张矩阵吃两份</h2>
+<p>设一个 batch、\(T\) 个位置，\(\mathrm{logits}_{t,i}=\langle h_t,e_i\rangle\)，标签是右移一位的 token。用第 1.6 节的 \(p_t-e_{y_t}\)：</p>
+<div class="derivation"><span class="tag">推导</span>
+<p><b>输出侧。</b>固定 \(h_t\)，对 \(E\) 求导。因为 \(\partial\,\mathrm{logits}_{t,i}/\partial E_{i,k}=h_{t,k}\)，</p>
+\[
+\frac{\partial\mathcal L}{\partial E}
+\Big|_{\text{out}}
+=\sum_{t=1}^{T}(p_t-e_{y_t})\,h_t^{\top}
+\in\mathbb{R}^{V\times d}.
+\]
+<p>这是一个外积之和：每个位置贡献一行 \(d\) 维向量，按"预测误差"加权。</p>
+<p><b>输入侧。</b>\(h_t\) 又依赖 \(E[x_t]\)，所以</p>
+\[
+\frac{\partial\mathcal L}{\partial E_{j,:}}
+\Big|_{\text{in}}
+=\sum_{t:\,x_t=j}\frac{\partial\mathcal L}{\partial x^{(0)}_t},
+\]
+<p>只有被这个 batch 真正用到的行 \(j\) 会拿到梯度。</p>
+<p>总梯度是两者相加。同一个 \(e_i\) 既被"作为答案时要靠近 \(h\)"推动，又被"作为输入编码"推动，两个方向不总一致。这是共享的真实代价，也是它有时反而伤性能的原因。</p>
+</div>
+<div class="key"><span class="tag">一个数字检验</span>
+<p>共享不改变初始化时的 logit 尺度。LayerNorm 之后 \(\lVert h\rVert\approx\sqrt d\)；嵌入标准差 \(0.02\) 给 \(\lVert e_i\rVert\approx0.02\sqrt d\)。两个近似随机的 \(d\) 维向量内积的典型大小是 \(\lVert h\rVert\lVert e\rVert/\sqrt d\)，代入得</p>
+\[
+\frac{\sqrt d\cdot0.02\sqrt d}{\sqrt d}=0.02\sqrt d
+\]
+\[
+\approx1.7\quad(d=7168).
+\]
+<p>不共享时 \(\text{logit}\) 的标准差是 \(0.02\lVert h\rVert=0.02\sqrt d\)，完全一样。所以"共享会让 logits 变大"是个错觉；变化的是几何约束，不是尺度。</p>
+</div>
+
+<h2>3.4 几何：\(\cos\theta\) 出现在哪里</h2>
+<p>把内积拆开：</p>
+\[
+\mathrm{logit}_i=\lVert h\rVert\,\lVert e_i\rVert\cos\theta_i .
+\]
+<p>模型要预测 token \(i\)，有三个可用的旋钮：把 \(h\) 转过去（改 \(\cos\)）、把 \(h\) 拉长（改 \(\lVert h\rVert\)）、把 \(e_i\) 拉长。第三个旋钮是共享特有的：不共享时 \(w_i\) 的模长可以独立调，共享时必须同时兼顾它在输入侧的作用。</p>
+<p>训练中常见的一个现象是"少数 token 的嵌入模长特别大"。在共享结构下，这会让这些 token 在所有上下文里都更容易被预测——包括不该预测它们的时候。这不一定是 bug，但读 logits 时要知道尺度里混了 \(\lVert e_i\rVert\)。</p>
+
+<h2>3.5 什么时候不该共享</h2>
+<ul>
+<li><b>词表很大、模型很小</b>：共享把一个 \(V\times d\) 的矩阵的容量压给两个任务，\(V\) 大而 \(d\) 小时冲突最明显。V3 的 0.93B 在 671B 里占比极小，冲突可以忽略。</li>
+<li><b>输入输出需要不同的几何</b>：例如输入要做子词混合、输出要做多语言对齐。这时共享是硬约束。</li>
+<li><b>要单独冻结输出头</b>：微调时想把分类头换成新的，共享会让"换头"变成"改嵌入"。</li>
+</ul>
+<p>反过来，共享最划算的场景正是这里的配置：词表中等（5 万）、模型很小（33M）、训练数据有限。省下的 12.9M 参数相当于给模型多留了 39% 的容量给真正需要容量的地方。</p>
+
+<div class="note"><p>实现细节：PyTorch 的 <code>named_parameters()</code> 会去重同一对象，所以 <code>self.apply(self._init_weights)</code> 之后，两处引用只被初始化一次；优化器也只维护<b>一份</b>动量与二阶矩。如果先建两个独立矩阵再赋值别名，初始化顺序就会决定最终值——原文的写法是先 apply 初始化、再做别名，顺序不能反。</p></div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>7. 训练器：累积、退火与混合精度 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="07-trainer.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>7. 训练器：累积、退火与混合精度</h1>
+
+<p>这一章把原文那三个"配置项"翻译成三个数学问题：梯度累积在什么条件下等于大批量、退火一共走了多远、fp16 会把梯度压成零的下限在哪。</p>
+
+<h2>7.1 梯度累积：等价的边界</h2>
+<p>原文的超参是 <code>per_device_train_batch_size=4</code> 加 <code>gradient_accumulation_steps=4</code>，"等效批大小 16"。这个等效不是自动成立的，它有前提。</p>
+<p>设全批（16 条）的损失是全部 token 上的平均：</p>
+\[
+\mathcal L_{\text{full}}=\frac{1}{\sum_{k=1}^{K}n_k}
+\sum_{k=1}^{K}\sum_{t\in\mathcal B_k}\ell_t(\theta),
+\]
+<p>其中 \(\mathcal B_k\) 是第 \(k\) 个 micro-batch，\(n_k\) 是它的 token 数。而每个 micro-batch 自己的损失是</p>
+\[
+\mathcal L_k=\frac{1}{n_k}\sum_{t\in\mathcal B_k}\ell_t(\theta).
+\]
+<div class="derivation"><span class="tag">等价性</span>
+<p>若 \(n_1=\cdots=n_K=n\)，则 \(\sum n_k=Kn\)，于是</p>
+\[
+\mathcal L_{\text{full}}=\frac{1}{K}\sum_{k=1}^{K}\mathcal L_k
+\]
+\[
+\Longrightarrow\quad
+\nabla\mathcal L_{\text{full}}
+=\frac{1}{K}\sum_{k=1}^{K}\nabla\mathcal L_k .
+\]
+<p>梯度是线性的，所以"先各自求梯度再平均"确实等于"一次用 16 条求梯度"。<b>这个等号只用到两件事：损失是平均值（线性），以及每块 token 数相同。</b></p>
+<p>若 \(n_k\) 不等（比如末批不满，或变长序列按 token 计），正确做法是按 token 数加权：</p>
+\[
+\nabla\mathcal L_{\text{full}}
+=\sum_{k=1}^{K}\frac{n_k}{\sum_j n_j}\,\nabla\mathcal L_k ,
+\]
+<p>而不是简单除以 \(K\)。差多少？两端例子：\(K=4\)、\(n=(1024,1024,1024,0)\)，等权平均会把一个空批当成有四分之一权重，等效于把学习率乘了 \(3/4\)。</p>
+</div>
+<p>另外两件事会破坏严格等价，但通常被忽略：</p>
+<ul>
+<li><b>dropout</b>：每个 micro-batch 的随机掩码不同，所以两次前向的 \(F_\ell\) 本来就不是同一个函数。这不是数学错误，是随机性的正常表现——全批一次前向也会有另一套掩码。</li>
+<li><b>批统计量</b>：LayerNorm 是逐 token 的，不受影响；如果换成 BatchNorm，micro-batch 的统计量不同，等价性就真的破了。</li>
+</ul>
+
+<h2>7.2 那个除以累积步数，该放在哪</h2>
+<p>原文的 <code>compute_loss</code> 末尾有一句</p>
+<pre class="fig">return loss /
+    self.args.gradient_accumulation_steps</pre>
+<p>并且注明这是"针对这一版 Trainer 的特定归一化，不要照抄"。为什么会有这种写法？因为"累积"这件事有两个可能的实现位置：</p>
+<ul>
+<li>框架在累积时把每个 micro-batch 的梯度<b>相加</b>，最后再除 \(K\)；</li>
+<li>框架根本不除，需要你在损失里先除。</li>
+</ul>
+<p>两者只能选一个。选错的表现很具体：</p>
+\[
+\text{重复除一次}\ \Rightarrow\
+\nabla\theta_{\text{实际}}
+=\frac{1}{K^2}\sum_k\nabla\mathcal L_k
+\]
+\[
+=\frac{1}{K}\nabla\mathcal L_{\text{full}},
+\]
+<p>也就是学习率被悄悄除以 4。训练仍然会收敛，只是慢 4 倍，而且日志上 loss 的下降曲线看起来"很稳"——这种 bug 不会报错，只会让你以为模型不行。</p>
+<div class="key"><span class="tag">检验方法</span>
+<p>取两个<b>完全相同</b>的 micro-batch（同一份数据复制两份），\(K=2\)。此时正确答案是：梯度与单个 micro-batch 的梯度<b>相等</b>。若你算出的是它的一半，说明多除了一次；若是两倍，说明完全没归一化。这个测试十行代码，能省掉几天。</p>
+</div>
+
+<h2>7.3 warmup + 线性退火：一共走了多远</h2>
+<p>原文的调度是</p>
+\[
+\eta_t=
+\begin{cases}
+\eta_{\max}\dfrac{t}{T_w}, & t<T_w,\\[8pt]
+\eta_{\max}\dfrac{T-t}{T-T_w}, & t\ge T_w,
+\end{cases}
+\]
+<p>配 <code>learning_rate=5e-4</code>、<code>warmup_steps=10</code>、2 个 epoch、9,000 条样本、批 4 乘累积 4：</p>
+\[
+T=\frac{9000\times2}{4\times4}=1125\ \text{步}.
+\]
+<div class="derivation"><span class="tag">总位移</span>
+<p>把学习率当成"每步的步长系数"，整段训练的总位移是 \(\sum_{t=1}^{T}\eta_t\)。两段都是线性的，各自是三角形面积：</p>
+\[
+\sum_t\eta_t
+=\underbrace{\frac{\eta_{\max}T_w}{2}}_{\text{爬升}}
++\underbrace{\frac{\eta_{\max}(T-T_w)}{2}}_{\text{退火}}
+\]
+\[
+=\frac{\eta_{\max}T}{2}.
+\]
+<p>代入数字：\(5\times10^{-4}\times1125/2=0.281\)。若全程恒定 \(5\times10^{-4}\)，总位移是 \(0.5625\)。<b>退火到零的调度，总位移恰好是恒定学习率的一半</b>，与 warmup 占多少步无关（只要两段都是直线）。</p>
+</div>
+<p>几个采样点：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>步 \(t\)</th><th>1</th><th>5</th><th>10</th><th>560</th><th>1124</th><th>1125</th></tr></thead>
+<tbody>
+<tr><td>\(\eta_t\)</td><td>\(5.0\times10^{-5}\)</td><td>\(2.5\times10^{-4}\)</td><td>\(5.0\times10^{-4}\)</td><td>\(2.53\times10^{-4}\)</td><td>\(4.5\times10^{-7}\)</td><td class="num">0</td></tr>
+</tbody></table></div>
+<p>注意 \(T_w=10\) 相对于 \(T=1125\) 只有 0.9%，所以爬升段几乎可以忽略——这是"模型小、训练短"的配置。大模型通常 warmup 几千步，因为初始化时梯度方向最不可靠。</p>
+
+<h2>7.4 AdamW 在做什么</h2>
+<p>设梯度 \(g_t=\nabla_\theta\mathcal L_t\)：</p>
+\[
+m_t=\beta_1m_{t-1}+(1-\beta_1)g_t,
+\]
+\[
+v_t=\beta_2v_{t-1}+(1-\beta_2)g_t^{2},
+\]
+\[
+\hat m_t=\frac{m_t}{1-\beta_1^{t}},\qquad
+\hat v_t=\frac{v_t}{1-\beta_2^{t}},
+\]
+\[
+\theta_{t+1}=\theta_t-\eta_t\Big(\frac{\hat m_t}{\sqrt{\hat v_t}+\epsilon}
++\lambda\theta_t\Big).
+\]
+<p>三个要点：</p>
+<ul>
+<li><b>偏差修正</b>：\(m_0=0\) 会让前几步的 \(m_t\) 偏小，除以 \(1-\beta_1^t\) 把它拉回无偏。\(t=1\) 时 \(1-\beta_1=0.1\)，即放大十倍。</li>
+<li><b>自适应步长</b>：稳态下 \(m_t/\sqrt{v_t}\approx g/\lvert g\rvert\)，逐坐标的更新幅度约等于 \(\eta_t\)，<b>与梯度大小无关</b>。所以"学习率"在 AdamW 里更接近"每步走多远"，而不是"沿梯度走多远"。</li>
+<li><b>解耦衰减</b>：\(\lambda\theta_t\) 单独加在更新里，不是加进梯度。于是每步 \(\theta\leftarrow\theta(1-\eta_t\lambda)\)，1125 步之后的总缩放是</li>
+</ul>
+\[
+\prod_t(1-\eta_t\lambda)
+\approx\exp\Big(-\lambda\sum_t\eta_t\Big)
+\]
+\[
+=\exp(-0.01\times0.281)=0.9972 .
+\]
+<p>也就是 weight decay 一共只把参数缩了 0.28%。在小模型短训练里它几乎不起作用；这就是为什么原文能放心地写 <code>weight_decay=0.01</code>，而不用调。</p>
+
+<h2>7.5 混合精度：fp16 的下限在哪</h2>
+<p>fp16 的位宽是 1 符号 + 5 指数 + 10 尾数，于是：</p>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>量</th><th>fp16</th><th>bf16</th><th>fp32</th></tr></thead>
+<tbody>
+<tr><td>指数位</td><td class="num">5</td><td class="num">8</td><td class="num">8</td></tr>
+<tr><td>最大正规数</td><td class="num">65,504</td><td>\(3.4\times10^{38}\)</td><td>\(3.4\times10^{38}\)</td></tr>
+<tr><td>最小正规数</td><td>\(6.10\times10^{-5}\)</td><td>\(1.18\times10^{-38}\)</td><td>\(1.18\times10^{-38}\)</td></tr>
+<tr><td>最小次正规数</td><td>\(5.96\times10^{-8}\)</td><td>—（无次正规）</td><td>—</td></tr>
+<tr><td>相对精度</td><td>\(2^{-11}\approx4.9\times10^{-4}\)</td><td>\(2^{-8}\approx3.9\times10^{-3}\)</td><td>\(2^{-24}\)</td></tr>
+</tbody></table></div>
+<p>问题出在第三行。梯度里大量分量的量级是 \(10^{-6}\sim10^{-8}\)，在 fp16 里落进次正规区：绝对分辨率固定为 \(5.96\times10^{-8}\)，于是 \(10^{-8}\) 被舍成 0，\(3\times10^{-8}\) 被舍成 \(5.96\times10^{-8}\)——<b>相对误差 100%</b>。</p>
+<div class="derivation"><span class="tag">loss scaling</span>
+<p>把损失乘 \(s\)，由链式法则整条计算图的梯度都被精确放大 \(s\) 倍：</p>
+\[
+\nabla_\theta(s\mathcal L)=s\,\nabla_\theta\mathcal L .
+\]
+<p>取 \(s=2^{14}=16{,}384\)：\(10^{-8}\) 变成 \(1.64\times10^{-4}\)，落进正规区，fp16 对它给出 \(2^{-11}\) 的相对精度。反缩放之后，绝对误差是 \(2^{-11}\lvert g\rvert\)，而不是"直接归零"。</p>
+<p>上界也要检查：\(s\cdot\max\lvert g\rvert<65{,}504\)。若 \(\max\lvert g\rvert\approx1\)，\(s=2^{14}\) 还剩 4 倍余量。所以动态缩放器的规则是"溢出就减半，稳定一段就翻倍"——它在上下界之间来回试探。</p>
+</div>
+<p>bf16 的 8 位指数给了它 fp32 的量程，所以根本不需要缩放，代价是尾数只有 7 位：每个数有 \(3.9\times10^{-3}\) 的相对误差，比 fp16 粗 8 倍。实践中权重更新（\(\eta\sim10^{-4}\)）与参数本身（量级 \(10^{-2}\)）相差两个数量级，bf16 的粗尾数会把更新量抹掉，所以 bf16 训练必须保留 fp32 的主权重——这正是 "mixed precision" 里 mixed 的含义。</p>
+
+<h2>7.6 三个数放一起看</h2>
+<p>把这一章的三个结论并排放：</p>
+<ul>
+<li>等效批大小 16 的前提是每块 token 数相同，否则要按 \(n_k/\sum n\) 加权；</li>
+<li>1125 步的总"步长预算"是 0.281，是恒定学习率的一半；</li>
+<li>fp16 的可表示下限是 \(6.1\times10^{-5}\)（正规），\(s=2^{14}\) 把 \(10^{-8}\) 抬到 \(1.6\times10^{-4}\)。</li>
+</ul>
+<p>三者都指向同一件事：<b>训练配置里的每个数字都对应一个可以被检验的量</b>。原文把它们写成了字典，这一章把它们写成了可以验算的式子。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

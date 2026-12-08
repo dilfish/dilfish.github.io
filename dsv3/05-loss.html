@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>5. 三项损失合成：每个位置被算了几次 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="05-loss.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>5. 三项损失合成：每个位置被算了几次</h1>
+
+<h2>5.1 总目标</h2>
+<p>原文最后拼出来的那个式子是</p>
+\[
+\mathcal L=\mathcal L_{\text{main}}
++\sum_{d=1}^{n}\lambda_d\,\mathcal L_d
++\alpha\,\mathcal L_{\text{aux}} .
+\]
+<p>代码里 \(\lambda_d=0.3/n\)（\(n\) 是 MTP 深度）、\(\alpha\) 取 <code>config.aux_loss_weight</code>，\(\mathcal L_{\text{aux}}\) 是各层平衡损失的<b>平均</b>。三项各有各的分母，凑在一起之前必须弄清楚每个数是什么量纲。</p>
+
+<h2>5.2 三项各自的定义</h2>
+\[
+\mathcal L_{\text{main}}
+=-\frac{1}{T-1}\sum_{t=0}^{T-2}
+\log p_\theta\big(x_{t+1}\mid x_{\le t}\big),
+\]
+\[
+\mathcal L_d=-\frac{1}{N_d}\sum_{t=0}^{N_d-1}\ell^{(d)}_t,
+\]
+\[
+\ell^{(d)}_t=\log p^{(d)}_\theta
+\big(x_{t+d+1}\mid x_{\le t+d}\big),
+\]
+\[
+\mathcal L_{\text{aux}}
+=\frac{1}{L}\sum_{\ell=1}^{L}
+\sum_{j=1}^{E}f_j^{(\ell)}P_j^{(\ell)} .
+\]
+<p>三个都是"平均"，但平均的<b>对象</b>不同：前两个平均在 token 上（\(N_d=T-d-1\)），单位是 nat/token；第三个平均在层与专家上，单位是"亲和分"，本身没有概率含义。所以 \(\alpha\) 不能和 \(\lambda\) 用同一个量级来想。</p>
+
+<h2>5.3 每个位置被计了几次</h2>
+<p>把三项拆回逐位置，会看到一张不算均匀的权重表。位置 \(i\)（0-based）出现在：</p>
+<ul>
+<li>主损失里，若 \(i\le T-2\)，权重 \(1/(T-1)\)；</li>
+<li>第 \(d\) 个 MTP 里，若 \(i\le T-d-2\)，权重 \(\lambda_d/(T-d-1)\)。</li>
+</ul>
+<p>取 \(T=1024\)、\(n=1\)、\(\lambda=0.3\)：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>位置 \(i\)</th><th>主损失</th><th>MTP</th><th>合计权重</th></tr></thead>
+<tbody>
+<tr><td class="num">0</td><td>\(1/1023\)</td><td>\(0.3/1022\)</td><td>\(1.271\times10^{-3}\)</td></tr>
+<tr><td class="num">500</td><td>\(1/1023\)</td><td>\(0.3/1022\)</td><td>\(1.271\times10^{-3}\)</td></tr>
+<tr><td class="num">1021</td><td>\(1/1023\)</td><td>\(0.3/1022\)</td><td>\(1.271\times10^{-3}\)</td></tr>
+<tr><td class="num">1022</td><td>\(1/1023\)</td><td class="num">0</td><td>\(0.978\times10^{-3}\)</td></tr>
+</tbody></table></div>
+<p>只有最后一个位置少了一份。若 \(n=3\)，末尾 \(1+2+3=6\) 个位置会依次失去 MTP 的权重，最长的一段加权比是</p>
+\[
+\frac{1/(T-1)+0.9/(T-4)}{1/(T-1)}\approx1.9 .
+\]
+<p>也就是说序列开头的 token 拿到的总监督接近末尾的两倍。<b>这是"各段各自取均值再加权"必然带来的偏差</b>，不是 bug，但它解释了为什么长序列上末尾几个位置学得慢一点。</p>
+
+<h2>5.4 为什么必须先各自取均值</h2>
+<p>如果不取均值而直接求和：</p>
+\[
+\tilde{\mathcal L}
+=\sum_{t}\ell_t+\lambda\sum_{t}\ell^{(1)}_t
+\]
+\[
++\alpha\sum_\ell\sum_j f_jP_j ,
+\]
+<p>那么批大小 \(B\) 或序列长度 \(T\) 一变，三项的相对比例就跟着变。取 \(B=4\) 时 MTP 的贡献是 \(B(T-1)\lambda\) 量级，取 \(B=32\) 时是 8 倍。<b>学习率与权重都会失去可迁移性</b>。先归一化成"每 token 平均"，再乘常数，权重才有绝对含义。</p>
+<div class="key"><span class="tag">一条规则</span>
+<p>看到多项损失相加，先问：每一项对它自己的求和取平均了吗？分母是什么？分母里含不含 padding？这三问能解释绝大多数"换了个 batch size 结果就变了"的怪现象。</p>
+</div>
+
+<h2>5.5 量级：0.3、0.001 分别意味着什么</h2>
+<p>初始化时主损失约等于 \(\ln V\)：</p>
+<ul>
+<li>小模型：\(\ln50{,}259=10.82\)；</li>
+<li>V3：\(\ln129{,}280=11.77\)。</li>
+</ul>
+<p>MTP 项也是交叉熵，同量级。乘 0.3 后是 3.2 左右，占总量约 23%。平衡损失在训练初期约等于专家的平均亲和分（sigmoid 输出，一般在 \(0.1\sim0.9\)），乘 \(0.001\) 后是 \(10^{-4}\) 量级——<b>小四个数量级</b>。</p>
+<p>这个差距是有意为之：平衡损失不是"另一个任务"，它只负责在路由塌缩时把梯度还给冷门专家。若把 \(\alpha\) 提到 0.1，它会开始主导，模型为了把 \(f_jP_j\) 压平，会把所有 token 平均分给所有专家，等于关掉 MoE 的稀疏性。</p>
+
+<h2>5.6 梯度冲突时先动哪一项</h2>
+<p>三项都通过共享的 \(W_{\text{lm}}\) 回传梯度（第 3 章）。出现以下症状时，对应的调整顺序是</p>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>症状</th><th>先看</th><th>数学上的理由</th></tr></thead>
+<tbody>
+<tr><td>主损失下降但生成跑偏</td><td>\(\lambda\)</td><td>MTP 把 \(h_i\) 往"两步之后"推，\(\lambda\) 太大时主头的输入分布被拉走</td></tr>
+<tr><td>专家使用率极不均匀</td><td>\(\alpha\)</td><td>\(f_jP_j\) 是唯一能给冷门专家回梯度的项</td></tr>
+<tr><td>eval_loss 比训练 loss 高很多</td><td>口径</td><td>eval 返回的是三项合成值，不是纯下一 token 损失（见下）</td></tr>
+</tbody></table></div>
+
+<div class="warn"><span class="tag">口径陷阱</span>
+<p>原文的 <code>prediction_step</code> 返回的 loss 是模型 forward 算出的<b>合成目标</b>，包含 MTP 与 aux。所以 <code>exp(eval_loss)</code> <b>不是</b>困惑度，它会系统性地高于真实的下一 token 困惑度（因为多了一项正数，且 MTP 那部分更难）。要比困惑度，就得单独算主头。</p>
+</div>
+
+<h2>5.7 一个可以手算的总损失</h2>
+<p>设 \(T=4\)、\(n=1\)、主损失每位置都是 \(1.0\)、MTP 每位置都是 \(1.5\)、aux 每层都是 \(0.5\)、\(L=2\)、\(\alpha=0.001\)：</p>
+\[
+\mathcal L_{\text{main}}=1.0,\quad
+\mathcal L_{\text{MTP}}=1.5,
+\]
+\[
+\mathcal L=\underbrace{1.0}_{1.000}
++\underbrace{0.3\times1.5}_{0.450}
+\]
+\[
++\underbrace{0.001\times0.5}_{0.0005}=1.4505 .
+\]
+<p>MTP 贡献了 31% 的损失值。注意这只说明"数值上占比"，不代表"梯度上占比"——两者的比值还取决于各自的雅可比。第 4.6 节的式子给出了主干的梯度路径，MTP 那条要再穿一层 mini-transformer，实际贡献会小一些。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

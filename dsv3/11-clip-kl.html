@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>11. clip 的梯度与那个 KL 估计器 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="11-clip-kl.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>11. clip 的梯度与那个 KL 估计器</h1>
+
+<p>第 10 章推出了"理想"的梯度。原文的 GRPO 目标里还多两个东西：一个 \(\min\)、一个 \(\operatorname{clip}\)，以及一项 \(D_i(\theta)=r-\log r-1\)。这一章说明它们各自在修什么。</p>
+
+<h2>11.1 为什么需要重要性采样比</h2>
+<p>GRPO 的期望是在<b>旧策略</b>上取的：</p>
+\[
+J(\theta)=\mathbb E_{q,\;\{o_i\}\sim\pi_{\theta_{\text{old}}}}
+\]
+\[
+\Big[\frac1G\sum_{i=1}^G\big(\tilde A_i(\theta)
+-\beta D_i(\theta)\big)\Big].
+\]
+<p>为什么要用旧策略？因为一条回答采出来很贵，采一次要用来做多步梯度更新。但一旦更新，\(\pi_\theta\ne\pi_{\theta_{\text{old}}}\)，而样本是按后者分布的——直接算期望就是错的。修正因子是</p>
+\[
+\rho_i(\theta)=\frac{\pi_\theta(o_i\mid q)}{\pi_{\theta_{\text{old}}}(o_i\mid q)}
+=\prod_{t}\frac{\pi_\theta(o_{i,t}\mid q,o_{i,<t})}{\pi_{\theta_{\text{old}}}(o_{i,t}\mid q,o_{i,<t})}.
+\]
+<p>它成立的原因只有一行：</p>
+\[
+\mathbb E_{o\sim\pi_{\text{old}}}\big[\rho(o)f(o)\big]
+=\sum_o\pi_{\text{old}}(o)
+\]
+\[
+\times\frac{\pi_\theta(o)}{\pi_{\text{old}}(o)}f(o)
+\]
+\[
+=\mathbb E_{o\sim\pi_\theta}\big[f(o)\big].
+\]
+<p>所以 \(\rho A\) 是"用旧样本估计新策略的梯度"。注意它把整个序列的概率比乘在一起：<b>一键 token 的概率比偏离 1% 看不出来，\(T=128\) 个 token 乘起来就是 \(1.01^{128}=3.6\) 倍的偏差</b>。这是所有 on-policy 方法都对"更新步数"敏感的根本原因。</p>
+
+<h2>11.2 clip 截掉了什么</h2>
+<p>原文的写法是</p>
+\[
+\tilde A_i(\theta)=\min\big(\rho_iA_i,\;
+\bar\rho_iA_i\big),
+\]
+\[
+\bar\rho_i=\operatorname{clip}(\rho_i,1-\epsilon,1+\epsilon).
+\]
+<p>把它按 \(A_i\) 的符号拆开，梯度行为一目了然。设 \(\epsilon=0.2\)。</p>
+<div class="derivation"><span class="tag">分情况</span>
+<p><b>\(A_i>0\)（这条回答比组内平均好）。</b></p>
+\[
+\tilde A_i=A_i\min(\rho_i,\;1+\epsilon).
+\]
+<p>\(\rho_i<1+\epsilon\) 时目标正比于 \(\rho_i\)，梯度是 \(A_i\rho_i\nabla\log\pi_\theta\)——继续提高这条回答的概率；\(\rho_i>1+\epsilon\) 时目标变成常数 \(A_i(1+\epsilon)\)，<b>梯度为零</b>。也就是说："已经比旧策略好 20% 以上了，别再往上推，样本外的外推不可信。"</p>
+<p><b>\(A_i<0\)。</b>此时 \(A_i<0\)，不等式方向翻转：</p>
+\[
+\tilde A_i=A_i\max(\rho_i,\;1-\epsilon).
+\]
+<p>\(\rho_i>1-\epsilon\) 时目标正比于 \(\rho_i\)，梯度继续压低它的概率；\(\rho_i<1-\epsilon\) 时变成常数 \(A_i(1-\epsilon)\)，梯度为零。</p>
+<p>合起来：<b>clip 只在"继续朝着有利方向走"时切断梯度，在"走反了"时不切</b>——走反了反而要留梯度把它拉回来（\(A>0,\rho<1-\epsilon\) 时梯度仍是 \(A\rho\nabla\log\pi\)，指向提高概率）。</p>
+</div>
+<div class="key"><span class="tag">一句话</span>
+<p>\(\min\) 取的是"悲观下界"：同一个 \(\rho\) 有两种解释，取对当前策略不利的那个。所以 clip 不是"限制参数变化"，而是"限制<b>被采信的证据</b>"。参数可以继续动，只是这一步的数据不再给它梯度的理由。</p>
+</div>
+
+<h2>11.3 \(r-\log r-1\) 是什么</h2>
+<p>设 \(r=\pi_{\text{ref}}/\pi_\theta\)（注意分子分母的顺序）。原文的惩罚项是</p>
+\[
+D_i(\theta)=r-\log r-1 .
+\]
+<p>三个性质，都可以一行验证。</p>
+<div class="derivation"><span class="tag">非负</span>
+<p>对 \(r>0\)，由 \(\log r\le r-1\)（等号仅 \(r=1\)）直接得到</p>
+\[
+r-\log r-1\ \ge\ 0 .
+\]
+<p>所以它是逐样本非负的。对比 \(-\log r\)：它也可以为负（\(r>1\) 时），作为"惩罚"会出现负奖励。</p>
+</div>
+<div class="derivation"><span class="tag">无偏</span>
+<p>在 \(o\sim\pi_\theta\) 下取期望：</p>
+\[
+\mathbb E_{\pi_\theta}[r]
+=\sum_o\pi_\theta(o)\frac{\pi_{\text{ref}}(o)}{\pi_\theta(o)}
+\]
+\[
+=\sum_o\pi_{\text{ref}}(o)=1,
+\]
+\[
+\mathbb E_{\pi_\theta}[-\log r]
+=\mathbb E_{\pi_\theta}\Big[\log\frac{\pi_\theta}{\pi_{\text{ref}}}\Big]
+\]
+\[
+=\mathrm{KL}\big(\pi_\theta\,\Vert\,\pi_{\text{ref}}\big).
+\]
+<p>两式相减：</p>
+\[
+\mathbb E_{\pi_\theta}\big[r-\log r-1\big]
+\]
+\[
+=\mathrm{KL}\big(\pi_\theta\,\Vert\,\pi_{\text{ref}}\big).
+\]
+<p>所以它是 KL 的一个<b>无偏且逐样本非负</b>的估计量（文献里常记作 \(k_3\)）。</p>
+</div>
+<div class="derivation"><span class="tag">梯度</span>
+<p>\(r=\pi_{\text{ref}}/\pi_\theta\)，对 \(\theta\) 求导时分子是常数：</p>
+\[
+\frac{\partial r}{\partial\theta}=-\frac{\pi_{\text{ref}}}{\pi_\theta^2}\nabla\pi_\theta
+=-r\,\nabla\log\pi_\theta .
+\]
+<p>于是</p>
+\[
+\frac{\partial D}{\partial\theta}
+=\Big(1-\frac1r\Big)\frac{\partial r}{\partial\theta}
+\]
+\[
+=-(r-1)\nabla\log\pi_\theta .
+\]
+<p>做梯度下降时 \(\theta\leftarrow\theta-\eta\partial D/\partial\theta\)，也就是加上 \((r-1)\nabla\log\pi_\theta\)：<b>\(r>1\)（当前概率低于参考）就往上抬，\(r<1\)（高于参考）就往下压</b>，幅度正比于偏离程度。</p>
+</div>
+<p>它就是由 \(f(x)=-\log x\) 生成的 Bregman 散度：</p>
+\[
+D_f(p,q)=f(p)-f(q)-f'(q)(p-q)
+\]
+\[
+=\log\frac qp+\frac pq-1,
+\]
+<p>令 \(p=\pi_\theta\)、\(q=\pi_{\text{ref}}\)、\(r=q/p\)，就是 \(-\log r+1/r-1\)，与 \(r-\log r-1\) 在 \(r\leftrightarrow1/r\) 下同形。Bregman 散度天然非负，这解释了 11.3 的第一条。</p>
+
+<h2>11.4 为什么惩罚这么不对称</h2>
+<p>把 \(D\) 当成 \(r\) 的函数看增长速率：</p>
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>\(r=\pi_{\text{ref}}/\pi_\theta\)</th><th>含义</th><th>\(D\)</th></tr></thead>
+<tbody>
+<tr><td class="num">10</td><td>当前概率是参考的 1/10</td><td class="num">6.70</td></tr>
+<tr><td class="num">2</td><td>是参考的 1/2</td><td class="num">0.307</td></tr>
+<tr><td class="num">1</td><td>相同</td><td class="num">0</td></tr>
+<tr><td class="num">0.5</td><td>是参考的 2 倍</td><td class="num">0.193</td></tr>
+<tr><td class="num">0.1</td><td>是参考的 10 倍</td><td class="num">1.403</td></tr>
+</tbody></table></div>
+<p>把某个 token 的概率压到参考的 1/10，罚 6.70；把它抬到 10 倍，只罚 1.40。<b>压低的代价随 \(r\) 线性增长，抬高的代价只随 \(\log r\) 增长。</b></p>
+<p>这个不对称正是想要的：语言模型崩溃的典型方式是"某几个 token 的概率被推到接近 0，输出退化成复读"，而"某个 token 概率变高"没那么致命。\(k_3\) 用线性惩罚守住了前者。</p>
+
+<h2>11.5 \(\beta\) 放在哪</h2>
+<p>原文的目标是</p>
+\[
+J=\mathbb E\Big[\frac1G\sum_i\big(\tilde A_i-\beta D_i\big)\Big],
+\]
+<p>最大化。等价于最大化奖励、同时最小化 KL。\(\beta\) 的量级要看原文的实现（TRL 的默认是 0.04；DeepSeekMath 用的是 0.001 量级的奖励内惩罚）。两者只是把 \(\beta\) 放在损失里还是折进奖励里的区别，差的只是一个符号与归一化位置。</p>
+<div class="warn"><span class="tag">常见错误</span>
+<p>把"参考策略"设成<b>每步更新的滑动平均</b>。GRPO 的 \(\pi_{\text{ref}}\) 是固定的初始模型（SFT 后的检查点）。若它跟着动，KL 就变成"和上一步的差"，退化成平滑项，长期漂移不再被约束——模型会缓慢地跑到一个与初始模型完全不同的分布上，而这正是 KL 想防的灾难性遗忘。</p>
+</div>
+
+<h2>11.6 把两个部件放到一起</h2>
+<p>对一个 token，GRPO 的逐 token 目标（省略 \(\frac1G\) 与求和）是</p>
+\[
+\ell_t=-\Big(\min(\rho_tA,\operatorname{clip}(\rho_t)A)
+\]
+\[
+-\beta(r_t-\log r_t-1)\Big).
+\]
+<p>三个因子各管一件事：</p>
+<ul>
+<li>\(A\)：往哪走（组内相对好坏），序列级，一条回答一个数；</li>
+<li>\(\rho\)：走多远才可信（新旧策略的偏离），逐 token，乘积形式；</li>
+<li>\(D\)：别走离参考太远（长期漂移），逐 token，只由当前策略与参考的比值决定。</li>
+</ul>
+<p>注意 \(A\) 是序列级而 \(\rho,D\) 是逐 token：一个回答里"答对了"这件事，会把 128 个 token 的 \(\rho\) 全部乘上同一个权重。这是 GRPO 与 PPO 最大的结构差别——PPO 靠价值网络给出逐 token 的优势，GRPO 只给一个序列级的数，用组内比较代替了它。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

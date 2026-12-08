@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>8. 数据与损失口径：50,259、-100 与分母 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="08-data.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>8. 数据与损失口径：50,259、-100 与分母</h1>
+
+<h2>8.1 50,259 这个数是怎么来的</h2>
+<p>GPT-2 的词表是 50,257。拆开是</p>
+\[
+\underbrace{256}_{\text{字节级基础符号}}
++\underbrace{50{,}000}_{\text{BPE 合并}}
+\]
+\[
++\underbrace{1}_{\text{文本结束符}}
+=50{,}257 .
+\]
+<p>前 256 个是单字节，保证任何 UTF-8 序列都能被表示（不会出现未知词）；然后训练 50,000 次合并，把高频字节对合成子词；最后加一个 <code>&lt;|endoftext|&gt;</code>。</p>
+<p>原文又加了两个故事边界符 <code>story_start</code> 与 <code>story_end</code>：</p>
+\[
+50{,}257+2=50{,}259 .
+\]
+<p>所以 50,259 不是一个设计选择，而是"GPT-2 词表 + 两个特殊 token"的加法结果。第 3 章的 12.87M 参数、第 5 章的 \(\ln V=10.82\)、第 6 章的嵌入占比，全都建立在这个加法上。</p>
+<div class="note"><p>BPE 本身值得一句：它反复选出频率最高的相邻符号对 \((a,b)\)，把语料里所有 \(ab\) 换成新符号 \(c\)。合并次数是唯一的超参，控制"词表大小 vs 序列长度"的权衡。词表越大，序列越短；词表越小，同样的文本要更多 token。两者都直接影响训练成本：注意力是 \(T^2\)，所以缩短序列的收益是平方的。</p></div>
+
+<h2>8.2 定长 padding 与 <code>-100</code></h2>
+<p>原文的数据管道把每条故事截断或补到 <code>block_size=1024</code>，然后</p>
+<pre class="fig">labels = input_ids.clone()
+labels[attention_mask == 0] = -100</pre>
+<p><code>-100</code> 是 PyTorch 交叉熵的 <code>ignore_index</code> 默认值：这些位置的损失不参与求和，也<b>不参与分母</b>。后者常被忽略——它不是"损失置零"，是"这一项不存在"。</p>
+<div class="derivation"><span class="tag">分母</span>
+<p>单个样本真实长度是 \(n\)（前 \(n\) 个位置 mask 为 1），其余 \(T-n\) 个位置被标成 \(-100\)。<code>labels</code> 与 <code>logits</code> 各自移一位之后，位置 \(i\in[0,T-2]\) 用的标签是 \(\text{labels}[i+1]\)。它有效当且仅当 \(i+1\le n-1\)，即 \(i\le n-2\)。所以参与平均的项数是</p>
+\[
+N_{\text{eff}}=\sum_{b=1}^{B}(n_b-1),
+\]
+<p>而损失是</p>
+\[
+\mathcal L=\frac{1}{N_{\text{eff}}}\sum_{b=1}^{B}\sum_{i=0}^{n_b-2}
+\ell_{b,i} .
+\]
+<p>分母里<b>没有</b> \(T\)。这一点很重要：把序列从 512 补到 1024，损失的值不变（同样的有效项、同样的平均），只多花算力。</p>
+</div>
+<p>用数字感受一下浪费。TinyStories 一条故事大约 200 个 token，批 16、补齐到 1024：</p>
+\[
+N_{\text{eff}}\approx16\times199=3{,}184,
+\]
+\[
+\text{总位置}=16\times1023=16{,}368 .
+\]
+<p>也就是说 <b>80.5%</b> 的前向算力花在 padding 上。训练能跑，但"每步 16,384 个 token"这个说法是错的——真实有效 token 是 3,184。</p>
+<div class="key"><span class="tag">判断方法</span>
+<p>看到"tokens/step"或"tokens seen"，先问它算的是 \(B\times T\) 还是 \(\sum(n_b-1)\)。前者是显存与算力的口径，后者是梯度的口径。两者的比值就是 padding 率，通常比想象的大。</p>
+</div>
+
+<h2>8.3 右移一位的索引表</h2>
+<p>把 \(T=5\)、真实长度 \(n=4\) 的样本摊开（\(\_\) 表示 pad）：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>位置 \(i\)</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th></tr></thead>
+<tbody>
+<tr><td>input_ids</td><td>a</td><td>b</td><td>c</td><td>d</td><td>_</td></tr>
+<tr><td>labels</td><td>a</td><td>b</td><td>c</td><td>d</td><td>−100</td></tr>
+<tr><td>参与计算的位置</td><td class="num">0</td><td class="num">1</td><td class="num">2</td><td class="num">3</td><td>—</td></tr>
+<tr><td>该位置用的标签</td><td>b</td><td>c</td><td>d</td><td>−100</td><td>—</td></tr>
+</tbody></table></div>
+<p>位置 3 用的标签是 \(\text{labels}[4]=-100\)，被排除；所以有效位置是 \(0,1,2\)，共 \(n-1=3\) 个。三个监督信号分别是 \(p(b|a)\)、\(p(c|ab)\)、\(p(d|abc)\)，正好是因果语言模型的全部内容。</p>
+<p>这也解释了为什么 <code>ignore_index=-100</code> 必须传给 <code>cross_entropy</code>：默认值恰好是 \(-100\)，但如果你改了标签的填充值（比如用 \(0\) 表示 pad），就必须同时改这个参数，否则模型会被训练去预测"填充 token 是 id 0"。</p>
+
+<h2>8.4 困惑度与 bits/token</h2>
+<p>困惑度是平均负对数似然的指数：</p>
+\[
+\bar\ell=-\frac1{N}\sum_t\log p_\theta(x_{t+1}\mid x_{\le t}),
+\]
+\[
+\mathrm{PPL}=e^{\bar\ell}.
+\]
+<p>其中 \(\bar\ell\) 就是平均负对数似然（也就是训练报告的 loss）。</p>
+<p>几个能背下来的锚点（小模型 \(V=50{,}259\)）：</p>
+<div class="tablewrap tight"><table class="sym">
+<thead><tr><th>\(\mathcal L\) (nat)</th><th>PPL</th><th>bits/token</th></tr></thead>
+<tbody>
+<tr><td>\(\ln V=10.82\)</td><td>50,259（均匀分布）</td><td class="num">15.61</td></tr>
+<tr><td class="num">6.00</td><td class="num">403</td><td class="num">8.66</td></tr>
+<tr><td class="num">3.00</td><td class="num">20.1</td><td class="num">4.33</td></tr>
+<tr><td class="num">1.50</td><td class="num">4.48</td><td class="num">2.16</td></tr>
+</tbody></table></div>
+<p>换算只用一个常数：</p>
+\[
+\text{bits/token}=\frac{\mathcal L}{\ln 2}=\frac{\mathcal L}{0.6931}.
+\]
+<p>第一行是理论最差点：如果模型给每个 token 都输出均匀分布，损失就是 \(\ln V\)，困惑度等于词表大小。低于它的部分才是"学到了东西"。</p>
+
+<h2>8.5 为什么 eval loss 不是困惑度</h2>
+<p>原文的 <code>prediction_step</code> 返回的 loss 是模型 forward 算出的<b>合成目标</b>，包含 MTP 与平衡项。取一组具体的数：主损失 3.0、MTP 损失 4.0、平衡项 0.5。于是</p>
+\[
+\mathcal L_{\text{total}}=3.0+0.3\times4.0
+\]
+\[
++0.001\times0.5=4.2005 .
+\]
+<p>而真实的下一 token 损失还是 3.0。于是</p>
+\[
+e^{4.2005}=66.7\quad\text{vs}\quad e^{3.0}=20.1 .
+\]
+<p><b>同一个模型，"困惑度"能差 3.3 倍。</b>这不是模型变差了，是口径变了。要报可比的困惑度，必须单独取主头的输出。</p>
+<div class="warn"><span class="tag">常见错误</span>
+<p>把训练器打印的 <code>eval_loss</code> 直接和别的模型的困惑度比。三处差异会叠加：MTP 项（正数，抬高）、平衡项（正数，抬高）、以及本模型是三层不同数据集划分（原文的 eval 集是从训练子集里按顺序切出来的 10%，不是官方验证集）。</p>
+</div>
+
+<h2>8.6 数据划分的一个细节</h2>
+<p>原文取 10,000 条，按顺序前 90% 训练、后 10% 评测，<b>不洗牌</b>。这意味着如果数据本身有序（比如按生成批次、按长度），训练集与评测集会有分布差。数学上，评测损失估计的是</p>
+\[
+\mathbb E_{x\sim p_{\text{eval}}}\big[\mathcal L(x)\big],
+\]
+<p>而训练优化的是 \(p_{\text{train}}\) 上的期望。只有两者同分布时，前者才是对后者的无偏估计。<b>按顺序切</b>不保证这一点，<code>dataset.select(range(...))</code> 也不保证。要做严肃的评测，先 <code>shuffle</code> 再切，或者直接用官方的验证 split。</p>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

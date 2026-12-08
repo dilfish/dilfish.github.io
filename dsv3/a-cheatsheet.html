@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>附录 A. 公式链、数字与出处 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="a-cheatsheet.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>附录 A. 公式链、数字与出处</h1>
+
+<h2>A.1 一条公式链</h2>
+<p>从整机前向到 GRPO 的更新，按依赖顺序排成一条链。右边是它出现在哪一节。</p>
+<pre class="fig">(1)  x0 = Dropout(E_tok + E_pos)     1.1
+(2)  x_l = u + F_l(LN_l(u))          1.3
+(3)  dL/dx0 = P(I+J_l)^T dL/dxL      1.4
+(4)  W_out ~ 0.02 / sqrt(2L)         1.5
+(5)  dL/dz = p - e_y                 1.6
+(6)  c = W_D x, k = W_K c            2.1
+(7)  q~ = W_K^T q                    2.1
+(8)  一条缓存 = d_c + d_R 个数       2.2
+(9)  g = gamma s / sum(s)            2.3
+(10) L_bal = a * sum f_j P_j         2.4
+(11) W_lm = E^T                      3.1
+(12) dL/dE = sum (p-y) h^T           3.3
+(13) P^(k) = Head(h^(k))             4.2
+(14) L = L_main + (lam/D)L_d         4.4
+(15) E[len] = 1 + sum prod a         4.5
+(16) 显存 = 16N + 激活               6.3
+(17) dL/dth = (1/K) sum dL_k         7.1
+(18) sum eta = eta_max T / 2         7.3
+(19) L = (1/N_eff) sum l             8.2
+(20) PPL = exp(L)                    8.4
+(21) p_tau = p^(1/tau) 归一化        9.1
+(22) grad J = E[R grad log pi]       10.3
+(23) E[grad log pi] = 0              10.4
+(24) b* = E[R|s|^2] / E[|s|^2]       10.5
+(25) A = (r - rbar) / std            10.7
+(26) A+ = sqrt((1-p)/p)              10.7
+(27) clip 只截有利方向的梯度         11.2
+(28) E[r-log r-1] = KL(pi||ref)      11.3
+(29) dD/dth = -(r-1) grad log pi     11.3
+(30) LoRA = 28 * 40960               12.2</pre>
+<p>这条链省略了条件。(3) 假设每层的 \(J_\ell\) 有界；(8) 是 V3 的取值，换模型要重算；(11) 假设输出头与嵌入共享；(14) 的三项各有各的分母，不能直接相加；(20) 只在纯下一 token 目标下成立，三项合成之后 \(\exp(\mathcal L)\) 不是困惑度；(28) 的期望是在 \(\pi_\theta\) 下取的。</p>
+
+<h2>A.2 数字速查</h2>
+<p>每个都能用一行算式复现。</p>
+<ul>
+<li><b>50,259</b>：GPT-2 的 50,257 加两个故事边界符。\(256+50{,}000+1+2\)。</li>
+<li><b>12.87M</b>：小模型共享掉的参数。\(50{,}259\times256\)。</li>
+<li><b>33.2M / 36.7M</b>：小模型不含 / 含一个 MTP 头的参数。逐项见 6.1。</li>
+<li><b>587 MB</b>：小模型训练状态。\(16\times36.7\text{M}\)。</li>
+<li><b>3.35M</b>：小模型一层（\(d_{\text{ff}}=512\)）。注意力 0.20M + MoE 3.15M。</li>
+<li><b>10.82</b>：小模型的均匀分布损失。\(\ln 50{,}259\)。</li>
+<li><b>576</b>：V3 一条 KV 的数字数。\(512+64\)。</li>
+<li><b>1,152 B / 576 B</b>：V3 每 token 每层的缓存，bf16 / fp8。</li>
+<li><b>70,272 B</b>：V3 每 token 走完 61 层。\(576\times2\times61\)。</li>
+<li><b>9.2 GB</b>：V3 单条 128K 会话的 KV（bf16）。\(70{,}272\times131{,}072\)。</li>
+<li><b>71.1×</b>：同配置 MHA 与 MLA 的条目比。\(81{,}920/1{,}152\)。</li>
+<li><b>44.04M</b>：V3 一个专家的参数。\(3\times7168\times2048\)。</li>
+<li><b>11.32B</b>：V3 一个 MoE 层。\(257\times44.04\text{M}\)。</li>
+<li><b>670.0B / 36.5B</b>：V3 总参数 / 激活参数。逐项见 6.2。</li>
+<li><b>18.4</b>：V3 的稀疏度。\(670/36.5\)。</li>
+<li><b>10.7 TB</b>：V3 的优化器状态。\(16\times671\times10^9\)。</li>
+<li><b>1,125</b>：小模型的优化器步数。\(9000\times2/(4\times4)\)。</li>
+<li><b>0.281</b>：退火调度的总位移。\(5\times10^{-4}\times1125/2\)。</li>
+<li><b>6.1e-5</b>：fp16 的最小正规数。\(2^{-14}\)。</li>
+<li><b>3,184</b>：批 16、故事 200 token 时的有效 token 数。\(16\times199\)。</li>
+<li><b>4.69</b>：\(\alpha=0.8,D=5\) 时每步输出 token 数。\((1-0.8^6)/0.2\)。</li>
+<li><b>1,146,880</b>：Qwen3-0.6B 的 LoRA 可训练参数。\(28\times40{,}960\)。</li>
+<li><b>6 步</b>：700 条题、批 8、累积 16 时的优化器步数。</li>
+</ul>
+
+<h2>A.3 哪里最容易算错</h2>
+<ul>
+<li><b>把 512 当成 KV 条目</b>：V3 是 576 个数字（多 64 维 RoPE 键），字节数差 12.5%。</li>
+<li><b>把 <code>wpe</code> 和 RoPE 一起加</b>：绝对位置项破坏 \(\langle R_tq,R_jk\rangle\) 的平移不变性，外推失效。</li>
+<li><b>把三项损失直接相加</b>：每项必须先对自己求和取平均，否则批大小一变权重就变。</li>
+<li><b>把 <code>eval_loss</code> 当困惑度</b>：它含 MTP 与平衡项，\(\exp\) 之后能差 3 倍以上。</li>
+<li><b>梯度累积除两次</b>：一次在损失里、一次在框架里，等效学习率变成 \(1/K\)。用"两份相同数据"验证。</li>
+<li><b>把 top-k 与温度说成不可交换</b>：幂次映射保序，两者等价于 \(p^{1/\tau}\mathbb 1[i\in S_k]\)；不可交换的是 top-p。</li>
+<li><b>把组内 std 归一化当成"除以常数"</b>：\(p\to0\) 或 \(1\) 时 \(\operatorname{std}\to0\)，必须有 \(\epsilon\)。</li>
+<li><b>把 \(\pi_{\text{ref}}\) 设成滑动平均</b>：KL 退化成平滑项，长期漂移不再被约束。</li>
+<li><b>把 \(R=1\) 给"gold 解析失败"的样本</b>：这些题恒给满分、组内方差为零，且抬高了平均奖励。</li>
+<li><b>用不同题目做前后对比</b>：<code>test[0]</code> 与 <code>test[5]</code> 不是同一道题，差异里混了难度。</li>
+</ul>
+
+<h2>A.4 出处与范围</h2>
+<p>三篇原文（Puneet Mangla，PyImageSearch，2026）：</p>
+<ul>
+<li>《DeepSeek-V3 from Scratch: Building the Architecture in PyTorch》，2026-10-05。本书第 1–6 章的代码与配置取自这里。</li>
+<li>《DeepSeek-V3 from Scratch: Implementing the DeepSeek Trainer》，2026-10-12。第 7–8 章。</li>
+<li>《Toward DeepSeek-R1: Building Thinking Models Using GRPO》，2026-10-19。第 9–12 章。</li>
+</ul>
+<p>原文是 6 课系列的第 5、6 课加一节番外；第 1–4 课（配置与 RoPE、MLA、MoE、MTP）本书没有逐行重讲，只在第 2、4 章补了被跳过的推导。</p>
+<p>数字与技术定义的来源：DeepSeek-V3 技术报告（arXiv:2412.19437）给出 61 层、\(d=7168\)、128 头、MLA 的 \(d_c=512\) 与 \(d_R=64\)、256 路由专家 + 1 共享、Top-8、专家中间维 2048、671B/37B；DeepSeekMath（arXiv:2402.03300）给出 GRPO 的目标与 \(k_3\) 估计器；TRL 的 <code>GRPOConfig</code> 给出 \(\epsilon=0.2\)、\(\beta\) 默认 0.04 这些实现取值。教程里的小模型配置（\(d=256\)、\(L=6\)、8 专家选 2）来自原文，本书为让数字自洽显式指定了 \(d_{\text{ff}}=512\) 与 MLA 的秩，凡由此算出的量都标了"取……时"。</p>
+<p>本书对原文做了三处明确修正：第 4.3 节指出补零是形状权宜、不是 V3 的定义；第 7.2 节指出除以累积步数的位置取决于框架版本；第 12.7 节指出"gold 解析失败给 1.0"是奖励漏洞。除此之外，凡与原文不同的数字都给了算式。</p>
+
+<div class="note"><p>配套阅读：<a href="../bllm/index.html">从零构建大语言模型</a>（注意力、GPT 结构、指令微调）、<a href="../bllmmath/index.html">大语言模型的数学</a>（softmax、交叉熵、RoPE、GQA 的推导）、<a href="../barm/index.html">推理模型：从零构建</a> 与 <a href="../barmmath/index.html">推理模型的数学</a>（GRPO 的入门版）、<a href="../rlhfmath/index.html">RLHF 的数学</a>（策略梯度与 KL 的另一种讲法）、<a href="../dsv4.1/index.html">DSv4.1 Flash 架构导读</a>（同一套 KV 账的另一代模型）。</p></div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>
