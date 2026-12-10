@@ -21,6 +21,7 @@
 | `bllmmath/` | 《大语言模型的数学》—— 《Build a Large Language Model》的数学伴读，14 篇（含 KL 散度互动附录） |
 | `barmmath/` | 《推理模型的数学》—— 《Build a Reasoning Model》的数学伴读，13 篇 |
 | `rlhfmath/` | 《RLHF 的数学》—— 《The RLHF Book》公式逐条推导，6 篇 |
+| `llms.txt` | 给 LLM 用的站点索引：每个系列一节，列出全部章节的标题与绝对链接 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 
 各系列下的页面共用 `assets/js/nav.js`（面包屑、上一章 / 下一章、KaTeX 渲染），

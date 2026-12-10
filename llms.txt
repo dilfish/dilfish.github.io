@@ -1,0 +1,253 @@
+# dilfish docs
+
+> 一个中文的、纯静态的机器学习系统与数学文档站：GPU 编程、推理服务的数学、神经网络、KV cache、DeepSeek-V3/V4.1 架构、大语言模型与推理模型的从零构建及配套数学。
+
+全部内容是按主题组织的多篇长文，每篇都能独立阅读。站点只有浅色模式，按 360 CSS px 宽的手机单列排版；正文里没有构建步骤、没有第三方运行时依赖，公式用仓库内的 KaTeX 离线渲染。页面之间的结构由各目录下的 series.js 声明。
+
+站点根地址：https://dilfish.github.io/ （首页 index.html 列出全部系列）
+
+## 系列
+
+- [GPU 编程基础](https://dilfish.github.io/gpu/)：给会 C/C++、没写过 CUDA 的人：SIMT 执行模型、内存层级与合并访问、同步与内存模型、并行模式、矩阵乘与 Tensor Core、主机侧、性能测量。9 章。
+- [inferserver 的数学基础](https://dilfish.github.io/math/)：推理服务里每个公式从头推一遍：softmax、交叉熵 / KL、RMSNorm、线性层、SiLU / SwiGLU、残差、注意力、RoPE、GQA、KV cache、paged attention、采样、批处理、浮点误差，附录是 SVD。18 章。
+- [神经网络的数学基础](https://dilfish.github.io/nn/)：从函数、矩阵和概率推到训练算法：前向、loss、标量与矩阵反向传播、softmax+CE 的梯度、激活、Adam/AdamW、残差、归一化、初始化与数值稳定性。18 章。
+- [KV Cache 系统：流程、数学与账本](https://dilfish.github.io/kvcache/)：从一次请求出发讲 KV cache：写读时刻、每 token 字节账、合法性、成本、屋顶线、容量、分页、前缀缓存、量化、驱逐、MHA/GQA/MLA 统一账、调度、分布式与误差。18 章，另有 1 篇先修。
+- [DeepSeek-V4.1 Flash 架构导读](https://dilfish.github.io/dsv4.1/)：在两本 From Scratch 之后接上 V4.1 Flash：条目大小、滑动窗口与稀疏检索、CED 与 CSA2 的层维度压缩、注意力是指数族、MoE / mHC / Engram / DSpark、视觉路径、训练与部署。10 章。
+- [DeepSeek-V3 → R1：架构、训练与 GRPO](https://dilfish.github.io/dsv3/)：把三篇 PyImageSearch 教程合成一本书：整机前向、MLA 吸收与 MoE 路由、权重共享、多 token 预测、三项损失、参数与显存、训练器、采样、策略梯度、clip 与 KL 估计器。14 章。
+- [从零构建大语言模型](https://dilfish.github.io/bllm/)：Raschka《Build a Large Language Model (From Scratch)》中文站内副本：英文正文按原书章节合并，另配六篇中文数学详解与一篇索引。16 篇。
+- [推理模型：从零构建](https://dilfish.github.io/barm/)：Raschka《Build a Reasoning Model (From Scratch)》中文站内副本：生成与评估、推理时扩展、自我精炼、GRPO 训练、蒸馏，加十五篇中文数学推导与工程附录。32 篇。
+- [大语言模型的数学](https://dilfish.github.io/bllmmath/)：《Build a Large Language Model》的数学伴读：从导数、积分、概率起步，推到向量矩阵、相似度、softmax、注意力、归一化、激活、损失、采样、梯度下降，附 KL 散度互动附录。14 篇。
+- [推理模型的数学](https://dilfish.github.io/barmmath/)：《Build a Reasoning Model》的数学伴读：概率进阶、信息论、微积分与优化、采样、序列概率、策略梯度、advantage、PPO / GRPO、KL 正则、Bradley-Terry 与 Elo、RoPE、RMSNorm。13 篇。
+- [RLHF 的数学](https://dilfish.github.io/rlhfmath/)：《The RLHF Book》公式逐条推导：数学速查、RL 与 RLHF 的目标函数、奖励模型与 Bradley-Terry、REINFORCE / RLOO / PPO / GRPO、DPO、拒绝采样与 KL 正则。6 篇。
+
+## 章节
+
+### GPU 编程基础
+
+系列目录：<https://dilfish.github.io/gpu/> · 同批概念的硬件视角
+
+- [第 0 章 · 心智模型：吞吐机器与延迟机器](https://dilfish.github.io/gpu/00-model.html)
+- [第 1 章 · 执行模型：warp、block、grid 与启动配置](https://dilfish.github.io/gpu/01-execution.html)
+- [第 2 章 · 内存层级：合并访问、shared memory 与 bank](https://dilfish.github.io/gpu/02-memory.html)
+- [第 3 章 · 同步、原子与内存模型](https://dilfish.github.io/gpu/03-sync.html)
+- [第 4 章 · 并行模式：归约、扫描与模板计算](https://dilfish.github.io/gpu/04-patterns.html)
+- [第 5 章 · 矩阵乘：算术强度、分块与 Tensor Core](https://dilfish.github.io/gpu/05-matmul.html)
+- [第 6 章 · 主机侧：拷贝、流、事件与多卡](https://dilfish.github.io/gpu/06-host.html)
+- [第 7 章 · 性能测量、数值与常见陷阱](https://dilfish.github.io/gpu/07-perf.html)
+- [附录 A · 速查表](https://dilfish.github.io/gpu/a-cheatsheet.html)
+
+### inferserver 的数学基础
+
+系列目录：<https://dilfish.github.io/math/> · 每节末尾标出对应的 Go 代码
+
+- [第 0 章 · 记号与预备：内积、矩阵、求和、导数](https://dilfish.github.io/math/00-preliminaries.html)
+- [第 1 章 · softmax：为什么是指数，为什么先减最大值](https://dilfish.github.io/math/01-softmax.html)
+- [第 2 章 · 交叉熵、KL 散度、困惑度](https://dilfish.github.io/math/02-cross-entropy-kl.html)
+- [第 3 章 · RMSNorm：从 LayerNorm 推出来](https://dilfish.github.io/math/03-rmsnorm.html)
+- [第 4 章 · 线性层、参数量与计算量](https://dilfish.github.io/math/04-linear-layers.html)
+- [第 5 章 · sigmoid、SiLU 与 SwiGLU](https://dilfish.github.io/math/05-silu-swiglu.html)
+- [第 6 章 · 残差连接与 pre-norm](https://dilfish.github.io/math/06-residual-prenorm.html)
+- [第 7 章 · 注意力：点积、缩放、因果掩码](https://dilfish.github.io/math/07-attention.html)
+- [第 8 章 · RoPE：旋转位置编码为什么是相对的](https://dilfish.github.io/math/08-rope.html)
+- [第 9 章 · GQA：多个 Q 头共用一个 K/V 头](https://dilfish.github.io/math/09-gqa.html)
+- [第 10 章 · KV cache：自回归分解与增量解码](https://dilfish.github.io/math/10-kv-cache.html)
+- [第 11 章 · Paged attention 与 online softmax](https://dilfish.github.io/math/11-paged-attention.html)
+- [第 12 章 · 采样：温度、top-k、top-p、逆变换](https://dilfish.github.io/math/12-sampling.html)
+- [第 13 章 · 批处理、padding、chunked prefill](https://dilfish.github.io/math/13-batching.html)
+- [第 14 章 · 浮点数与误差：为什么容差是 1e-6](https://dilfish.github.io/math/14-floating-point.html)
+- [第 15 章 · 奇异值分解：几何直觉、手算过程与低秩近似](https://dilfish.github.io/math/15-svd.html)
+- [附录 A · 公式速查表](https://dilfish.github.io/math/a-cheatsheet.html)
+- [附录 B · 数学 ↔ 代码索引](https://dilfish.github.io/math/b-code-index.html)
+
+### 神经网络的数学基础
+
+系列目录：<https://dilfish.github.io/nn/> · 全程配合形状检查
+
+- [第 0 章 · 课程地图：网络究竟在学习什么](https://dilfish.github.io/nn/00-preliminaries.html)
+- [第 1 章 · 记号、向量、矩阵与张量形状](https://dilfish.github.io/nn/01-notation.html)
+- [第 2 章 · 函数、偏导数、梯度与 Jacobian](https://dilfish.github.io/nn/02-gradients.html)
+- [第 3 章 · 线性层、激活函数与前向传播](https://dilfish.github.io/nn/03-forward.html)
+- [第 4 章 · Loss：MSE、BCE 与交叉熵](https://dilfish.github.io/nn/04-loss.html)
+- [第 5 章 · 反向传播 I：标量链式法则与计算图](https://dilfish.github.io/nn/05-backprop-scalar.html)
+- [第 6 章 · 反向传播 II：矩阵公式与 batch](https://dilfish.github.io/nn/06-backprop-vector.html)
+- [第 7 章 · softmax + cross entropy 的梯度](https://dilfish.github.io/nn/07-softmax-ce.html)
+- [第 8 章 · 激活函数与梯度流](https://dilfish.github.io/nn/08-activations.html)
+- [第 9 章 · 梯度下降、Momentum、Adam 与 AdamW](https://dilfish.github.io/nn/09-optimizers.html)
+- [第 10 章 · 残差：误差与残差连接](https://dilfish.github.io/nn/10-residual.html)
+- [第 11 章 · BatchNorm、LayerNorm 与 RMSNorm](https://dilfish.github.io/nn/11-normalization.html)
+- [第 12 章 · 初始化、梯度消失与梯度爆炸](https://dilfish.github.io/nn/12-init-stability.html)
+- [第 13 章 · 泛化、正则化与 dropout](https://dilfish.github.io/nn/13-regularization.html)
+- [第 14 章 · 数值稳定性与梯度检查](https://dilfish.github.io/nn/14-numerical.html)
+- [第 15 章 · 完整案例：手算一个两层分类网络](https://dilfish.github.io/nn/15-complete-example.html)
+- [附录 A · 公式速查表](https://dilfish.github.io/nn/a-cheatsheet.html)
+- [附录 B · 形状、练习与实现清单](https://dilfish.github.io/nn/b-shapes-exercises.html)
+
+### KV Cache 系统：流程、数学与账本
+
+系列目录：<https://dilfish.github.io/kvcache/> · 每个结论先给公式再给可手算的数例
+
+- [先修 P · 数学基础：从求和、内积到 softmax](https://dilfish.github.io/kvcache/p-prereq.html)
+- [第 0 章 · 地图：一次请求里 KV cache 的八个时刻](https://dilfish.github.io/kvcache/00-map.html)
+- [第 1 章 · 账本：形状、字节与每 token 的成本](https://dilfish.github.io/kvcache/01-ledger.html)
+- [第 2 章 · 合法性：什么时候可以复用缓存](https://dilfish.github.io/kvcache/02-validity.html)
+- [第 3 章 · 成本：重算、缓存与写入的三角](https://dilfish.github.io/kvcache/03-cost.html)
+- [第 4 章 · 屋顶线：decode 为什么是带宽问题](https://dilfish.github.io/kvcache/04-roofline.html)
+- [第 5 章 · 容量：从一条序列到一张卡](https://dilfish.github.io/kvcache/05-capacity.html)
+- [第 6 章 · 分页：块、碎片与浪费率](https://dilfish.github.io/kvcache/06-paging.html)
+- [第 7 章 · 前缀缓存：命中、收益与淘汰](https://dilfish.github.io/kvcache/07-prefix.html)
+- [第 8 章 · 量化：仿射、分组与误差传播](https://dilfish.github.io/kvcache/08-quantization.html)
+- [第 9 章 · 驱逐：窗口、汇点与注意力质量](https://dilfish.github.io/kvcache/09-eviction.html)
+- [第 10 章 · 结构：MHA、GQA、MLA 的统一账](https://dilfish.github.io/kvcache/10-architecture.html)
+- [第 11 章 · 调度：组批、切块与 PD 分离](https://dilfish.github.io/kvcache/11-scheduling.html)
+- [第 12 章 · 分布式：TP、PP、SP 与 KV 传输](https://dilfish.github.io/kvcache/12-distributed.html)
+- [第 13 章 · 数值：存什么精度，误差怎么进 softmax](https://dilfish.github.io/kvcache/13-numerics.html)
+- [第 14 章 · 实现：一个可验证的最小 KV cache](https://dilfish.github.io/kvcache/14-implementation.html)
+- [第 15 章 · 测量：账本对不上时查什么](https://dilfish.github.io/kvcache/15-measurement.html)
+- [附录 A · 公式速查](https://dilfish.github.io/kvcache/a-cheatsheet.html)
+- [附录 B · 记号、形状与练习](https://dilfish.github.io/kvcache/b-notation.html)
+
+### DeepSeek-V4.1 Flash 架构导读
+
+系列目录：<https://dilfish.github.io/dsv4.1/> · 每补一个部件都标出在 KV 账上省了多少字节
+
+- [第 0 章 · 你手里的两本书，够用在哪、缺在哪](https://dilfish.github.io/dsv4.1/00-map.html)
+- [第 1 章 · 条目大小：一条 KV 到底占多少字节](https://dilfish.github.io/dsv4.1/01-entry.html)
+- [第 2 章 · 序列维度：滑动窗口与稀疏检索](https://dilfish.github.io/dsv4.1/02-sequence.html)
+- [第 3 章 · 层维度（上）：CED 把 prefill 减半](https://dilfish.github.io/dsv4.1/03-ced.html)
+- [第 4 章 · 层维度（下）：CSA2 与每 token 890 字节](https://dilfish.github.io/dsv4.1/04-csa2.html)
+- [第 5 章 · 只改 Q 为什么够：注意力是指数族](https://dilfish.github.io/dsv4.1/05-query.html)
+- [第 6 章 · 其余部件：MoE、mHC、Engram、DSpark](https://dilfish.github.io/dsv4.1/06-parts.html)
+- [第 7 章 · 视觉路径：一张图怎么变成至多 1024 个视觉 token](https://dilfish.github.io/dsv4.1/07-vision.html)
+- [第 8 章 · 训练与部署：三个阶段、两个口径、三个时钟域](https://dilfish.github.io/dsv4.1/08-train-deploy.html)
+- [附录 A · 速查表与出处](https://dilfish.github.io/dsv4.1/a-cheatsheet.html)
+
+### DeepSeek-V3 → R1：架构、训练与 GRPO
+
+系列目录：<https://dilfish.github.io/dsv3/> · 补全套推导，并核对文中的数字
+
+- [第 0 章 · 地图：三篇教程讲完了什么，没讲什么](https://dilfish.github.io/dsv3/00-map.html)
+- [第 1 章 · 整机前向：从 token 到 logits](https://dilfish.github.io/dsv3/01-pipeline.html)
+- [第 2 章 · 块内：MLA 的吸收与 MoE 的路由](https://dilfish.github.io/dsv3/02-block.html)
+- [第 3 章 · 权重共享：W_lm = E^T 到底省了什么](https://dilfish.github.io/dsv3/03-tying.html)
+- [第 4 章 · 多 token 预测：索引、权重与投机解码](https://dilfish.github.io/dsv3/04-mtp.html)
+- [第 5 章 · 三项损失合成：每个位置被算了几次](https://dilfish.github.io/dsv3/05-loss.html)
+- [第 6 章 · 参数与显存：把 30M 和 671B 都数出来](https://dilfish.github.io/dsv3/06-budget.html)
+- [第 7 章 · 训练器：累积、退火与混合精度](https://dilfish.github.io/dsv3/07-trainer.html)
+- [第 8 章 · 数据与损失口径：50,259、-100 与分母](https://dilfish.github.io/dsv3/08-data.html)
+- [第 9 章 · 采样：温度是指数倾斜，top-k 是投影](https://dilfish.github.io/dsv3/09-sampling.html)
+- [第 10 章 · 从策略梯度到组相对优势](https://dilfish.github.io/dsv3/10-pg.html)
+- [第 11 章 · clip 的梯度与那个 KL 估计器](https://dilfish.github.io/dsv3/11-clip-kl.html)
+- [第 12 章 · 把 GRPO 跑起来：奖励、LoRA 与失败模式](https://dilfish.github.io/dsv3/12-practice.html)
+- [附录 A · 公式链、数字与出处](https://dilfish.github.io/dsv3/a-cheatsheet.html)
+
+### 从零构建大语言模型
+
+系列目录：<https://dilfish.github.io/bllm/> · 数学详解补上原书用代码演示跳过的推导
+
+- [第 0 章 · 关于本书](https://dilfish.github.io/bllm/00-preface.html)
+- [第 1 章 · 理解大语言模型](https://dilfish.github.io/bllm/01-understanding-llms.html)
+- [第 2 章 · 处理文本数据](https://dilfish.github.io/bllm/02-text-data.html)
+- [第 3 章 · 实现注意力机制](https://dilfish.github.io/bllm/03-attention.html)
+- [第 3a 章 · 自注意力与因果掩码](https://dilfish.github.io/bllm/03a-attention-math.html)
+- [第 4 章 · 从零实现 GPT 模型](https://dilfish.github.io/bllm/04-gpt-model.html)
+- [第 4a 章 · LayerNorm、GELU 与参数量](https://dilfish.github.io/bllm/04a-gpt-math.html)
+- [第 5 章 · 在无标注数据上预训练](https://dilfish.github.io/bllm/05-pretraining.html)
+- [第 5a 章 · 交叉熵、困惑度与采样](https://dilfish.github.io/bllm/05a-pretraining-math.html)
+- [第 6 章 · 分类微调](https://dilfish.github.io/bllm/06-classification.html)
+- [第 6a 章 · 分类损失与 argmax](https://dilfish.github.io/bllm/06a-classification-math.html)
+- [第 7 章 · 指令微调](https://dilfish.github.io/bllm/07-instruction.html)
+- [第 7a 章 · -100 掩码与损失聚合](https://dilfish.github.io/bllm/07a-instruction-math.html)
+- [附录 A · PyTorch 入门](https://dilfish.github.io/bllm/a-pytorch.html)
+- [附录 A1 · 数学详解：链式法则与自动微分](https://dilfish.github.io/bllm/a1-pytorch-math.html)
+- [附录 B · 数学推导详解（索引）](https://dilfish.github.io/bllm/b-math-detail.html)
+
+### 推理模型：从零构建
+
+系列目录：<https://dilfish.github.io/barm/> · 数学详解覆盖采样、策略梯度、GRPO / PPO、KL、交叉熵、RMSNorm、RoPE、Elo
+
+- [第 0 章 · 关于本书](https://dilfish.github.io/barm/00-preface.html)
+- [第 1 章 · 理解推理模型](https://dilfish.github.io/barm/01-understanding-reasoning.html)
+- [第 2 章 · 用预训练 LLM 生成文本](https://dilfish.github.io/barm/02-text-generation.html)
+- [第 3 章 · 评估推理模型](https://dilfish.github.io/barm/03-evaluating.html)
+- [第 4 章 · 推理时扩展](https://dilfish.github.io/barm/04-inference-scaling.html)
+- [第 4a 章 · 温度缩放与 softmax 采样](https://dilfish.github.io/barm/04a-temperature-math.html)
+- [第 4b 章 · top-p（nucleus）过滤](https://dilfish.github.io/barm/04b-topp-math.html)
+- [第 4c 章 · 多项式抽样](https://dilfish.github.io/barm/04c-multinomial-math.html)
+- [第 5 章 · 自我精炼](https://dilfish.github.io/barm/05-self-refinement.html)
+- [第 5a 章 · 从概率到 logprob](https://dilfish.github.io/barm/05a-logprob-math.html)
+- [第 6 章 · 用强化学习训练推理模型](https://dilfish.github.io/barm/06-rl-training.html)
+- [第 6a 章 · RLHF 偏好目标与 PPO](https://dilfish.github.io/barm/06a-rlhf-math.html)
+- [第 6b 章 · GRPO 目标函数](https://dilfish.github.io/barm/06b-grpo-math.html)
+- [第 6c 章 · 序列 logprob 与策略梯度损失](https://dilfish.github.io/barm/06c-seq-logprob-math.html)
+- [第 6d 章 · Bradley–Terry 与自查题](https://dilfish.github.io/barm/06d-bt-selfcheck.html)
+- [第 7 章 · 改进 GRPO](https://dilfish.github.io/barm/07-improving-grpo.html)
+- [第 7a 章 · advantage 统计量与熵](https://dilfish.github.io/barm/07a-advantage-math.html)
+- [第 7b 章 · 裁剪策略比率](https://dilfish.github.io/barm/07b-clip-math.html)
+- [第 7c 章 · KL 正则项](https://dilfish.github.io/barm/07c-kl-math.html)
+- [第 8 章 · 蒸馏推理模型](https://dilfish.github.io/barm/08-distillation.html)
+- [第 8a 章 · 交叉熵损失](https://dilfish.github.io/barm/08a-crossentropy-math.html)
+- [附录 A · 参考文献与延伸阅读](https://dilfish.github.io/barm/a-references.html)
+- [附录 B · 习题解答](https://dilfish.github.io/barm/b-exercises.html)
+- [附录 C · Qwen3 源码](https://dilfish.github.io/barm/c-qwen3-source.html)
+- [附录 C1 · 数学详解：RMSNorm](https://dilfish.github.io/barm/c1-rmsnorm-math.html)
+- [附录 C2 · 数学详解：RoPE](https://dilfish.github.io/barm/c2-rope-math.html)
+- [附录 D · 使用更大的 LLM](https://dilfish.github.io/barm/d-larger-llms.html)
+- [附录 E · 批处理与吞吐](https://dilfish.github.io/barm/e-batching.html)
+- [附录 F · 常见模型评估方法](https://dilfish.github.io/barm/f-evaluation.html)
+- [附录 F1 · 数学详解：Elo 评级](https://dilfish.github.io/barm/f1-elo-math.html)
+- [附录 G · 构建聊天界面](https://dilfish.github.io/barm/g-chat-interface.html)
+- [附录 H · 数学推导详解（索引）](https://dilfish.github.io/barm/h-math-index.html)
+
+### 大语言模型的数学
+
+系列目录：<https://dilfish.github.io/bllmmath/> · 起点是大一数学，一步不跳
+
+- [第 0 章 · 前言](https://dilfish.github.io/bllmmath/00-preface.html)
+- [第 1 章 · 导数](https://dilfish.github.io/bllmmath/01-derivatives.html)
+- [第 2 章 · 积分初步](https://dilfish.github.io/bllmmath/02-integration.html)
+- [第 3 章 · 概率基础](https://dilfish.github.io/bllmmath/03-probability.html)
+- [第 4 章 · 向量与矩阵](https://dilfish.github.io/bllmmath/04-vectors-matrices.html)
+- [第 5 章 · 相似度](https://dilfish.github.io/bllmmath/05-similarity.html)
+- [第 6 章 · softmax](https://dilfish.github.io/bllmmath/06-softmax.html)
+- [第 7 章 · 注意力机制](https://dilfish.github.io/bllmmath/07-attention.html)
+- [第 8 章 · 归一化](https://dilfish.github.io/bllmmath/08-normalization.html)
+- [第 9 章 · 激活函数](https://dilfish.github.io/bllmmath/09-activation.html)
+- [第 10 章 · 损失函数](https://dilfish.github.io/bllmmath/10-loss.html)
+- [第 11 章 · 采样](https://dilfish.github.io/bllmmath/11-sampling.html)
+- [第 12 章 · 梯度下降](https://dilfish.github.io/bllmmath/12-gradient-descent.html)
+- [附录 A · KL 散度：从零讲起](https://dilfish.github.io/bllmmath/kl-divergence.html)
+
+### 推理模型的数学
+
+系列目录：<https://dilfish.github.io/barmmath/> · 与 barm 的数学详解互补：先建数学，再对章节
+
+- [第 0 章 · 前言](https://dilfish.github.io/barmmath/00-preface.html)
+- [第 1 章 · 概率进阶](https://dilfish.github.io/barmmath/01-probability-2.html)
+- [第 2 章 · 信息论](https://dilfish.github.io/barmmath/02-information-theory.html)
+- [第 3 章 · 微积分与优化补充](https://dilfish.github.io/barmmath/03-calculus-opt.html)
+- [第 4 章 · 采样](https://dilfish.github.io/barmmath/04-sampling.html)
+- [第 5 章 · 序列概率](https://dilfish.github.io/barmmath/05-sequence-prob.html)
+- [第 6 章 · 策略梯度](https://dilfish.github.io/barmmath/06-policy-gradient.html)
+- [第 7 章 · Advantage](https://dilfish.github.io/barmmath/07-advantage.html)
+- [第 8 章 · PPO 与 GRPO](https://dilfish.github.io/barmmath/08-ppo-grpo.html)
+- [第 9 章 · KL 正则](https://dilfish.github.io/barmmath/09-kl-regularization.html)
+- [第 10 章 · Bradley-Terry 与 Elo](https://dilfish.github.io/barmmath/10-bradley-terry-elo.html)
+- [第 11 章 · RoPE](https://dilfish.github.io/barmmath/11-rope.html)
+- [第 12 章 · RMSNorm](https://dilfish.github.io/barmmath/12-rmsnorm.html)
+
+### RLHF 的数学
+
+系列目录：<https://dilfish.github.io/rlhfmath/> · 每个原书公式标了编号，先给人话版再一步步算
+
+- [第 1 章 · 数学基础速查](https://dilfish.github.io/rlhfmath/01-preliminaries.html)
+- [第 2 章 · RL 与 RLHF 的目标函数](https://dilfish.github.io/rlhfmath/02-rl-foundation.html)
+- [第 3 章 · 奖励模型：Bradley-Terry 与 ORM / PRM](https://dilfish.github.io/rlhfmath/03-reward-modeling.html)
+- [第 4 章 · 策略梯度：REINFORCE / RLOO / PPO / GRPO](https://dilfish.github.io/rlhfmath/04-policy-gradient.html)
+- [第 5 章 · DPO：从最优策略到梯度](https://dilfish.github.io/rlhfmath/05-dpo.html)
+- [第 6 章 · 拒绝采样与正则化 KL](https://dilfish.github.io/rlhfmath/06-rejection-kl.html)
+
+## 可选
+
+- [移动端排版测试页](https://dilfish.github.io/std.html)：360 CSS px 下的公式、表格、代码、长串等边缘情况测试，与正文内容无关。
+- [404 页](https://dilfish.github.io/404.html)：找不到页面时的提示页。
+- [仓库说明](https://dilfish.github.io/README.md)：目录结构与发布方式；页面约束见 AGENTS.md。

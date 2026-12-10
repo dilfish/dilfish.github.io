@@ -268,6 +268,9 @@ document.querySelectorAll('main *').forEach(el => {
 ## 改完自查
 
 - 断链：`grep -rn 'href="\.\./assets' gpu math nn kvcache dsv4.1` 只应出现 `../assets/css|js|katex|img` 下的真实文件。
+- `llms.txt` 是站点根目录的 LLM 索引（llms.txt 规范：H1 + 摘要 + 链接清单），章节列表与各目录的
+  `series.js` 一一对应；新增、删除或改名章节后要同步更新它，每条写成
+  `- [第 N 章 · 标题](https://dilfish.github.io/<dir>/<file>)`。
 - KaTeX 字体：`assets/katex/fonts/` 必须完整，否则公式回退成系统字体。
 - 页面能直接在 `file://` 下打开（不要引入绝对路径 `/assets/...`，`gpu/`、`math/`、`nn/`、`kvcache/`、`dsv4.1/` 内一律用相对路径）。
 - 插图放 `assets/img/`，用一个 `.fig`（`<figure>` + `<img>` + `<figcaption>`）包起来；图宽按
