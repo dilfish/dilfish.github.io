@@ -24,6 +24,8 @@
 - [ESL 的数学](https://dilfish.github.io/eslmath/)：《统计学习基础》的数学伴读：17 章约 880 个编号公式逐条推导，每式给出基础知识、中间步骤与几何 / 概率解释，编号与原书一致。18 篇。
 - [An Introduction to Statistical Learning](https://dilfish.github.io/isl/)：James / Witten / Hastie / Tibshirani / Taylor《ISLP》(2023) 站内副本：英文原文与全部插图保留，从统计学习、线性回归、分类、重采样、正则化到树、SVM、深度学习、生存分析、无监督与多重检验。15 篇。
 - [ISLP 的数学](https://dilfish.github.io/islmath/)：《An Introduction to Statistical Learning》的数学伴读：14 篇覆盖线性代数与概率基础，到偏差–方差、正则化、树与 SVM 的逐条推导，公式编号与原书一致。
+- [Large Language Models](https://dilfish.github.io/thellm/)：赵鑫 / 周昆 / 李军毅 / 唐天一 / 文继荣《Large Language Models》站内副本：英文原文与公式图、表格图保留，从背景、预训练、对齐到解码、推理与评测。23 篇。
+- [《Large Language Models》公式推导手册](https://dilfish.github.io/thellmmath/)：按章拆成 17 页，每个编号公式给出原书截图、LaTeX 重写、符号表与逐步推导，并与原书小节互链。
 
 ## 章节
 
@@ -365,6 +367,56 @@
 - [第 11 章 · 生存分析与删失数据](https://dilfish.github.io/islmath/11-survival-analysis-and-censored-data.html)
 - [第 12 章 · 无监督学习](https://dilfish.github.io/islmath/12-unsupervised-learning.html)
 - [第 13 章 · 多重检验](https://dilfish.github.io/islmath/13-multiple-testing.html)
+
+### Large Language Models
+
+系列目录：<https://dilfish.github.io/thellm/> · 原书 PDF 转 HTML，英文正文与全部图
+
+- [扉页](https://dilfish.github.io/thellm/01-title-page.html)
+- [前言](https://dilfish.github.io/thellm/02-preface.html)
+- [声明](https://dilfish.github.io/thellm/03-declarations.html)
+- [符号表](https://dilfish.github.io/thellm/04-list-of-symbols.html)
+- [第 I 部分 · Background Knowledge](https://dilfish.github.io/thellm/05-part-i-background-knowledge.html)
+- [第 1 章 · Introduction](https://dilfish.github.io/thellm/06-1-introduction.html)
+- [第 2 章 · Background](https://dilfish.github.io/thellm/07-2-background.html)
+- [第 3 章 · Language Model Resources](https://dilfish.github.io/thellm/08-3-language-model-resources.html)
+- [第 II 部分 · Pre-training](https://dilfish.github.io/thellm/09-part-ii-pre-training.html)
+- [第 4 章 · Data Preparation](https://dilfish.github.io/thellm/10-4-data-preparation.html)
+- [第 5 章 · Model Architecture](https://dilfish.github.io/thellm/11-5-model-architecture.html)
+- [第 6 章 · Model Pre-training](https://dilfish.github.io/thellm/12-6-model-pre-training.html)
+- [第 III 部分 · Post-training](https://dilfish.github.io/thellm/13-part-iii-post-training.html)
+- [第 7 章 · Instruction Tuning](https://dilfish.github.io/thellm/14-7-instruction-tuning.html)
+- [第 8 章 · Human Alignment](https://dilfish.github.io/thellm/15-8-human-alignment.html)
+- [第 IV 部分 · Utilization and Evaluation](https://dilfish.github.io/thellm/16-part-iv-utilization-and-evaluation.html)
+- [第 9 章 · Decoding and Deployment](https://dilfish.github.io/thellm/17-9-decoding-and-deployment.html)
+- [第 10 章 · Prompt Engineering](https://dilfish.github.io/thellm/18-10-prompt-engineering.html)
+- [第 11 章 · Advanced Reasoning](https://dilfish.github.io/thellm/19-11-advanced-reasoning.html)
+- [第 12 章 · Evaluation](https://dilfish.github.io/thellm/20-12-evaluation.html)
+- [第 13 章 · Conclusion](https://dilfish.github.io/thellm/21-13-conclusion.html)
+- [术语表](https://dilfish.github.io/thellm/22-glossary-list.html)
+- [参考文献](https://dilfish.github.io/thellm/23-bibliography.html)
+
+### 《Large Language Models》公式推导手册
+
+系列目录：<https://dilfish.github.io/thellmmath/> · 每个编号公式给原书截图、LaTeX 重写与逐步推导
+
+- [数学预备知识](https://dilfish.github.io/thellmmath/00-prereq.html)
+- [第 2 章 · 缩放定律](https://dilfish.github.io/thellmmath/01-ch02-scaling.html)
+- [第 4 章 · 数据准备](https://dilfish.github.io/thellmmath/02-ch04-data.html)
+- [第 5 章 · 模型架构（1/3）](https://dilfish.github.io/thellmmath/03-ch05-arch-a.html)
+- [第 5 章 · 模型架构（2/3）](https://dilfish.github.io/thellmmath/04-ch05-arch-b.html)
+- [第 5 章 · 模型架构（3/3）](https://dilfish.github.io/thellmmath/05-ch05-arch-c.html)
+- [第 6 章 · 预训练（1/2）](https://dilfish.github.io/thellmmath/06-ch06-pt-a.html)
+- [第 6 章 · 预训练（2/2）](https://dilfish.github.io/thellmmath/07-ch06-pt-b.html)
+- [第 7 章 · 指令微调](https://dilfish.github.io/thellmmath/08-ch07-sft.html)
+- [第 8 章 · 人类对齐（1/3）](https://dilfish.github.io/thellmmath/09-ch08-align-a.html)
+- [第 8 章 · 人类对齐（2/3）](https://dilfish.github.io/thellmmath/10-ch08-align-b.html)
+- [第 8 章 · 人类对齐（3/3）](https://dilfish.github.io/thellmmath/11-ch08-align-c.html)
+- [第 9 章 · 解码与部署（1/2）](https://dilfish.github.io/thellmmath/12-ch09-dec-a.html)
+- [第 9 章 · 解码与部署（2/2）](https://dilfish.github.io/thellmmath/13-ch09-dec-b.html)
+- [第 10 章 · 提示工程](https://dilfish.github.io/thellmmath/14-ch10-prompt.html)
+- [第 12 章 · 评测（1/2）](https://dilfish.github.io/thellmmath/15-ch12-eval-a.html)
+- [第 12 章 · 评测（2/2）](https://dilfish.github.io/thellmmath/16-ch12-eval-b.html)
 
 ## 可选
 

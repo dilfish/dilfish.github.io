@@ -26,6 +26,8 @@
 | `eslmath/` | 《ESL 的数学》—— 原书公式逐条推导，18 篇 |
 | `isl/` | 《An Introduction to Statistical Learning》—— ISLP 原书副本（英文正文 + 全图），15 篇 |
 | `islmath/` | 《ISLP 的数学》—— 原书公式逐条推导，14 篇 |
+| `thellm/` | 《Large Language Models》—— 原书副本（英文正文 + 全图），23 篇 |
+| `thellmmath/` | 《Large Language Models》公式推导手册，17 篇 |
 | `llms.txt` | 给 LLM 用的站点索引：每个系列一节，列出全部章节的标题与绝对链接 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 

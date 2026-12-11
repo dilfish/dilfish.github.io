@@ -30,6 +30,8 @@ esl/                《统计学习基础》（ESL 原书）站内副本（index
 eslmath/            《ESL 的数学》系列（index.html + 章节 + series.js）
 isl/                《An Introduction to Statistical Learning》站内副本
 islmath/            《ISLP 的数学》系列
+thellm/             《Large Language Models》站内副本
+thellmmath/         《Large Language Models》公式推导手册
 assets/
   css/site.css      站点首页 / 404 的样式
   css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，

@@ -7,7 +7,7 @@
  * 除面包屑 / 上下章 / KaTeX 外，本脚本还按需启用四项交互（都先判断元素是否存在）：
  *   1. 顶部阅读进度条；
  *   2. 代码块复制按钮（main pre，空块跳过）；
- *   3. 图片灯箱（figure.fig / figure.eq / a.zoom）；
+ *   3. 图片灯箱（figure img / div.origin img / a.zoom）；
  *   4. 目录抽屉（系列章名 + 当前页 h2/h3，输入即过滤）。
  */
 (function () {
@@ -281,7 +281,7 @@
           openLightbox(src, aimg ? aimg.alt : '', anchor);
           return;
         }
-        var im = el.closest('figure.fig img, figure.eq img');
+        var im = el.closest('figure img, div.origin img');
         if (im) openLightbox(im.currentSrc || im.src, im.alt, im);
       });
     }

@@ -445,7 +445,7 @@ p.figtxt{margin:.15em 0}
 .copywrap>pre{padding-right:4.2rem}
 .copybtn{position:absolute;top:6px;right:6px;z-index:1;min-width:44px;min-height:44px;
   padding:0 10px;font:600 12px/1 var(--sans);color:var(--ink-soft);cursor:pointer;
-  background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--rule);
+  background:var(--panel);border:1px solid var(--rule);
   border-radius:8px;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .copybtn:active,.copybtn.done{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
 /* rlhf 的 Prompt/Response 对照框用「.exrow>pre」直接子选择器，包了一层后补回 */
@@ -676,4 +676,135 @@ body[data-series="islmath"] .katex{vertical-align:bottom;padding-bottom:.08em}
 @media print{
   body[data-series="isl"] .phead,body[data-series="islmath"] .phead{display:none}
   body[data-series="islmath"] details.chidx{break-inside:avoid}
+}
+
+/* ---- Large Language Models（thellm / thellmmath）----
+   thellm 是原书 PDF 转 HTML（公式/表格/整页图都是图片）；
+   thellmmath 是运行时 KaTeX 的推导手册，图片复用 assets/img/thellm-fig-*.webp。 */
+
+/* 章号 / 英文原题：两系列共用的 h1 小标 */
+body[data-series="thellm"] h1 .chno,
+body[data-series="thellmmath"] h1 .chno{
+  display:block;margin-bottom:.35em;color:var(--muted);
+  font:600 .68rem/1.5 var(--sans);letter-spacing:.16em;text-transform:uppercase}
+
+/* ---------- thellm：原书正文 ---------- */
+
+body[data-series="thellm"] .m{font-style:italic}
+body[data-series="thellm"] sup,body[data-series="thellm"] sub{font-size:.7em;line-height:0}
+body[data-series="thellm"] sup.fnref{
+  padding:0 .1em;color:var(--accent);font:600 .72em/1 var(--sans)}
+body[data-series="thellm"] a.fnref{text-decoration:none}
+body[data-series="thellm"] .codeblock{margin:1.25em 0}
+body[data-series="thellm"] p:first-of-type>strong:first-child{color:var(--accent)}
+body[data-series="thellm"] li.def{margin-bottom:.7em}
+
+/* 公式图：底色和边框交给图片本身，站点卡片不再加框 */
+body[data-series="thellm"] figure.eq img{background:none;border:0;border-radius:0}
+
+/* 整页插图（扉页 / 版权页） */
+body[data-series="thellm"] figure.pageimg{margin:1.6em 0}
+body[data-series="thellm"] figure.pageimg img{display:block;max-width:100%;height:auto;border:1px solid var(--rule);border-radius:6px}
+
+/* 表格图：按原尺寸显示，宽表由 .tablewrap 局部横滑 */
+body[data-series="thellm"] figure.tbl{margin:1.5em 0}
+body[data-series="thellm"] figure.tbl .tablewrap img{width:auto;max-width:none;border:0;border-radius:0}
+body[data-series="thellm"] figure.tbl figcaption{
+  margin:.55em auto 0;font:13.5px/1.65 var(--sans);color:var(--ink-soft);text-align:left;
+  padding-left:.65rem;border-left:2px solid var(--rule)}
+
+/* 符号表：List of Symbols */
+body[data-series="thellm"] dl.symbols{margin:1.2em 0;border-top:1px solid var(--rule)}
+body[data-series="thellm"] dl.symbols>div{
+  display:flex;gap:12px;align-items:baseline;padding:.6em 0;border-bottom:1px solid var(--rule)}
+body[data-series="thellm"] dl.symbols dt{
+  flex:0 0 34%;font-family:var(--mono);font-size:.95rem;color:var(--accent);overflow-wrap:anywhere}
+body[data-series="thellm"] dl.symbols dd{margin:0;flex:1;font-size:.94rem;color:var(--ink-soft)}
+
+/* 脚注区（源文档部分条目只剩编号，保持原样） */
+body[data-series="thellm"] section.footnotes{
+  margin-top:3em;padding-top:1.2em;border-top:1px solid var(--rule)}
+body[data-series="thellm"] section.footnotes>h2{
+  margin:0 0 .7em;font-size:1rem;letter-spacing:.06em;color:var(--muted)}
+body[data-series="thellm"] ol.fnlist{margin:0;padding-left:2.2em;font-size:.9rem;color:var(--ink-soft)}
+body[data-series="thellm"] ol.fnlist li{margin:.45em 0}
+body[data-series="thellm"] span.fnnum{
+  display:inline-block;margin-right:.35em;padding:0 .35em;background:var(--accent-soft);
+  border-radius:4px;font:600 .7rem/1.6 var(--sans);color:var(--accent)}
+
+/* ---------- thellmmath：公式推导手册 ---------- */
+
+body[data-series="thellmmath"] .lead{color:var(--ink-soft);font-size:1.02rem}
+
+/* 每条公式一张卡片 */
+body[data-series="thellmmath"] .fml{
+  margin:2.2em 0 0;padding:1.1em 1em 1.2em;background:var(--panel);
+  border:1px solid var(--rule);border-radius:12px}
+body[data-series="thellmmath"] .fml>h2{
+  margin-top:0;padding-bottom:.4em;border-bottom:1px solid var(--rule)}
+body[data-series="thellmmath"] .fml.supp{border-style:dashed;border-left:3px solid var(--muted)}
+body[data-series="thellmmath"] .fml.supp>h2{color:var(--ink-soft)}
+
+/* 原书位置 */
+body[data-series="thellmmath"] p.where{
+  margin:0 0 1em;font:13.5px/1.7 var(--sans);color:var(--muted)}
+body[data-series="thellmmath"] p.where b{color:var(--ink-soft);font-weight:600}
+
+/* 原书公式截图 + 图注 */
+body[data-series="thellmmath"] .origin{
+  margin:.2em 0 1.1em;padding:.7em;background:var(--bg);border:1px dashed var(--rule);
+  border-radius:10px;text-align:center}
+body[data-series="thellmmath"] .origin img{display:inline-block;max-width:100%;cursor:zoom-in}
+body[data-series="thellmmath"] .origin .cap{
+  display:block;margin-top:.45em;font:12px/1.6 var(--sans);color:var(--muted)}
+
+/* KaTeX 公式块：外框由 div.eq 负责 */
+body[data-series="thellmmath"] div.eq{
+  margin:1em 0;padding:.9em .7em;background:var(--accent-soft);
+  border:1px solid var(--rule);border-left:3px solid var(--accent);border-radius:10px;
+  text-align:left;overflow-x:auto;-webkit-overflow-scrolling:touch;
+  overscroll-behavior-x:contain}
+body[data-series="thellmmath"] div.eq .katex-display{
+  margin:0;padding:0;background:none;border:0;border-radius:0}
+body[data-series="thellmmath"] div.eq .eqtag{
+  float:right;margin:0;padding:0;border:0;background:none;
+  color:var(--muted);font:12px/1 var(--mono)}
+
+/* 符号说明表 */
+body[data-series="thellmmath"] table.sym{
+  width:100%;margin:.7em 0;border-collapse:collapse;font-size:.94rem}
+body[data-series="thellmmath"] table.sym th{
+  padding:.35em .5em .35em 0;border-bottom:1px solid var(--rule);
+  text-align:left;text-transform:none;font:600 13px/1.6 var(--sans);color:var(--muted)}
+body[data-series="thellmmath"] table.sym td{
+  padding:.42em .5em .42em 0;border-bottom:1px solid var(--rule);vertical-align:top;background:none}
+body[data-series="thellmmath"] table.sym td:first-child{
+  width:34%;color:var(--accent);font-weight:600;overflow-wrap:anywhere}
+body[data-series="thellmmath"] table.sym td:nth-child(2){width:44%}
+@media (max-width:600px){
+  body[data-series="thellmmath"] table.sym{table-layout:fixed;width:100%}
+  body[data-series="thellmmath"] table.sym th,
+  body[data-series="thellmmath"] table.sym td{overflow-wrap:anywhere}
+  body[data-series="thellmmath"] table.sym td:first-child{width:26%}
+  body[data-series="thellmmath"] table.sym td:nth-child(2){width:38%}
+}
+
+/* 提示块：note / warn / why 的粗体是独占一行的标签 */
+body[data-series="thellmmath"] .note b,
+body[data-series="thellmmath"] .warn b,
+body[data-series="thellmmath"] .why b{
+  display:block;margin-bottom:.3em;font:600 .86rem/1.5 var(--sans);letter-spacing:.06em}
+body[data-series="thellmmath"] .note{border-left-color:var(--rule)}
+body[data-series="thellmmath"] .why{background:var(--accent-soft);border-left-color:var(--accent)}
+body[data-series="thellmmath"] .why b{color:var(--accent)}
+
+/* 公式之间的关系导航 */
+body[data-series="thellmmath"] .relnav{
+  margin:1em 0 0;padding-top:.7em;border-top:1px dashed var(--rule);
+  font:13px/1.7 var(--sans);color:var(--muted)}
+body[data-series="thellmmath"] .relnav a{margin-right:.9em;white-space:nowrap}
+
+@media print{
+  body[data-series="thellm"] figure.pageimg{break-inside:avoid}
+  body[data-series="thellmmath"] .fml{break-inside:avoid}
 }
