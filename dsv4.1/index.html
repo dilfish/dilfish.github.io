@@ -75,8 +75,14 @@
 <li><div class="row"><span class="n">5</span><a href="05-query.html">只改 Q 为什么够：注意力是指数族</a></div>
 <p class="note">全篇数学核心。输出是凸组合；softmax 的 Jacobian 就是协方差；改 Q 等于对基线分布做指数倾斜；可达倾斜空间的维数只有 512；像集恰是顶点集凸包相对内部；Reuse 相比 Full 缺的三件事。</p></li>
 
+<li><div class="row"><span class="n">5a</span><a href="05a-sparse-math.html">第 3–5 章数学详解：DSA、CSA 与 HCA</a></div>
+<p class="note">稠密注意力的两笔账；DSA 的 indexer 五步、15625 个 block 与 0.5 MB 键表为什么能进 L2；CSA 的时间轴压缩与三笔账；HCA 压到 7812 个 slot 后可以不要 indexer；三代方案与 CSA2 的三维压缩。</p></li>
+
 <li><div class="row"><span class="n">6</span><a href="06-parts.html">其余部件：MoE、mHC、Engram、DSpark</a></div>
 <p class="note">384 选 6 与 8B/16B 激活参数的对应；mHC 的 4 条残差流与 Sinkhorn 迭代为什么收敛到双随机矩阵（注意它只约束直接混合路径，不是完整 Jacobian）；Engram 的 n-gram 哈希查表；DSpark 的期望接受长度 \(\sum\alpha^k\) 与实际输出长度 \(1+\sum\alpha^k\)。</p></li>
+
+<li><div class="row"><span class="n">6a</span><a href="06a-dspark.html">第 6 章深入：投机解码与 DSpark</a></div>
+<p class="note">三个杠杆与延迟公式；多模态冲突为什么让并行草稿沿块衰减；半自回归的马尔可夫头 / RNN 头；置信度头与 STS 校准（ECE 5.7%→2.0%，AUC 0.818→0.907）；硬件感知前缀调度器、它的最优性条件与两个落地冲突；全部实验数字与读数提醒。</p></li>
 
 <li><div class="row"><span class="n">7</span><a href="07-vision.html">视觉路径：一张图怎么变成至多 1024 个视觉 token</a></div>
 <p class="note">从 bllm 的 token embedding 接过去：patch 14、<code>max_image_tokens=1024</code> 与 544²–1344² 的两端约束、1344² 为什么正好顶格、5184 → 576 的 3×3 pixel-unshuffle、2D RoPE、多模态的两组专家偏置。顺带清掉一个曾经的错误：视觉侧没有"行标记"。</p></li>
@@ -86,6 +92,9 @@
 
 <li><div class="row"><span class="n">A</span><a href="a-cheatsheet.html">附录 A. 速查表与出处</a></div>
 <p class="note">一页公式表、全部数字的出处、术语中英对照、以及"哪里容易算错"的清单。</p></li>
+
+<li><div class="row"><span class="n">B</span><a href="b-spec-math.html">附录 B. 投机解码的数学：接受率、期望长度与贪心调度</a></div>
+<p class="note">接受率 = \(1-\mathrm{TV}\) 与残差重采样的无损性证明；期望产出长度是链式乘积的尾和；位置 1 的敏感度最高；训练目标是 TV 而不是交叉熵；ECE 与温度缩放的保序性；贪心的交换论证、单峰反例与非预见性（鞅）的正确性边界。</p></li>
 </ul>
 
 <h2>符号约定</h2>
@@ -106,7 +115,7 @@
 <p class="note">数学惯例下标从 1 开始，而报告与代码里的 <code>layer_idx</code> 从 0 开始。本篇正文一律用 <b>1-based 层号</b> \(l\in\{1,\dots,40\}\)（第 1–20 层是 Encoder，第 21–40 层是 Decoder）；介绍来源层时同时给出 0-based 下标，例如 <code>layer_idx = 2, 8, 14, 20</code> 就是第 3、9、15、21 层。</p>
 
 <footer>
-<p>为《DSv4.1 Flash 架构导读》编写 · 9 篇正文 + 1 篇附录 · 公式使用本地 KaTeX 渲染，可离线阅读。</p>
+<p>为《DSv4.1 Flash 架构导读》编写 · 9 篇正文 + 2 篇深入 + 2 篇附录 · 公式使用本地 KaTeX 渲染，可离线阅读。</p>
 <p>配套阅读：<a href="../math/index.html">inferserver 的数学基础</a>（第 7、9、10 节是这里的起点）、<a href="../bllm/index.html">从零构建大语言模型</a> 与 <a href="../bllmmath/index.html">大语言模型的数学</a>、<a href="../barmmath/index.html">推理模型的数学</a>（两本起点书及其伴读）、<a href="../gpu/index.html">GPU 编程基础</a>（第 2 节的 band 冲突与第 5 章的 roofline 对应这里的带宽瓶颈）。原文为 zartbot《DeepSeek-V4.1 Flash: 把 KV Cache 压缩推到极致》，数字来源见附录 A。</p>
 </footer>
 </article>

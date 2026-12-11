@@ -13,6 +13,7 @@ window.SERIES = {
     { file: '08-activations.html',     num: '8',  title: '激活函数与梯度流' },
     { file: '09-optimizers.html',      num: '9',  title: '梯度下降、Momentum、Adam 与 AdamW' },
     { file: '10-residual.html',        num: '10', title: '残差：误差与残差连接' },
+    { file: '10a-residual-deep.html',  num: '10a', title: '第 10 章算到底：前向、反向与三种视角', label: '第 10 章 · 算到底' },
     { file: '11-normalization.html',   num: '11', title: 'BatchNorm、LayerNorm 与 RMSNorm' },
     { file: '12-init-stability.html',  num: '12', title: '初始化、梯度消失与梯度爆炸' },
     { file: '13-regularization.html',  num: '13', title: '泛化、正则化与 dropout' },

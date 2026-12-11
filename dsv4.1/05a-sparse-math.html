@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>5a. 第 3–5 章数学详解：DSA、CSA 与 HCA · DSv4.1 架构导读</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="05a-sparse-math.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">DSv4.1 Flash 架构导读</a>
+</header>
+<main>
+<article>
+<h1>5a. 第 3–5 章数学详解：DSA、CSA 与 HCA</h1>
+
+<div class="plainbox">
+<p>第 2–5 章讲了「滑动窗口 + 稀疏检索 + 层间压缩」怎么把 1M 上下文的 KV 账压下来，但三件事的嵌套关系只用文字带过。这一页把稀疏注意力的三代设计算清楚：<b>DSA</b>（检索式稀疏）、<b>CSA</b>（先压缩再检索）、<b>HCA</b>（压到可以直接全量扫），以及它们与 V4.1 的 CSA2 相比差在哪。</p>
+<p>记号：\(L\) 为上下文长度；\(h_t\) 为第 \(t\) 个 token 的 hidden state；\(d_{\text{idx}}\) 为 indexer 的维度；\(B\) 为 block 大小；\(r\) 为时间轴压缩比。</p>
+</div>
+
+<h2>5a.1 为什么必须稀疏</h2>
+
+<p>标准注意力每生成一个 token 要回看全部历史：prefill 计算量 \(\mathcal{O}(L^2\cdot d)\)，KV cache \(\mathcal{O}(L\cdot n_{\text{layers}}\cdot d)\)。\(L=10^6\) 时，「全量回看」在物理上就不可行。两条路：<b>MLA 是把每个 token 存小一点</b>（第 1 章），<b>稀疏注意力是让大部分 token 根本不看</b>（第 2 章）。两者正交，可以叠加。</p>
+
+<h2>5a.2 DSA：搜索引擎式 attention</h2>
+
+<p>DSA 的结构是一个极轻的 <b>indexer</b>（召回）+ 主 MLA（精排）。indexer 只负责「哪些位置值得看」，主注意力只在选中的位置上算。</p>
+
+<div class="derivation">
+<span class="tag">推导：indexer 五步</span>
+<p>\[
+\begin{aligned}
+\text{(1) 索引向量：}&\quad q_t^{\text{idx}}=h_tW_Q^{\text{idx}},\;\;k_j^{\text{idx}}=h_jW_K^{\text{idx}}\in\mathbb{R}^{d_{\text{idx}}},\;d_{\text{idx}}=32\\
+\text{(2) Block 打包：}&\quad K_m^{\text{block}}=\frac{1}{B}\sum_{j\in\mathcal C_m}k_j^{\text{idx}},\quad B=64\\
+\text{(3) 打分扫描：}&\quad S_m=\big\langle q_t^{\text{idx}},\,K_m^{\text{block}}\big\rangle,\quad m=1,\dots,M\\
+\text{(4) 取 Top-}K\text{：}&\quad \mathcal I=\operatorname{TopK}(\{S_m\},32)\\
+\text{(5) 精排：}&\quad\text{对 }32\times64=2048\text{ 个 token}+\text{局部滑动窗口做 MLA}
+\end{aligned}
+\]</p>
+<p>规模核算（\(L=10^6\)）：\(M=10^6/64\approx15625\) 个 block；一次扫描 \(15625\times32\approx5\times10^5\) 次乘加，键表 \(15625\times32\times1\,\mathrm{B}\approx0.5\,\mathrm{MB}\)（INT8 量化）——<b>全部塞进 SRAM / L2，几微秒完成，不碰 HBM</b>。这就是「检索」相对「精排」便宜两个数量级的原因。</p>
+</div>
+
+<div class="prereq">
+<span class="tag">预备知识：indexer 怎么学会「什么重要」——KL 蒸馏</span>
+<p>训练时让主 attention 算出真实权重 \(\alpha_{t,j}\)，按 block 加总得到「标准答案」的重要性分布 \(P(m)\)；indexer 的打分经 softmax 得到 \(Q(m)\)，用 KL 散度</p>
+<p>\[
+\mathrm{KL}(P\|Q)=\sum_m P(m)\log\frac{P(m)}{Q(m)}
+\]</p>
+<p>做辅助 loss。32 维的小网络就这样学会了模仿大网络「往哪看」。</p>
+</div>
+
+<p>注意 DSA 的检索空间仍是 1M 个 token——indexer 只是让<b>打分</b>变便宜，被选中的位置照样要读 KV。第 2 章那个「只看 512 条」的预算，在 DSA 里具体表现为 \(32\text{ block}\times64=2048\) 个位置的上限。</p>
+
+<h2>5a.3 CSA：先压缩，再检索</h2>
+
+<p>CSA 在 DSA 上再加一层：先在<b>时间轴上压缩</b> \(r=4\sim8\) 倍，把检索空间本身缩小，</p>
+
+\[
+c_m^{KV}=\mathrm{LayerNorm}\!\left(\sum_{j=1}^{r}W_{\text{comp}}^{(j)}\,h_{(m-1)r+j}\right),
+\qquad m=1,\dots,L/r .
+\]
+
+<p class="eq-note">不是粗暴平均池化，而是因果 1D 卷积 / 门控线性投影——\(r\) 个连续 hidden state 压成一个 slot \(c_m^{KV}\)（落在 MLA 的隐空间里）。</p>
+
+<div class="derivation">
+<span class="tag">推导：压缩带来的三笔账（\(r=4\)，\(L=10^6\)）</span>
+<p>\[
+\begin{aligned}
+\text{序列长度：}&\quad 10^6\to2.5\times10^5\ \text{slots}\\
+\text{indexer 扫描量：}&\quad 15625\to250000/64\approx3906\ \text{blocks}\approx\text{降为 }1/4\\
+\text{精排规模：}&\quad \operatorname{Top}\text{-}512\ \text{slots}\approx2048\ \text{tokens 当量}
+\end{aligned}
+\]</p>
+<p>文中口径：FP8 下 CSA 的 cache 约 1.6 GB，相对标准 Transformer 降 98.6% 以上。为什么敢压？语言学直觉：<b>远距离上下文只需要语义质心</b>（「前面在讨论什么」），逐 token 的精确语法只在近处重要——而近处有<b>不压缩的局部滑动窗口</b>兜底。</p>
+</div>
+
+<h2>5a.4 HCA：压到可以直接全量扫</h2>
+
+<p>HCA 把压缩推到 \(r=64\sim128\)：\(10^6/128\approx7812\) 个 slot。现代 GPU 的 tensor 引擎扫 7800 个元素 ≈ 跑一个普通 8K 上下文——于是<b>不需要 indexer，直接 dense 全量 attention</b>，彻底消灭检索遗漏（sparse 方法的 needle-in-a-haystack 盲区）。</p>
+
+\[
+C_k^{\text{heavy}}=\mathrm{CrossAttention}\big(Q_{\text{learnable}},\,H_{[(k-1)R:kR]}\big)\,W_{\text{proj}},
+\qquad R=128 .
+\]
+
+<p class="eq-note">128 个 token 若用平均池化，关键词会溶成一锅灰汤；HCA 用可学习的 query 做 perceiver 式 cross-attention 去「萃取」（主语、关键事件等），cache 降到原来的 \(1/128\)。</p>
+
+<div class="key"><span class="tag">混合部署：三层分工</span>
+<p>全用 HCA 会丢精细区分度，所以按层分工：<b>浅层</b>滑动窗口（2–4K，语法）→ <b>中层</b>CSA（放大镜，点查实体 / 变量）→ <b>深层</b>HCA（望远镜，全局结构）。精读、查索引、泛读，三种读法装进一个模型——这正是第 2 章「每步读多少字节要把三本账分开」的来源。</p>
+</div>
+
+<h2>5a.5 V4.1 的 CSA2：三维压缩到 890 字节 / token</h2>
+
+<p>V4.1 放弃 HCA 式 block 高压缩，专攻 CSA，形成 <b>CSA2</b>——从三个维度同时压 KV：</p>
+<ul>
+<li><b>Channel 维</b>：512 维隐向量统一表示各头所需的 K/V（沿用 MLA）；</li>
+<li><b>Sequence 维</b>：Encoder 把相邻 2 个位置并成 1 个 cache 条目（可学习的 channel-wise 权重），Decoder 保持逐位置；</li>
+<li><b>Layer 维</b>：跨层共享——只在第 2/8/14/20 层建全局 KV（Full 模式），全网只保留 <b>3 份 Encoder cache + 1 份 Decoder cache</b>，其余层复用（Reindex / Reuse 模式只重写 Q）。</li>
+</ul>
+
+<div class="derivation">
+<span class="tag">核算：890 字节 / token 的构成</span>
+<p>\[
+\underbrace{576\times0.5\,\mathrm{B}}_{\text{FP4 隐向量 + 位置键}}=288\,\mathrm{B/份}
+\]
+\[
+288\,\mathrm{B}\quad+\quad\text{跨层共享摊薄}\quad+\quad\text{indexer 开销}
+\;\approx\;890\,\mathrm{B/token}
+\]</p>
+<p>288 B 是单份 FP4 隐向量的硬账；剩下的大头是 indexer（32 头 ×128 维的索引键，量化后）与 encoder / decoder 多份 cache 的摊销。「约 890 字节」是<b>全局主 KV + indexer 的 runtime 口径</b>，相对 V4 Flash 的 runtime KV 是 1/4、持久化 KV 是 1/8。</p>
+</div>
+
+<figure class="fig">
+<img src="../assets/img/dsa-three-timescales.webp" width="1151" height="348" alt="内容 ×4 重建、地址 ×8 重选、query ×40 逐层刷新，三个时间尺度">
+<figcaption>三个自由度的刷新节奏。<b>内容每 4 层重建一次、地址每 8 层重选一次、query 每层都刷新</b>——三者互不对齐，所以叫「三重不对称」。这是第 4 章三种模式（Full / Reindex / Reuse）在层维度上的另一种读法：刷新越便宜的量刷得越勤。</figcaption>
+</figure>
+
+<figure class="fig">
+<img src="../assets/img/dsa-hisa.webp" width="1098" height="374" alt="HISA 在每层先做块级池化打分再做稀疏 TopK 选择">
+<figcaption>HISA 的分层索引：先做<b>块级池化打分</b>再在候选块内做 token 级 TopK。它是 4.7 节 HSI 的图形式表述——把「先粗筛、再精排」的两级检索压到常数搜索域，DSA 的 indexer 与它是同一个思想的两代实现。</figcaption>
+</figure>
+
+<div class="key"><span class="tag">三代的关系</span>
+<p>DSA 让<b>打分</b>变便宜（32 维 block 打分），CSA 让<b>被读的位置</b>变少（时间轴压缩 \(r\) 倍），HCA 让<b>全部位置</b>都便宜到可以全扫（\(r=64\sim128\)）。V4.1 的 CSA2 回到 CSA 这一支，但把压缩同时铺到 channel / sequence / layer 三个维度上——第 3–5 章分别讲这三条线，本章这一页给的是它们共同的账本。</p>
+</div>
+
+<h2>5a.6 自查</h2>
+<ol class="steps">
+<li>\(L=10^6\)、block 大小 64 时，DSA 的 indexer 要扫多少个 block？为什么它能在 L2 里跑完？<br>
+<span class="figtxt">→ 5a.2 节：15625 个；键表约 0.5 MB（INT8），一次扫描约 \(5\times10^5\) 次乘加。</span></li>
+<li>CSA 取 \(r=4\) 时，「indexer 扫描量」降为原来的几分之一？精排规模为什么不变？<br>
+<span class="figtxt">→ 5a.3 节：1/4；精排的 Top-512 slots 折成 token 当量仍是 2048，被压缩的是候选池。</span></li>
+<li>为什么 HCA 可以不要 indexer？<br>
+<span class="figtxt">→ 5a.4 节：\(10^6/128\approx7812\) 个 slot，全量扫相当于跑一个 8K 上下文，dense 比「检索 + 精排」更划算。</span></li>
+</ol>
+
+<div class="further">
+<span class="tag">延伸阅读</span>
+<p><a href="02-sequence.html">第 2 章：序列维度</a>（滑动窗口与稀疏检索的字节账）、<a href="03-ced.html">第 3 章：CED</a>、<a href="04-csa2.html">第 4 章：CSA2 与 890 字节</a>、<a href="05-query.html">第 5 章：只改 Q 为什么够</a>（凸包与指数倾斜的完整证明）。</p>
+</div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

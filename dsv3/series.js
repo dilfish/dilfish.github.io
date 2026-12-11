@@ -5,6 +5,7 @@ window.SERIES = {
     { file: '00-map.html',        num: '0',  title: '地图：三篇教程讲完了什么，没讲什么' },
     { file: '01-pipeline.html',   num: '1',  title: '整机前向：从 token 到 logits' },
     { file: '02-block.html',      num: '2',  title: '块内：MLA 的吸收与 MoE 的路由' },
+    { file: '02a-mla-moe-math.html', num: '2a', title: '第 2 章数学详解：√d_k、KV 账与负载均衡', label: '第 2 章 · 数学详解' },
     { file: '03-tying.html',      num: '3',  title: '权重共享：\(W_{lm}=E^{\top}\) 到底省了什么' },
     { file: '04-mtp.html',        num: '4',  title: '多 token 预测：索引、权重与投机解码' },
     { file: '05-loss.html',       num: '5',  title: '三项损失合成：每个位置被算了几次' },

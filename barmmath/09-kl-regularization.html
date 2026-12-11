@@ -126,6 +126,31 @@ D_{\mathrm{KL}}(\pi_\theta\|\pi_{\mathrm{ref}}) \ge 0,\quad
 <p>这不是形式上的小差别。写法 A 下，输出越长交的"偏离税"越多——模型会被隐式地推向<b>短回答</b>；写法 B 则是长度中性的。选哪种，直接改变了模型对长度的隐式偏好。这与第 5 章讲的 logprob 长度敏感性是同一个根源：<b>凡是"逐 token 求和"的量，天然带 \(|o|\) 倍的尺度</b>。</p>
 </div>
 
+<h2>六、估计量的选择：k1 与 k3</h2>
+
+<p>第二节用的单样本估计 \(\hat D_t=\log\pi_\theta-\log\pi_{\mathrm{ref}}\) 记作 \(k_1\)。它无偏，但<b>单个样本可正可负</b>——采样到一个 \(\pi_{\mathrm{ref}}\) 比 \(\pi_\theta\) 更看好的 token 时 \(\hat D_t&lt;0\)，于是整批数据的 KL 损失方差很大。工业实现（InstructGPT / 多数 PPO）常用另一个估计量：</p>
+
+<div class="derivation">
+<span class="tag">推导：Schulman 的 \(k_3\) 及其无偏性</span>
+<p>记 \(r=\pi_{\mathrm{ref}}(y)/\pi_\theta(y)\)（注意分子分母和 \(k_1\) 相反），定义</p>
+<p>\[
+k_3(y)=r-\log r-1
+\]</p>
+<p>在 \(y\sim\pi_\theta\) 下逐项取期望：</p>
+<p>\[
+\begin{aligned}
+\mathbb{E}_{\pi_\theta}[r]&amp;=\sum_y \pi_\theta(y)\frac{\pi_{\mathrm{ref}}(y)}{\pi_\theta(y)}=\sum_y\pi_{\mathrm{ref}}(y)=1,\\
+\mathbb{E}_{\pi_\theta}[\log r]&amp;=\mathbb{E}_{\pi_\theta}[\log\pi_{\mathrm{ref}}-\log\pi_\theta]=-D_{\mathrm{KL}}(\pi_\theta\|\pi_{\mathrm{ref}}),\\
+\Rightarrow\quad \mathbb{E}_{\pi_\theta}[k_3]&amp;=1-(-D_{\mathrm{KL}})-1=D_{\mathrm{KL}}. \quad\checkmark
+\end{aligned}
+\]</p>
+<p>非负性：令 \(f(x)=x-1-\log x\)，则 \(f'(x)=1-1/x\)，唯一极小值点在 \(x=1\) 且 \(f(1)=0\)，所以 \(x-\log x-1\ge0\) 对一切 \(x&gt;0\) 成立。于是<b>每个样本的 \(k_3\) 都非负</b>，方差远小于可正可负的 \(k_1\)。</p>
+</div>
+
+<div class="key"><span class="tag">三个估计量的取舍</span>
+<p>\(k_1=-\log r\)：无偏、单样本可正可负、方差大；\(k_2=\tfrac12(\log r)^2\)：恒非负但<b>有偏</b>；\(k_3=r-\log r-1\)：无偏且恒非负。代价是 \(k_3\) 多要一项 \(\pi_{\mathrm{ref}}/\pi_\theta\)。这解释了为什么 token 级 KL 惩罚常写成 \(\frac{\beta}{T}\sum_t k_3(y_t)\)：既要无偏，又不想让单个样本的负值把平均拉偏。</p>
+</div>
+
 <div class="key">
 <span class="tag">本章小结：KL 正则在书里是干什么的</span>
 <p>GRPO/PPO 目标函数里的 \(-\beta\,\mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}})\) 是一根安全绳：防止策略为刷奖励而偏离 SFT 模型太远。实现上是逐 token 的 logprob 之差求和（单样本蒙特卡洛估计），梯度里 \(\pi_{\mathrm{ref}}\) 项脱落。但要注意它的两处"坑"：① 实现用的梯度是近似（丢了采样分布随 \(\theta\) 变化的一项），只压已采样 token，可能推高熵而非真正拉回 \(\pi_{\mathrm{ref}}\)；② 求和 vs 平均两种写法带来不同的长度偏好。原书 7.5 节的失效模式分析，讲的正是这两件事。</p>

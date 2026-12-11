@@ -124,9 +124,10 @@ X_{l+1}=B_lX_l+C_l\,\mathcal F_l(\underbrace{A_{l-1}}_{\text{上一块}}X_l),
 <li><b>用 552B 除 40 层再乘 6/384 估算激活量</b>。这样算出来是 \(552/40\times6/384=0.216\)B/层，乘 40 层是 8.6B，已经和报告的 16B 对不上；错在拿<b>总参数</b>（几乎全是专家）去乘路由比例，正确做法是"6 × 单专家 35.4M + 注意力"逐层算。</li>
 <li><b>把 Sinkhorn 当成"归一化一次"</b>。行归一化会破坏列和，必须交替；20 次是收敛速度与 kernel 开销的折中。</li>
 <li><b>把 Engram 当成注意力的一种</b>。它的<b>寻址</b>没有查询、没有打分加权，是确定性的哈希；读出之后虽有上下文门控，但那不是注意力式的检索。它提供的是"记忆"，不是"检索"。</li>
-<li><b>把 \(\sum\alpha^k\) 当成"每次前向输出的 token 数"</b>。那是接受长度；输出长度还要 +1（纠正或额外 token）。也别用 \(\alpha^\gamma\)——那是"全部接受"的概率。</li>
+<li><b>把 \(\sum\alpha^k\) 当成“每次前向输出的 token 数”</b>。那是接受长度；输出长度还要 +1（纠正或额外 token）。也别用 \(\alpha^\gamma\)——那是“全部接受”的概率。</li>
 </ul>
 </div>
+<aside class="detail-link"><span class="tag">深入</span>DSpark 的草稿架构、置信度校准与硬件感知调度器，见 <a href="06a-dspark.html"><b>6a. 第 6 章深入：投机解码与 DSpark</b></a>；推导见 <a href="b-spec-math.html">附录 B</a>。</aside>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

@@ -193,6 +193,7 @@ z&=\operatorname{SiLU}\big(W^{i}_{\text{gate}}u\big)
 <tr><td>长上下文成本</td><td>KV 缓存线性增长</td><td>不随上下文变</td></tr>
 </tbody></table></div>
 <p>最后一行是全文反复出现的那个不对称：V3 的 671B 参数里 98% 在 MoE，但 MoE 的成本与上下文长度无关；真正随上下文爆炸的是注意力那一项，而 MLA 的 576 个数字正是为它准备的。</p>
+<aside class="detail-link"><span class="tag">数学详解</span>\(\sqrt{d_k}\) 的方差推导、MHA / GQA / MLA 的字节账、以及 aux-loss-free 为什么结构上不污染梯度，见 <a href="02a-mla-moe-math.html"><b>2a. 第 2 章数学详解</b></a>。</aside>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

@@ -14,6 +14,7 @@ window.SERIES = {
     { file: '09-kl-regularization.html', num: '9', title: 'KL 正则' },
     { file: '10-bradley-terry-elo.html', num: '10', title: 'Bradley-Terry 与 Elo' },
     { file: '11-rope.html', num: '11', title: 'RoPE' },
-    { file: '12-rmsnorm.html', num: '12', title: 'RMSNorm' }
+    { file: '12-rmsnorm.html', num: '12', title: 'RMSNorm' },
+    { file: '13-lcpo-dapo.html', num: '13', title: 'LCPO 与 DAPO：公式完整推导' }
   ]
 };

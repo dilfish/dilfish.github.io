@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>2a. 第 2 章数学详解：√d_k、KV 账与负载均衡 · V3 → R1</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='16' text-anchor='middle' fill='white' font-family='Georgia,serif'%3Ed%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+<link rel="stylesheet" href="../assets/css/gpu.css">
+</head>
+<body data-page="02a-mla-moe-math.html">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">V3 → R1：架构、训练与 GRPO</a>
+</header>
+<main>
+<article>
+<h1>2a. 第 2 章数学详解：\(\sqrt{d_k}\)、KV 账与负载均衡</h1>
+
+<div class="plainbox">
+<p>第 2 章把 MLA 的吸收和 MoE 的路由写成了公式，但有三处只给了结论：<b>注意力打分为什么要除以 \(\sqrt{d_k}\)</b>、<b>MHA / GQA / MLA 的缓存到底差多少字节</b>、<b>V3 的 aux-loss-free 负载均衡为什么能不污染梯度</b>。这一页把三件事都算出来。</p>
+<p>记号：\(h_t\in\mathbb{R}^d\) 是第 \(t\) 个 token 的隐状态；\(n\) 为注意力头数，\(d_h\) 为每头维度；\(n_{kv}\) 为 KV 头数；\(L\) 为上下文长度；\(E\) 个专家，每 token 选 Top-\(K\) 个，\(s_i\) 为 token 对专家 \(i\) 的原始亲和度。</p>
+</div>
+
+<h2>一、注意力打分为什么要除以 \(\sqrt{d_k}\)</h2>
+
+<p>设 query 和 key 的每个分量独立、均值 0、方差 1（初始化后的隐状态近似如此）。点积 \(s=\sum_{i=1}^{d_k}q_ik_i\) 的方差：</p>
+
+<div class="derivation">
+<span class="tag">推导：点积的方差</span>
+<p>\[
+\begin{aligned}
+\mathbb{E}[q_ik_i]&amp;=\mathbb{E}[q_i]\,\mathbb{E}[k_i]=0 \qquad\text{（独立）}\\
+\operatorname{Var}(q_ik_i)&amp;=\mathbb{E}[(q_ik_i)^2]-0=\mathbb{E}[q_i^2]\,\mathbb{E}[k_i^2]=1\\
+\operatorname{Var}(s)&amp;=\sum_{i=1}^{d_k}\operatorname{Var}(q_ik_i)=d_k \qquad\text{（独立项方差相加）}
+\end{aligned}
+\]</p>
+<p>于是 \(s\) 的标准差是 \(\sqrt{d_k}\)。\(d_k=128\) 时点积的典型幅度是 \(\pm11\)。</p>
+</div>
+
+<p>不缩放的后果：softmax 的输入相差十几，指数一放大就<b>饱和</b>——最大的那个 logit 独占几乎全部概率质量，输出近似 one-hot。饱和区的 softmax 梯度 \(\partial p/\partial z\approx 0\)，梯度消失。除以 \(\sqrt{d_k}\) 把方差拉回 1，打分落回 softmax 有梯度的区间。</p>
+
+<p>注意这是<b>尺度控制</b>，不是「归一化之后每个分数都相等」：\(s/\sqrt{d_k}\) 的均值仍是 0、方差是 1，分布形状不变。</p>
+
+<h2>二、KV cache 的四代账</h2>
+
+<p>推理时每个 token、每层都要缓存当下及历史所有 token 的 K 和 V。设 KV 头数为 \(n_{kv}\)（MHA 里 \(n_{kv}=n\)，MQA 里 \(n_{kv}=1\)，GQA 里 \(n_{kv}=\) 分组数），则</p>
+
+\[
+\text{每 token 每层元素数}=2\cdot n_{kv}\cdot d_h,\qquad
+\text{总元素数}=2\cdot n_{\text{layers}}\cdot n_{kv}\cdot d_h\cdot L,
+\]
+
+<p>系数 2 是 K、V 各存一份；乘每元素字节数（bf16 = 2 B、FP8 = 1 B）即得字节数。</p>
+
+<div class="derivation">
+<span class="tag">算例：80 层、\(d_h=128\)、\(L=128\mathrm{K}=131072\)、bf16</span>
+<p>\[
+\begin{aligned}
+\text{MHA（64 个 KV 头）}&amp;: 2\cdot80\cdot64\cdot128\cdot131072\cdot2\mathrm{B}\approx343.6\ \mathrm{GB}\\
+\text{GQA-8（8 个 KV 头）}&amp;: 2\cdot80\cdot8\cdot128\cdot131072\cdot2\mathrm{B}\approx42.9\ \mathrm{GB}\\
+\text{MLA（576 个数字）}&amp;: 576\cdot80\cdot131072\cdot2\mathrm{B}\approx12.1\ \mathrm{GB}\ \ (\text{FP8 下约 }6\ \mathrm{GB})
+\end{aligned}
+\]</p>
+<p>GQA 对 MHA 恰好是 \(64/8=8\) 倍——常说的「KV cache 降到 1/4～1/8」就是这么来的。MLA 的 576 是下一页的结论（第 2 章 2.2 节已推过：512 维隐向量 + 64 维 RoPE 键）。</p>
+</div>
+
+<p>换成「每 token 每层存的元素数」横向对比（以 MHA 的 \(2\cdot64\cdot128=16384\) 为 100%）：</p>
+
+<div class="tablewrap"><table class="sym">
+<thead><tr><th>方案</th><th>每 token 每层元素</th><th>相对 MHA</th></tr></thead>
+<tbody>
+<tr><td>MHA（64 头）</td><td>16384</td><td>100%</td></tr>
+<tr><td>GQA-8</td><td>2048</td><td>12.5%</td></tr>
+<tr><td>MQA</td><td>256</td><td>1.6%</td></tr>
+<tr><td>MLA</td><td>576</td><td>约 3.5%</td></tr>
+</tbody></table></div>
+
+<p>MLA 只比 MQA 大一点，却保住了多头表达力——这正是「存得少、算得也不多」的结构性优势：吸收之后历史侧只剩 \(c_j\)，K/V 不必物化（第 2 章 2.1 节的推导）。</p>
+
+<h2>三、MoE 与负载均衡：aux loss 的两难</h2>
+
+<p>Router 给每个专家打分，取 Top-\(K\)，输出是选中专家的加权和：</p>
+
+\[
+s=xW_g\in\mathbb{R}^{E},\qquad
+\mathcal T=\operatorname{TopK}(s),\qquad
+y=\sum_{i\in\mathcal T}\underbrace{\frac{e^{s_i}}{\sum_{j\in\mathcal T}e^{s_j}}}_{g_i}\,F_i(x).
+\]
+
+<p>V2 起 <b>容量</b>（所有专家的参数，236B）与<b>计算量</b>（实际激活的 21B）就是解耦的。但 router 自由发挥时，token 会涌向少数热门专家：某块 GPU 累死，其余围观。传统解法是给 loss 加均衡惩罚项：</p>
+
+\[
+\mathcal L_{\text{total}}=\mathcal L_{\text{LLM}}+\lambda\,\mathcal L_{\text{aux}}.
+\]
+
+<div class="derivation">
+<span class="tag">推导：aux loss 为什么是「污染」</span>
+<p>对 router 参数 \(\theta_g\) 求梯度：</p>
+<p>\[
+\nabla_{\theta_g}\mathcal L_{\text{total}}
+=\underbrace{\nabla_{\theta_g}\mathcal L_{\text{LLM}}}_{\text{想答对题}}
++\lambda\underbrace{\nabla_{\theta_g}\mathcal L_{\text{aux}}}_{\text{想分均匀}}
+\]</p>
+<p>第二项的方向与「把语言建模做好」无关，是基础设施约束硬塞进来的梯度。\(\lambda\) 大了语言建模掉点，小了热点照旧——这是<b>调参两难</b>，不是工程细节。</p>
+<p>第 2 章 2.4 节的 \(\mathcal L_{\text{ExpBal}}=\alpha_1\sum_j f_jP_j\) 是这个思路的一个具体形式：用「实际份额 × 平均亲和分」的乘积制造二次放大，把 \(f\) 从集中推向均匀，\(\alpha_1=0.001\) 保证它只够「推一把」。</p>
+</div>
+
+<h2>四、aux-loss-free：把均衡做成价格信号</h2>
+
+<p>V3 换了一个思路：均衡不进 loss，而是一个<b>反馈控制环</b>。每个专家维护一个动态偏置 \(b_i\)（初值 0）：</p>
+
+\[
+\text{选择分}_i=s_i+b_i\quad(\text{取 Top-}K),\qquad
+b_i\leftarrow b_i+\gamma\big(\overline{\text{load}}-\text{load}_i\big).
+\]
+
+<p>每 batch 统计各专家分到的 token 数 \(\text{load}_i\)：超载的专家 \(b_i\) 被下调（收拥堵费），空闲的被上调（发补贴），\(\gamma\) 是很小的步长。</p>
+
+<div class="derivation">
+<span class="tag">推导：为什么偏置不污染梯度——关键那一行</span>
+<p>Top-\(K\) <b>选完之后</b>，输出加权用的门控权重只看原始亲和度，偏置被直接丢掉：</p>
+<p>\[
+y=\sum_{i\in\mathcal T(s+b)}\mathrm{softmax}(s_i)\,F_i(x)
+\quad\text{——softmax 里没有 }b
+\]</p>
+<p>\(b_i\) 只参与离散的「选谁」这一步（Top-\(K\) 不可微，本来就不走梯度），所有<b>可微的加权系数</b>里都没有 \(b\)。于是反向传播时</p>
+<p>\[
+\nabla_{\theta_g}\mathcal L_{\text{total}}=\nabla_{\theta_g}\mathcal L_{\text{LLM}}+0,
+\]</p>
+<p>aux 梯度项<b>结构上不存在</b>——不是调小了。router 的每一分梯度都花在答对题上，负载均衡由 \(b_i\) 这个价格信号在训练循环外完成。</p>
+</div>
+
+<div class="derivation">
+<span class="tag">算例：偏置的一次更新</span>
+<p>4 个专家，某 batch 负载 \(\text{load}=[70,10,10,10]\)，均值 25，\(\gamma=0.05\)：</p>
+<p>\[
+\begin{aligned}
+b_1&amp;\leftarrow b_1+0.05\times(25-70)=b_1-2.25 &&\text{（热门专家被收费）}\\
+b_{2,3,4}&amp;\leftarrow b_{2,3,4}+0.05\times(25-10)=b_{2,3,4}+0.75 &&\text{（冷门专家被补贴）}
+\end{aligned}
+\]</p>
+<p>下一 batch，处在边界上的 token（\(s_1\) 只比 \(s_2\) 高一点点）会被 \(-2.25/+0.75\) 的价差推向空闲专家；而 \(s_1\) 遥遥领先的 token 不受影响——<b>只搬运边际流量，不碰铁粉流量</b>。这是收费制比配额制聪明的地方。</p>
+</div>
+
+<h2>五、多模态版本：偏置按模态拆成两份</h2>
+
+<p>V4.1 Flash 把同一套收费制<b>按模态复制了一遍</b>。动机：图像 token 与文本 token 的表示分布不同，在 MoE 里会形成不同的专家路由偏好；<b>只平衡聚合负载会把每个模态内部的不均衡掩盖掉</b>——图文恰好互补时总负载看着完美，某一模态的专家却已严重倾斜。</p>
+
+<div class="derivation">
+<span class="tag">推导：按模态独立的偏置集</span>
+<p>\[
+b_i^{\text{text}}\leftarrow b_i^{\text{text}}+\gamma\big(\overline{\text{load}}-n_i^{\text{text}}\big),
+\qquad
+b_i^{\text{image}}\leftarrow b_i^{\text{image}}+\gamma\big(\overline{\text{load}}-n_i^{\text{image}}\big)
+\]</p>
+<p>\[
+\text{路由：}\ s_i^{(m)}=s_i+b_i^{(m)}\ \text{选专家}\quad (m\in\{\text{text},\text{image}\})
+\]</p>
+<p>\[
+\text{加权：}\ o=\sum_{i\in\mathcal T}s_i\,e_i\quad\text{（丢掉 }b^{(m)}\text{）}
+\]</p>
+</div>
+
+<p>两条设计没变：<b>偏置只进选择、不进加权</b>，梯度依旧干净；<b>两套偏置各自独立更新</b>，互不干扰。代价只是多存一份长度等于专家数的偏置向量。</p>
+
+<h2>六、自查</h2>
+<ol class="steps">
+<li>\(d_k=128\) 时，不缩放的点积标准差是多少？若改用 \(d_k=8\)，softmax 还会饱和吗？<br>
+<span class="figtxt">→ 第一节：\(\sqrt{128}\approx11.3\)、\(\sqrt{8}\approx2.8\)。后者落在 softmax 有梯度的区间，这正是小头宽模型对缩放不敏感的原因。</span></li>
+<li>80 层、128K 上下文、bf16 下，GQA-8 的 KV cache 是多少？换成 FP8 呢？<br>
+<span class="figtxt">→ 第二节：42.9 GB；FP8 减半约 21.5 GB。</span></li>
+<li>aux-loss-free 的偏置为什么不给 router 带来梯度？<br>
+<span class="figtxt">→ 第四节：偏置只进不可微的 Top-\(K\) 选择，可微的 softmax 加权里没有它，所以 \(\nabla\) 项恒为 0。</span></li>
+</ol>
+
+<div class="further">
+<span class="tag">延伸阅读</span>
+<p><a href="02-block.html">第 2 章：块内</a>——MLA 的吸收、576 的账、ExpBal 的量级。<a href="../nn/03-forward.html">nn 第 3 章</a> 有标准多头注意力的形状约定。</p>
+</div>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

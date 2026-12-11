@@ -193,6 +193,78 @@ L^{\text{CLIP}}(\theta)\;=\;\min\Big(\,\rho\,A,\;\;\text{clip}(\rho,\,1-\epsilon
 </tbody>
 </table>
 
+<h2>8.7 补遗一：目标为什么长成 \(\mathbb{E}[\rho A]\)——重要性采样</h2>
+
+<p>8.2 节直接给出了 PPO 的裁剪目标，但没有解释「为什么用新旧策略的概率之比 \(\rho\) 去乘 advantage」。这一步来自<b>重要性采样</b>，也是理解 PPO 为什么能「用旧策略采的数据做多次更新」的唯一入口。</p>
+
+<div class="prereq">
+<span class="tag">预备知识：策略梯度定理</span>
+<p>目标是最大化期望回报 \(J(\theta)=\mathbb{E}_{y\sim\pi_\theta}[R(y)]\)。麻烦在于期望里的分布 \(\pi_\theta\) 本身依赖 \(\theta\)，不能直接把梯度搬进期望。策略梯度定理给出：</p>
+<p>\[
+\nabla_\theta J(\theta)=\mathbb{E}_{y\sim\pi_\theta}\big[\nabla_\theta\log\pi_\theta(y\mid x)\cdot A(y)\big]
+\]</p>
+<p>直觉：\(\nabla\log\pi\) 指向「提高该样本概率」的方向，乘上 \(A\) 之后，好样本（\(A&gt;0\)）被推高、坏样本被压低。证明只有两行，见<a href="06-policy-gradient.html">第 6 章</a>的 log-derivative trick。</p>
+</div>
+
+<div class="derivation">
+<span class="tag">推导：重要性采样恒等式</span>
+<p>训练时样本是从<b>旧策略</b> \(\pi_{\text{old}}\) 采的（每轮采样一批数据，再做多次更新），而我们想估计的是<b>新策略</b>下的期望。于是分子分母同乘 \(\pi_{\text{old}}\)：</p>
+<p>\[
+\begin{aligned}
+\mathbb{E}_{y\sim\pi_\theta}[A(y)]
+&amp;= \sum_y \pi_\theta(y)\,A(y) \\
+&amp;= \sum_y \pi_{\text{old}}(y)\,\frac{\pi_\theta(y)}{\pi_{\text{old}}(y)}\,A(y) \\
+&amp;= \mathbb{E}_{y\sim\pi_{\text{old}}}\Big[\underbrace{\frac{\pi_\theta(y)}{\pi_{\text{old}}(y)}}_{=\,\rho}\cdot A(y)\Big]
+\end{aligned}
+\]</p>
+<p>于是我们最大化<b>替代目标</b>（surrogate objective）：</p>
+<p>\[
+L^{\text{CPI}}(\theta)=\mathbb{E}_{y\sim\pi_{\text{old}}}\big[\rho\,A(y)\big],
+\qquad \rho=\frac{\pi_\theta(y\mid x)}{\pi_{\text{old}}(y\mid x)}
+\]</p>
+<p>它在起点处与真实梯度一致：\(\nabla_\theta[\rho A]=\frac{\nabla\pi_\theta}{\pi_{\text{old}}}A=\rho\,\nabla\log\pi_\theta\cdot A\)，代入 \(\theta=\theta_{\text{old}}\) 得 \(\rho=1\)，恰好是策略梯度。</p>
+</div>
+
+<p>这解释了 8.2 节那个目标函数的两件事：① 为什么要乘 \(\rho\)——不乘就只是在旧策略的分布上求期望，估计的不是新策略；② 为什么 8.1–8.4 节整章都在研究 \(\rho\) 的区间——\(\rho\) 偏离 1 越远，替代目标与真实目标的偏差越大，重要性采样的方差也越大，裁剪就是在限制这个偏差。</p>
+
+<h2>8.8 补遗二：Dr. GRPO 指出的两处归一化偏差（带数值）</h2>
+
+<p>8.5 节点出了 GRPO 目标里那个 \(\frac{1}{|o_i|}\)，并提到「DAPO 主张去掉、Dr. GRPO 指出它引入长度偏差」。这里把那两处偏差算成数字。</p>
+
+<div class="derivation">
+<span class="tag">推导：\(\frac{1}{|o_i|}\) 让 per-token 梯度被长度稀释</span>
+<p>看目标里第 \(i\) 个回答的贡献（假设 clip 未触发，\(\rho_{i,t}\approx 1\)）：</p>
+<p>\[
+\text{贡献}_i \;\approx\; \frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\hat A_i \;=\; \hat A_i
+\]</p>
+<p>目标函数的<b>值</b>确实与长度无关。但梯度不是：\(\hat A_i\) 是常数，被求导的是 \(\rho_{i,t}\)，</p>
+<p>\[
+\nabla_\theta\,\text{贡献}_i \;=\; \frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\hat A_i\,\nabla_\theta \rho_{i,t}
+\]</p>
+<p>即 \(|\nabla|\propto 1/|o_i|\)。<b>答错时</b>（\(\hat A_i&lt;0\)）每一项都是「压低这个 token 概率」的惩罚，回答越长，每个 token 分到的惩罚越小：\(\hat A_i=-2\)、甲 10 个 token、乙 100 个 token 时，甲每个 token 背 \(2/10=0.2\)，乙只有 \(2/100=0.02\)——<b>乙每个 token 只背甲 1/10 的锅</b>。于是模型学到的是「答错时把回答写长来稀释惩罚」。<b>答对时</b>反过来：长正确答案里每个 token 分到的 credit 更少，难以定位「哪几个 token 立了功」。</p>
+</div>
+
+<div class="derivation">
+<span class="tag">推导：除以 \(\mathrm{std}\) 扭曲题目权重</span>
+<p>\(\hat A_i=(r_i-\bar r)/\sigma_r\) 是 z-score，\(\sigma_r\) 小时少数派的偏离（以标准差计）天然更大。取 \(G=4\)：</p>
+<p>\[
+\begin{aligned}
+\text{简单题 }[1,1,1,0]:&\quad \bar r=0.75,\ \sigma_r=\sqrt{\tfrac{3\times0.25^2+0.75^2}{4}}\approx0.43,\\
+&amp;\quad \text{答错的那个 }\hat A=(0-0.75)/0.43\approx\mathbf{-1.73};\\
+\text{中等题 }[1,1,0,0]:&\quad \bar r=0.5,\ \sigma_r=0.5,\\
+&amp;\quad \text{答错的 }\hat A=(0-0.5)/0.5=\mathbf{-1.0}.
+\end{aligned}
+\]</p>
+<p>同样是「答错」，简单题里拿到 \(-1.73\) 的惩罚，中等题里只有 \(-1.0\)——<b>简单题被过度加权 73%</b>。而中等难度 \(\sigma_r=0.5\)、信息量最大的那类题，权重反而最小。</p>
+</div>
+
+<div class="key"><span class="tag">Dr. GRPO 的两刀</span>
+<p>\[
+\hat A_i^{\text{Dr}}=r_i-\mathrm{mean}(\{r_j\}),\qquad \text{损失去掉 }\frac{1}{|o_i|}
+\]</p>
+<p>① 去掉长度归一化，长错误回答的每个 token 照单全收惩罚；② 去掉标准差归一化，简单/难题不再被小方差放大。代价是不同题目的梯度尺度不再统一，但<b>组均值 baseline 还在</b>——「用组内比较替代 critic」的核心机制没动，动的只是两处归一化。DAPO 的 token 级平均与 clip-higher 见<a href="13-lcpo-dapo.html">第 13 章</a>。</p>
+</div>
+
 <h2>本章小结</h2>
 <p><b>裁剪</b>（原书 7.4 节）：\(L=\min\big(\rho A,\,\text{clip}(\rho)A\big)\) 用"悲观界"限制单步更新幅度——变好设上限（\(A&gt;0\) 时 \(\rho&gt;1+\epsilon\) 被卡在 \((1+\epsilon)A\)），变坏不设下限（\(A&lt;0\) 时 \(\rho&gt;1+\epsilon\)，惩罚 \(\rho A\) 照单全收）。全部计算的机关只有一条：\(A&gt;0\) 时不等式两边乘正数方向不变，\(A&lt;0\) 时乘负数方向翻转。</p>
 <p><b>GRPO</b>（原书 6.2 节，图 6.9）：把 PPO 的 \(\min\)/\(\text{clip}\) 搬到"组内 \(G\) 个 rollout × 逐 token"的粒度上——advantage 换成组内排名得到的整序列共享标量 \(\hat A_i\)，长度用 \(\frac{1}{|o_i|}\) 归一化，再逐 token 扣掉 \(\beta\,\mathrm{KL}_t\)，最后加负号写成最小化损失。相比 PPO，省掉了 value model 和 GAE。</p>

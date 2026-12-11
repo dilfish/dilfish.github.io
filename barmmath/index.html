@@ -25,7 +25,7 @@
 <ol class="steps">
 <li><b>先补工具：</b>第 0～3 节是概率进阶、信息论、微积分与优化，后面每一章都从这里取工具。</li>
 <li><b>再看采样：</b>第 4 节把“从分布里抽一个 token”讲到 Gumbel-max；第 5 节把它接到整句概率。</li>
-<li><b>最后到对齐：</b>第 6～12 节从策略梯度走到 GRPO、DPO 用的 Bradley-Terry、RoPE 与 RMSNorm。</li>
+<li><b>最后到对齐：</b>第 6～13 节从策略梯度走到 GRPO、LCPO / DAPO、DPO 用的 Bradley-Terry、RoPE 与 RMSNorm。</li>
 </ol>
 <h2>章节</h2>
 <ul class="index">
@@ -42,6 +42,7 @@
 <li><div class="row"><span class="n">10</span><a href="10-bradley-terry-elo.html">Bradley-Terry 与 Elo</a></div><p class="note">sigmoid、BT 模型推导、Elo 换底公式。</p></li>
 <li><div class="row"><span class="n">11</span><a href="11-rope.html">RoPE</a></div><p class="note">旋转矩阵、相对位置定理、两种布局等价证明。</p></li>
 <li><div class="row"><span class="n">12</span><a href="12-rmsnorm.html">RMSNorm</a></div><p class="note">RMS 定义、与 LayerNorm 的对比推导。</p></li>
+<li><div class="row"><span class="n">13</span><a href="13-lcpo-dapo.html">LCPO 与 DAPO：公式完整推导</a></div><p class="note">长度惩罚的倒 V 与梯形、token 级平均的权重差异、clip-higher 的几何意义。</p></li>
 </ul>
 <footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../bllmmath/index.html">大语言模型的数学</a>、<a href="../dsv4.1/index.html">DSv4.1 架构导读</a>、<a href="../math/index.html">inferserver 的数学基础</a>。</p></footer>
 </article>

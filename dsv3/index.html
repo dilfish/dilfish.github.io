@@ -74,6 +74,9 @@
 <li><div class="row"><span class="n">2</span><a href="02-block.html">块内：MLA 的吸收与 MoE 的路由</a></div>
 <p class="note">\(c_t=W_Dx_t\) 与矩阵吸收的两行推导；V3 里一条 KV 是 576 个数字而不是 512 的原因（那 64 维 RoPE 吸收不掉）；128 头 MHA 的 65,536 B 对比 MLA 的 1,152 B；MoE 的 affine/top-K/归一化；路由是被选中的分段常数函数，梯度只从门值走；专家级与设备级平衡损失。</p></li>
 
+<li><div class="row"><span class="n">2a</span><a href="02a-mla-moe-math.html">第 2 章数学详解：√d_k、KV 账与负载均衡</a></div>
+<p class="note">打分除以 \(\sqrt{d_k}\) 的方差推导；MHA / GQA / MQA / MLA 在 80 层 128K 下的字节账与压缩比；aux loss 的两难与 aux-loss-free 的偏置反馈环，以及它为什么结构上不污染梯度。</p></li>
+
 <li><div class="row"><span class="n">3</span><a href="03-tying.html">权重共享：\(W_{lm}=E^{\top}\) 到底省了什么</a></div>
 <p class="note">\(\text{logit}_i=\langle h,e_i\rangle\) 的三重含义；输出侧与输入侧各自往同一张矩阵里加的梯度；12.87M 参数的账；共享之后 logit 尺度由 \(\lVert h\rVert\lVert e_i\rVert\cos\theta\) 决定，为什么 final LayerNorm 让这件事可控。</p></li>
 

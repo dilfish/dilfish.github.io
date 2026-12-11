@@ -180,7 +180,7 @@ J(\theta) = \mathbb{E}_{x \sim \mathcal{D}}\ \mathbb{E}_{y \sim \pi_\theta(\cdot
 <span class="tag">Dr. GRPO 指出的两个偏差</span>
 <p><b>（1）长度偏置。</b>原版 GRPO 里 \(\frac{1}{|o_i|}\) 让长 rollout 的<b>单个 token 权重</b>被稀释，而这条轨迹里的 token 本来就更可能是错的——<b>错误被重复惩罚</b>，模型学到「越短越安全」的捷径。</p>
 <p><b>（2）组内标准化偏置。</b>\(\hat{A}_i = (r_i - \bar r)/\sigma_r\) 里的 \(\sigma_r\) 是<b>随机变量</b>。当组内奖励方差大时 \(\sigma_r\) 大，advantage 被压小；方差小时被放大。而这个缩放<b>与该 prompt 本身的质量无关</b>，纯粹引入了噪声。Dr. GRPO 的建议是直接用 \(r_i - \bar r\)，不除标准差。</p>
-<p>两条改进的完整讨论见 <a href="08-distillation.html">7.6.3</a>。</p>
+<p>两条改进的完整讨论见 <a href="08-distillation.html">7.6.3</a>；带数值的长度偏差与难度偏差推导见 <a href="../barmmath/08-ppo-grpo.html">barmmath 8.8</a>，DAPO 的 token 级平均与 clip-higher 见 <a href="../barmmath/13-lcpo-dapo.html">barmmath 第 13 章</a>。</p>
 </div>
 <h2>五、零信号组：GRPO 特有的失效</h2>
 <p>因为 \(\hat{A}_i\) 来自组内相对比较，<b>组内奖励全同</b>时（\(\sigma_r = 0\)）：</p>
