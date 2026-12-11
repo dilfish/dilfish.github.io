@@ -429,3 +429,67 @@ hr{border:0;border-top:1px solid var(--rule);margin:2em 0}
    加 paint containment 把溢出关在 .tablewrap 内部。 */
 body[data-series="eslmath"] .tablewrap{contain:paint}
 p.figtxt{margin:.15em 0}
+
+/* ---- 共享交互（assets/js/nav.js 动态插入）----
+   进度条 / 代码复制 / 图片灯箱 / 目录抽屉。只有浅色；触控目标 ≥ 44px；
+   元素由脚本按需创建，没有这些元素时样式不生效。 */
+
+/* 1. 阅读进度条：贴顶 3px，只画，不接收点击 */
+.pbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:40;pointer-events:none;
+  background:transparent}
+.pbar>i{display:block;height:100%;width:100%;background:var(--accent);
+  transform:scaleX(0);transform-origin:0 50%}
+
+/* 2. 代码复制：按钮绝对定位在块右上角，整块变成定位上下文 */
+.copywrap{position:relative;min-width:0}
+.copywrap>pre{padding-right:4.2rem}
+.copybtn{position:absolute;top:6px;right:6px;z-index:1;min-width:44px;min-height:44px;
+  padding:0 10px;font:600 12px/1 var(--sans);color:var(--ink-soft);cursor:pointer;
+  background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--rule);
+  border-radius:8px;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.copybtn:active,.copybtn.done{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+/* rlhf 的 Prompt/Response 对照框用「.exrow>pre」直接子选择器，包了一层后补回 */
+.exrow>.copywrap>pre{margin:0;border:1px solid var(--code-border);border-radius:6px}
+/* gpu 的代码块文件标头用「.file+pre」相邻选择器，包了一层后补回 */
+.file+.copywrap>pre{margin-top:.6em}
+
+/* 3. 图片灯箱：全屏遮罩 + 原图（currentSrc / a.zoom 的 href） */
+.lightbox{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  padding:12px;background:rgba(12,14,18,.94)}
+.lightbox.open{display:flex}
+.lb-frame{max-width:100%;max-height:100%;display:flex;align-items:center;justify-content:center;
+  min-width:0}
+.lightbox img{max-width:100%;max-height:calc(100vh - 24px);object-fit:contain;background:#fff;
+  border-radius:6px}
+.lb-close{position:absolute;top:calc(8px + env(safe-area-inset-top));right:8px;z-index:1;
+  background:rgba(255,255,255,.94);border-color:rgba(255,255,255,.6)}
+
+/* 4. 目录抽屉：右侧滑出（无动画，避免 transform 影响滚动容器） */
+.toc-drawer{position:fixed;inset:0;z-index:50;display:none;background:rgba(12,14,18,.44)}
+.toc-drawer.open{display:block}
+.toc-panel{position:absolute;top:0;right:0;bottom:0;width:min(88vw,22rem);display:flex;
+  flex-direction:column;background:var(--bg);border-left:1px solid var(--rule);
+  box-shadow:-8px 0 24px rgba(0,0,0,.16);padding-top:env(safe-area-inset-top)}
+.toc-head{display:flex;gap:8px;align-items:center;padding:10px;
+  border-bottom:1px solid var(--rule)}
+.toc-input{flex:1;min-width:0;min-height:44px;padding:0 12px;font:16px/1.4 var(--sans);
+  color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:10px}
+.toc-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.toc-close{flex:none}
+.toc-list{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  padding:6px 4px 40px}
+.toc-group{margin:.9rem .75rem .3rem;font:700 .68rem/1 var(--sans);letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted)}
+.toc-item{display:flex;gap:.6rem;align-items:baseline;min-height:44px;padding:.45rem .75rem;
+  border-radius:8px;color:var(--ink);text-decoration:none}
+.toc-item:active{background:var(--accent-soft)}
+.toc-item .n{flex:none;min-width:2.2em;font:600 12px/1.6 var(--sans);color:var(--accent);
+  font-variant-numeric:tabular-nums}
+.toc-item .t{flex:1;font:15px/1.5 var(--sans)}
+.toc-list mark{background:#ffe58a;color:inherit;border-radius:2px;padding:0 1px}
+.toc-empty{margin:1.2rem .75rem;font:13.5px/1.6 var(--sans);color:var(--muted)}
+
+@media print{
+  .pbar,.toc-drawer,.lightbox,.copybtn{display:none!important}
+  .copywrap>pre{padding-right:14px}
+}

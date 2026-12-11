@@ -33,7 +33,8 @@ assets/
   css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，
                     用 body[data-series] 限定作用域）
   css/gpu.css       GPU 系列在 math.css 之上的补充样式
-  js/nav.js         系列页共享脚本：面包屑、上下章、KaTeX 渲染
+  js/nav.js         系列页共享脚本：面包屑、上下章、KaTeX 渲染，
+                    以及进度条 / 代码复制 / 图片灯箱 / 目录抽屉
   katex/            本地 KaTeX（katex.min.css/js、auto-render、fonts）
   img/              插图（SVG 优先；位图仅用于像素级效果，如 SVD 重建对比）
 ```
