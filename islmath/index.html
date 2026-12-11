@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>ISLP 的数学 · dilfish docs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23476b85'/%3E%3Cpath d='M8 9h10a7 7 0 0 1 0 14H8z' fill='none' stroke='%23fff' stroke-width='2.4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index" data-series="islmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">ISLP 的数学</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>ISLP 的数学</h1>
+<div class="plainbox">
+<p>《An Introduction to Statistical Learning》的数学伴读：每个编号公式给出基础知识、逐步推导与易错点，公式编号与原书一致。</p>
+<p>原文在 <a href="../isl/index.html">An Introduction to Statistical Learning</a>；每页顶部的「原书 p.xx」链接可以直接跳到对应章节，公式条目也链回原书锚点。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>先补基础：</b>「数学基础」把线性代数、概率与微积分的记号一次讲清。</li>
+<li><b>按原书顺序：</b>每章先看「本章公式一览」，再逐条读推导。</li>
+<li><b>对照原文：</b>每条公式的 <span class="sans">src</span> 行都链到原书小节或公式图。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">P</span><a href="00-prerequisites.html">数学基础</a></div><p class="note">线性代数、概率、微积分与记号：全书通用。</p></li>
+<li><div class="row"><span class="n">1</span><a href="01-introduction.html">导论</a></div><p class="note">统计学习是什么、矩阵记法与 KNN。</p></li>
+<li><div class="row"><span class="n">2</span><a href="02-statistical-learning.html">统计学习概览</a></div><p class="note">偏差–方差分解、Bayes 错误率、KNN。</p></li>
+<li><div class="row"><span class="n">3</span><a href="03-linear-regression.html">线性回归</a></div><p class="note">最小二乘、标准误、t / F 检验。</p></li>
+<li><div class="row"><span class="n">4</span><a href="04-classification.html">分类</a></div><p class="note">逻辑回归、LDA / QDA、ROC。</p></li>
+<li><div class="row"><span class="n">5</span><a href="05-resampling-methods.html">重采样方法</a></div><p class="note">验证集、交叉验证、自助法。</p></li>
+<li><div class="row"><span class="n">6</span><a href="06-linear-model-selection-and-regularization.html">线性模型选择与正则化</a></div><p class="note">子集选择、ridge、lasso、降维。</p></li>
+<li><div class="row"><span class="n">7</span><a href="07-moving-beyond-linearity.html">超越线性模型</a></div><p class="note">样条、光滑样条、GAM。</p></li>
+<li><div class="row"><span class="n">8</span><a href="08-tree-based-methods.html">基于树的方法</a></div><p class="note">CART、bagging、随机森林、提升。</p></li>
+<li><div class="row"><span class="n">9</span><a href="09-support-vector-machines.html">支持向量机</a></div><p class="note">间隔、对偶、核技巧。</p></li>
+<li><div class="row"><span class="n">10</span><a href="10-deep-learning.html">深度学习</a></div><p class="note">多层网络、卷积、反向传播。</p></li>
+<li><div class="row"><span class="n">11</span><a href="11-survival-analysis-and-censored-data.html">生存分析与删失数据</a></div><p class="note">风险函数、Cox 部分似然。</p></li>
+<li><div class="row"><span class="n">12</span><a href="12-unsupervised-learning.html">无监督学习</a></div><p class="note">PCA、聚类、矩阵分解。</p></li>
+<li><div class="row"><span class="n">13</span><a href="13-multiple-testing.html">多重检验</a></div><p class="note">FWER、FDR、Benjamini–Hochberg。</p></li>
+</ul>
+<div class="note">
+<p>本系列是 KaTeX 的静态预渲染 HTML：页面只引 <code>katex.min.css</code>，不加载 KaTeX JS，打开即可读。</p>
+</div>
+<footer><p>纯静态 HTML · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../isl/index.html">An Introduction to Statistical Learning</a>、<a href="../eslmath/index.html">ESL 的数学</a>。</p></footer>
+</article>
+</main>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

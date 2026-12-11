@@ -24,6 +24,8 @@
 | `rlhf/` | 《The RLHF Book》—— Nathan Lambert 原书中文站内副本（英文正文 + 全图），21 篇 |
 | `esl/` | 《统计学习基础（ESL）》—— Hastie / Tibshirani / Friedman 原书副本，22 篇 |
 | `eslmath/` | 《ESL 的数学》—— 原书公式逐条推导，18 篇 |
+| `isl/` | 《An Introduction to Statistical Learning》—— ISLP 原书副本（英文正文 + 全图），15 篇 |
+| `islmath/` | 《ISLP 的数学》—— 原书公式逐条推导，14 篇 |
 | `llms.txt` | 给 LLM 用的站点索引：每个系列一节，列出全部章节的标题与绝对链接 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 

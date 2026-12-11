@@ -28,6 +28,8 @@ rlhfmath/           《RLHF 的数学》系列（index.html + 章节 + series.js
 rlhf/               《The RLHF Book》站内副本（index.html + 章节 + series.js）
 esl/                《统计学习基础》（ESL 原书）站内副本（index.html + 章节 + series.js）
 eslmath/            《ESL 的数学》系列（index.html + 章节 + series.js）
+isl/                《An Introduction to Statistical Learning》站内副本
+islmath/            《ISLP 的数学》系列
 assets/
   css/site.css      站点首页 / 404 的样式
   css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，

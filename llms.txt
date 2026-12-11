@@ -22,6 +22,8 @@
 - [The RLHF Book](https://dilfish.github.io/rlhf/)：Nathan Lambert《The RLHF Book》（MEAP V02）中文站内副本：英文正文与全图保留，章名给中文译名；涵盖 SFT、奖励模型、PPO / GRPO / GSPO、DPO、推理模型、偏好数据、合成数据、工具使用、正则化、过度优化与评估。21 篇。
 - [统计学习基础（ESL）](https://dilfish.github.io/esl/)：Hastie / Tibshirani / Friedman《The Elements of Statistical Learning》(2nd ed.) 站内副本：从最小二乘、线性分类一路到树、提升、神经网络、SVM、无监督与高维问题。22 篇。
 - [ESL 的数学](https://dilfish.github.io/eslmath/)：《统计学习基础》的数学伴读：17 章约 880 个编号公式逐条推导，每式给出基础知识、中间步骤与几何 / 概率解释，编号与原书一致。18 篇。
+- [An Introduction to Statistical Learning](https://dilfish.github.io/isl/)：James / Witten / Hastie / Tibshirani / Taylor《ISLP》(2023) 站内副本：英文原文与全部插图保留，从统计学习、线性回归、分类、重采样、正则化到树、SVM、深度学习、生存分析、无监督与多重检验。15 篇。
+- [ISLP 的数学](https://dilfish.github.io/islmath/)：《An Introduction to Statistical Learning》的数学伴读：14 篇覆盖线性代数与概率基础，到偏差–方差、正则化、树与 SVM 的逐条推导，公式编号与原书一致。
 
 ## 章节
 
@@ -324,6 +326,45 @@
 - [第 16 章 · 集成学习](https://dilfish.github.io/eslmath/m16.html)
 - [第 17 章 · 无向图模型](https://dilfish.github.io/eslmath/m17.html)
 - [第 18 章 · 高维问题 p ≫ N](https://dilfish.github.io/eslmath/m18.html)
+
+### An Introduction to Statistical Learning
+
+系列目录：<https://dilfish.github.io/isl/> · 原书 PDF 转 HTML，英文正文与全部插图
+
+- [前言](https://dilfish.github.io/isl/01-preface.html)
+- [第 1 章 · Introduction](https://dilfish.github.io/isl/02-introduction.html)
+- [第 2 章 · Statistical Learning](https://dilfish.github.io/isl/03-statistical-learning.html)
+- [第 3 章 · Linear Regression](https://dilfish.github.io/isl/04-linear-regression.html)
+- [第 4 章 · Classification](https://dilfish.github.io/isl/05-classification.html)
+- [第 5 章 · Resampling Methods](https://dilfish.github.io/isl/06-resampling-methods.html)
+- [第 6 章 · Linear Model Selection and Regularization](https://dilfish.github.io/isl/07-linear-model-selection-and-regularization.html)
+- [第 7 章 · Moving Beyond Linearity](https://dilfish.github.io/isl/08-moving-beyond-linearity.html)
+- [第 8 章 · Tree-Based Methods](https://dilfish.github.io/isl/09-tree-based-methods.html)
+- [第 9 章 · Support Vector Machines](https://dilfish.github.io/isl/10-support-vector-machines.html)
+- [第 10 章 · Deep Learning](https://dilfish.github.io/isl/11-deep-learning.html)
+- [第 11 章 · Survival Analysis and Censored Data](https://dilfish.github.io/isl/12-survival-analysis-and-censored-data.html)
+- [第 12 章 · Unsupervised Learning](https://dilfish.github.io/isl/13-unsupervised-learning.html)
+- [第 13 章 · Multiple Testing](https://dilfish.github.io/isl/14-multiple-testing.html)
+- [索引](https://dilfish.github.io/isl/15-index.html)
+
+### ISLP 的数学
+
+系列目录：<https://dilfish.github.io/islmath/> · 每个原书公式标了编号，先给基础知识再给推导
+
+- [数学基础](https://dilfish.github.io/islmath/00-prerequisites.html)
+- [第 1 章 · 导论](https://dilfish.github.io/islmath/01-introduction.html)
+- [第 2 章 · 统计学习概览](https://dilfish.github.io/islmath/02-statistical-learning.html)
+- [第 3 章 · 线性回归](https://dilfish.github.io/islmath/03-linear-regression.html)
+- [第 4 章 · 分类](https://dilfish.github.io/islmath/04-classification.html)
+- [第 5 章 · 重采样方法](https://dilfish.github.io/islmath/05-resampling-methods.html)
+- [第 6 章 · 线性模型选择与正则化](https://dilfish.github.io/islmath/06-linear-model-selection-and-regularization.html)
+- [第 7 章 · 超越线性模型](https://dilfish.github.io/islmath/07-moving-beyond-linearity.html)
+- [第 8 章 · 基于树的方法](https://dilfish.github.io/islmath/08-tree-based-methods.html)
+- [第 9 章 · 支持向量机](https://dilfish.github.io/islmath/09-support-vector-machines.html)
+- [第 10 章 · 深度学习](https://dilfish.github.io/islmath/10-deep-learning.html)
+- [第 11 章 · 生存分析与删失数据](https://dilfish.github.io/islmath/11-survival-analysis-and-censored-data.html)
+- [第 12 章 · 无监督学习](https://dilfish.github.io/islmath/12-unsupervised-learning.html)
+- [第 13 章 · 多重检验](https://dilfish.github.io/islmath/13-multiple-testing.html)
 
 ## 可选
 
