@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>大语言模型基础 · 目录 · Foundations of Large Language Models</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%BB%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index.html" data-series="fllm">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型基础</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>大语言模型基础</h1>
+<div class="plainbox">
+<p>Tong Xiao / Jingbo Zhu《Foundations of Large Language Models》（arXiv:2501.09223v4）的站内转换版：英文原文、公式、原书插图与表格，按章切页。</p>
+<p>原书是东北大学 NLP Lab 与 NiuTrans Research 的教材，六章覆盖预训练、生成式模型、提示、对齐、推理与推理模型。本站由作者公开的 LaTeX 源码重排，公式用 KaTeX 现算，图与表按原书编号裁自 PDF。</p>
+</div>
+<h2>许可</h2>
+<div class="note">
+<p>Copyright © 2021–2026 Tong Xiao and Jingbo Zhu，按
+<a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权：可复制、转格式与演绎，须署名并注明改动，<b>不得用于商业目的</b>。</p>
+<p>本站改动：重排为移动端 HTML；章节标题译为中文、正文保留英文原名；删去原书页码与索引；参考文献改为锚点。公式与图文内容未改动。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>先立骨架：</b>第 1 章讲自监督预训练与 BERT，是后面所有章节的地基。</li>
+<li><b>再看工程：</b>第 2 章把 decoder-only Transformer、规模化训练与长序列（KV cache、稀疏注意力、位置外推）串起来。</li>
+<li><b>然后是用法：</b>第 3 章提示、第 4 章对齐（SFT → RLHF → DPO）。</li>
+<li><b>最后是推理：</b>第 5 章 prefill/decode 与加速，第 6 章推理模型与推理时计算扩展。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">0</span><a href="00-front.html">版权、序与记号</a></div><p class="note">许可声明、前言与全书记号表。</p></li>
+<li><div class="row"><span class="n">1</span><a href="01-pre-training.html">预训练</a></div><p class="note">自监督预训练任务、BERT 作为例子，以及把预训练模型接到下游任务上的各种方法。</p></li>
+<li><div class="row"><span class="n">2</span><a href="02-generative-models.html">生成式模型</a></div><p class="note">decoder-only Transformer、规模化训练、长序列建模：缓存、稀疏化与位置外推。</p></li>
+<li><div class="row"><span class="n">3</span><a href="03-prompting.html">提示工程</a></div><p class="note">上下文学习、思维链、问题分解、自精炼、集成、RAG 与工具调用、软提示。</p></li>
+<li><div class="row"><span class="n">4</span><a href="04-alignment.html">对齐</a></div><p class="note">指令微调、RLHF、奖励模型、DPO、自动偏好数据与推理时对齐。</p></li>
+<li><div class="row"><span class="n">5</span><a href="05-inference.html">推理：解码与加速</a></div><p class="note">预填充与解码、解码算法、前缀缓存、批处理、并行化与推理时扩展。</p></li>
+<li><div class="row"><span class="n">6</span><a href="06-reasoning.html">推理模型</a></div><p class="note">推理的提示方法、推理时计算扩展、过程监督、策略内蒸馏与评估。</p></li>
+<li><div class="row"><span class="n">•</span><a href="07-bibliography.html">参考文献</a></div><p class="note">正文引用到的全部条目，按标签字母序。</p></li>
+</ul>
+<h2>说明</h2>
+<div class="note">
+<p>公式由浏览器用本地 KaTeX 渲染，编号（如 (2.3)）与原书一致，正文里点编号可跳到该式。</p>
+<p>图与表是原书页面的矢量裁切（3 倍分辨率），点图可放大；图内文字不可选中。</p>
+<p>原书页码未保留，「见第 12 页」这类指引无法对应，请用章节号与公式编号。</p>
+</div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：由作者公开的 LaTeX 源码重排为移动端 HTML，公式与插图内容未改动，图与表按原书编号裁自 PDF；章节标题译为中文并保留英文原名；删去原书页码与索引，参考文献改为锚点。非商业用途，未作删节。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

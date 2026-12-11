@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>BERT 的三个损失 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m02.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-2"><span class="num">2</span> BERT 的三个损失</h1>
+<p>本篇覆盖 (1.8)、(1.11)–(1.14)、(1.17)–(1.20)，共 9 条编号公式。它们分三组：<b>输出层</b> (1.8) 把隐藏状态变成逐位置的分布；<b>分解顺序</b> (1.11)–(1.14) 说明「同一个联合分布可以按任意顺序拆成条件概率」；<b>三个损失</b> (1.17)–(1.20) 把 MLM、NSP 和输入表示拼成 BERT。核心是 (1.18)：它只在被遮位置求和。</p>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-2">原文 §1.2.2–1.3</a></p>
+<hr>
+
+<h2 id="s-2-1"><span class="num">2.1</span> 输出层：(1.8) 是按行归一化</h2>
+<p>编码器给出 \((m+1)\times d\) 的 \(\mathbf{H}\)。在它上面加一层参数为 \(\mathbf{W}\) 的 softmax，就得到每个位置上的词表分布：</p>
+<div class="math" style="position:relative">
+\[
+\begin{bmatrix}
+\mathbf{p}^{\mathbf{W},\theta}_1\\
+\vdots\\
+\mathbf{p}^{\mathbf{W},\theta}_m
+\end{bmatrix}
+=\mathrm{Softmax}_{\mathbf{W}}\bigl(\mathrm{Encode}_{\theta}(\mathbf{x})\bigr)
+\]
+<span class="eqtag">(1.8)</span></div>
+<p><b>它是什么。</b>左边是 \(m\) 个 \(V\) 维分布摞成的矩阵（书里只列了第 1 到第 \(m\) 行，实际还有第 0 行 \(\mathbf{p}_0\)，对应 \([\mathrm{CLS}]\) 位置）。右边 \(\mathrm{Softmax}_{\mathbf{W}}(\cdot)\) 的定义是</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Softmax}_{\mathbf{W}}(\mathbf{H})=\mathrm{Softmax}(\mathbf{H}\mathbf{W})
+\]</div>
+<p>其中 \(\mathbf{W}\in\mathbb{R}^{d\times V}\)，\(\mathbf{H}\mathbf{W}\) 的形状是 \((m+1)\times V\)。</p>
+<p><b>怎么来的。</b>分三步看形状：</p>
+<ol class="steps">
+<li>\(\mathbf{H}\) 的第 \(i\) 行 \(\mathbf{h}_i\) 是位置 \(i\) 的 \(d\) 维向量；</li>
+<li>\(\mathbf{h}_i\mathbf{W}\) 是 \(V\) 维打分，即该位置的 logits；</li>
+<li>对<b>每一行</b>做 softmax：\((i,v)\) 元素为 \(\exp(\mathbf{h}_i\mathbf{w}_v)/\sum_{u}\exp(\mathbf{h}_i\mathbf{w}_u)\)，每行和为 1。</li>
+</ol>
+<p>矩阵乘法把「每个位置各自过一个线性层」写成了一次乘法，这就是 (1.8) 的全部内容。</p>
+<div class="warn"><span class="tag">易错</span><p>softmax 是<b>按行</b>（沿词表维）做的，不是按列。若误按列归一化，同一列（同一个词在不同位置）的和变成 1，物理意义全错。实现里 <code>softmax(dim=-1)</code>；如果 \(\mathbf{H}\) 存成 \(d\times(m+1)\)，就要 <code>dim=0</code>。</p></div>
+<p><b>能用来算什么。</b>这一层在预训练时与 \(\theta\) 一起训练，在应用时被丢掉，换成任务自己的头（m03 的 (1.21)）。它是 BERT 参数量的重要来源之一：\(d\times V\)，词表 3 万、宽度 768 时约 2300 万参数。</p>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-2">原文 §1.2.2</a></p>
+
+<hr>
+<h2 id="s-2-2"><span class="num">2.2</span> 一个具体的 MLM 目标：(1.11)</h2>
+<p>书里拿 7 个位置的一句话举例：</p>
+<div class="plainbox"><p><code>[CLS] The [MASK] bird catches the [MASK]</code></p></div>
+<p>原句是 <code>[CLS] The early bird catches the worm</code>，被遮的是 \(i_1=2\)（early）与 \(i_2=6\)（worm），所以 \(\mathcal{A}(\mathbf{x})=\{2,6\}\)。把 (1.9) 的求和展开成两项：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Loss}&=\log\Pr\bigl(x_2=\textit{early}\mid\bar{\mathbf{x}}\bigr)\\
+&\quad+\log\Pr\bigl(x_6=\textit{worm}\mid\bar{\mathbf{x}}\bigr)
+\end{aligned}
+\]
+<span class="eqtag">(1.11)</span></div>
+<p>其中 \(\bar{\mathbf{x}}\) 就是上面那句带两个 \([\mathrm{MASK}]\) 的序列，书里把它在条件里完整写了一遍（含两个 \(\underbrace{[\mathrm{MASK}]}_{\bar x_2}\)、\(\underbrace{[\mathrm{MASK}]}_{\bar x_6}\) 的标注）。</p>
+<p><b>它是什么。</b>这是 (1.9) 在具体样本上的取值：两个被遮位置各贡献一个对数概率，相加即为该句的「重构收益」。注意两项的<b>条件是同一个 \(\bar{\mathbf{x}}\)</b>，不是「先预测一个再预测另一个」。</p>
+<p><b>怎么来的。</b>直接代入：\(\mathcal{A}(\mathbf{x})=\{2,6\}\)，\(\sum_{i\in\mathcal{A}}\log\Pr_i(x_i\mid\bar{\mathbf{x}})\) 展开成 \(i=2\) 与 \(i=6\) 两项。没有别的步骤。</p>
+<p><b>能用来算什么。</b>它把「损失按 mask 位置累加」这件事说得最清楚：一句被遮两个词，损失就有两项；遮 10 个就有 10 项。工程上这解释了为什么 MLM 的 loss 量级与句长关系不大——<b>它只随遮住的数量增长</b>，而遮住的比例是固定的 15%。</p>
+<div class="warn"><span class="tag">易错</span><p>两项之间<b>不是条件独立</b>。写开来看，真实的联合是 \(\Pr(x_2,x_6\mid\bar{\mathbf{x}})\)，而 (1.11) 用的是 \(\Pr(x_2\mid\bar{\mathbf{x}})\cdot\Pr(x_6\mid\bar{\mathbf{x}})\) 的对数。二者只在给定 \(\bar{\mathbf{x}}\) 后 \(x_2\perp x_6\) 时相等。原书明确提醒过这一点：MLM 最大化的是「逐位置正确」，不是「联合似然」，这正是后来 XLNet/置换语言模型想修的地方。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-2-1">原文 §1.2.2.1</a></p>
+
+<hr>
+<h2 id="s-2-3"><span class="num">2.3</span> 三种分解顺序：(1.12)–(1.14)</h2>
+<p>取 5 个 token \(x_0x_1x_2x_3x_4\)（\(x_0\) 是起始符），先用标准从左到右的顺序写整句概率：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\Pr(\mathbf{x})&=\Pr(x_0)\cdot\Pr(x_1\mid x_0)\\
+&\quad\cdot\Pr(x_2\mid x_0,x_1)\\
+&\quad\cdot\Pr(x_3\mid x_0,x_1,x_2)\\
+&\quad\cdot\Pr(x_4\mid x_0,x_1,x_2,x_3)
+\end{aligned}
+\]
+<span class="eqtag">(1.12)</span></div>
+<p>再把「条件于 token」换成「条件于 embedding」：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\Pr(\mathbf{x})&=\Pr(x_0)\cdot\Pr(x_1\mid\mathbf{e}_0)\cdot\Pr(x_2\mid\mathbf{e}_0,\mathbf{e}_1)\\
+&\quad\cdot\Pr(x_3\mid\mathbf{e}_0,\mathbf{e}_1,\mathbf{e}_2)\\
+&\quad\cdot\Pr(x_4\mid\mathbf{e}_0,\mathbf{e}_1,\mathbf{e}_2,\mathbf{e}_3)
+\end{aligned}
+\]
+<span class="eqtag">(1.13)</span></div>
+<p>最后换一个预测顺序 \(x_0\to x_4\to x_2\to x_1\to x_3\)：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\Pr(\mathbf{x})&=\Pr(x_0)\cdot\Pr(x_4\mid\mathbf{e}_0)\cdot\Pr(x_2\mid\mathbf{e}_0,\mathbf{e}_4)\\
+&\quad\cdot\Pr(x_1\mid\mathbf{e}_0,\mathbf{e}_4,\mathbf{e}_2)\\
+&\quad\cdot\Pr(x_3\mid\mathbf{e}_0,\mathbf{e}_4,\mathbf{e}_2,\mathbf{e}_1)
+\end{aligned}
+\]
+<span class="eqtag">(1.14)</span></div>
+<p><b>它们是什么。</b>同一个 \(\Pr(\mathbf{x})\) 的三个恒等写法。(1.12) 是链式法则；(1.13) 只是把条件从 \(x_i\) 换成了它的 embedding \(\mathbf{e}_i\)；(1.14) 是<b>另一种求和顺序</b>，也就是置换语言模型（XLNet）的出发点。</p>
+<p><b>怎么来的。</b>链式法则是恒等式：</p>
+<div class="math" style="position:relative">
+\[
+\Pr(x_0,\dots,x_4)=\prod_{t=1}^{4}\Pr\bigl(x_{\pi_t}\mid x_{\pi_1},\dots,x_{\pi_{t-1}}\bigr)
+\]</div>
+<p>对<b>任意</b>排列 \(\pi\) 都成立。取 \(\pi=(0,1,2,3,4)\) 得 (1.12)，取 \(\pi=(0,4,2,1,3)\) 得 (1.14)。乘积里的因子个数与内容完全一样，只是次序被打乱——乘法可交换，所以值不变。</p>
+<p>从 (1.12) 到 (1.13)：\(\mathbf{e}_i\) 是 \(x_i\) 与位置 \(i\) 的确定性函数（token embedding + positional embedding）。条件于 \(\mathbf{e}_i\) 比条件于 \(x_i\) 更强——它额外带了位置信息，但位置本来就是确定的，所以两者在「给定这些 token」的意义上等价。书里这么做是为了对齐 Transformer 的实际输入：模型看到的是 \(\mathbf{e}_i\)，不是词。</p>
+<div class="key"><span class="tag">结果</span><p><b>预测顺序变了，联合分布不变。</b>变的只是「每个因子能用哪些上下文」：从左到右时，\(x_3\) 只能看左边；(1.14) 里 \(x_3\) 能看到 \(\mathbf{e}_0,\mathbf{e}_4,\mathbf{e}_2,\mathbf{e}_1\)，即左右都有。这就是「双向」的来源。代价是：想用「任意顺序」训练，就不能用因果掩码，得用别的机制（XLNet 用双流注意力）。</p></div>
+<p><b>能用来算什么。</b>这一组公式解释了 BERT 为什么可以「同时看两边」还不违反概率论：它没有改变联合分布，改变的只是<b>训练时让模型学哪些条件概率</b>。而严格的因果语言模型（m04 的 (2.1)）只学其中一个排列——自然顺序。</p>
+<div class="warn"><span class="tag">易错</span><p>(1.13) 的 \(\Pr(x_1\mid\mathbf{e}_0)\) 不是「给定 \(\mathbf{e}_0\) 预测 \(x_1\)」的新模型，它只是把 (1.12) 的记号改写。真正的差别在实现：Transformer 的注意力只能看到 \(\mathbf{e}\)，看不到未嵌入的 token。别把符号替换读成建模假设。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-2-2">原文 §1.2.2.2</a></p>
+
+<hr>
+<h2 id="s-2-4"><span class="num">2.4</span> 两个损失相加：(1.17)–(1.19)</h2>
+<p>BERT 的总损失是两项之和：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}_{\mathrm{BERT}}=\mathrm{Loss}_{\mathrm{mlm}}+\mathrm{Loss}_{\mathrm{nsp}}
+\]
+<span class="eqtag">(1.17)</span></div>
+<p>其中 MLM 是「只对被遮位置」的负对数似然：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}_{\mathrm{mlm}}=-\sum_{i\in\mathcal{A}(\mathbf{x})}\log\mathrm{Pr}_i(x_i\mid\bar{\mathbf{x}})
+\]
+<span class="eqtag">(1.18)</span></div>
+<p>NSP 是二分类交叉熵，用 \([\mathrm{CLS}]\) 位置的输出判断两句话是否相邻：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}_{\mathrm{nsp}}=-\log\Pr(c_{\mathrm{gold}}\mid\mathbf{h}_{\mathrm{cls}})
+\]
+<span class="eqtag">(1.19)</span></div>
+<p><b>它们是什么。</b>(1.18) 与 m01 的 (1.9) 是同一个目标的损失形式，只是这里是「对数据集求和之后」的单个样本项：\(\mathcal{A}(\mathbf{x})\) 是被遮位置集合，\(\mathrm{Pr}_i(x_i\mid\bar{\mathbf{x}})\) 是位置 \(i\) 对正确词的预测概率。(1.19) 里 \(c_{\mathrm{gold}}\in\{\mathrm{IsNext},\mathrm{NotNext}\}\)，\(\mathbf{h}_{\mathrm{cls}}\) 就是 \(\mathbf{h}_0\)——起始符那一行的输出，BERT 把它当作整句表示。</p>
+<p><b>怎么来的。</b>(1.18) 是 (1.10) 在单样本上的展开（去掉 \(\arg\min\)、去掉数据集求和）。逐步看：</p>
+<ol class="steps">
+<li>交叉熵 + one-hot = \(-\log p(\text{正确类})\)，即 m01 的 1.3 节结论；</li>
+<li>位置 \(i\) 的正确类是 \(x_i\)，其概率是 \(\mathrm{Pr}_i(x_i\mid\bar{\mathbf{x}})\)；</li>
+<li>求和限制在 \(\mathcal{A}(\mathbf{x})\) 上，未遮位置不贡献。</li>
+</ol>
+<p>(1.19) 同理：标签是二选一，one-hot 后只剩 \(-\log\Pr(c_{\mathrm{gold}}\mid\mathbf{h}_{\mathrm{cls}})\)。注意 \(\Pr(\cdot\mid\mathbf{h}_{\mathrm{cls}})\) 是「过一层 \(\mathbf{h}_{\mathrm{cls}}\mathbf{W}_{\mathrm{nsp}}\) 再 softmax」得到的二项分布。</p>
+<p><b>为什么加在一起。</b>两个任务共享编码器，梯度在 \(\theta\) 上相加。用一阶展开看：总梯度 \(\nabla_\theta=\nabla_\theta L_{\mathrm{mlm}}+\nabla_\theta L_{\mathrm{nsp}}\)，编码器同时被两个信号推动。这和 m06 的数据并行「梯度取平均」是同一代数结构，只是这里是两个不同损失。</p>
+<div class="key"><span class="tag">结果</span><p>两项的<b>量级不同</b>：(1.18) 一句通常有 3–10 项，(1.19) 恒为 1 项。若直接相加，NSP 的权重相对很小；实现里常对各自按 batch 取平均再加，或直接扔掉 NSP（后续工作发现它收益有限）。书里给的是「直接相加」的原始定义。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(1.17) 里没有系数。(1.17) 之后的 BERT 变体常用加权和 \(\lambda L_{\mathrm{mlm}}+(1-\lambda)L_{\mathrm{nsp}}\)，那是工程选择，不在原式里。把 (1.17) 抄成带 \(\lambda\) 的式子再声称「书里这么写」，是最常见的一类误引。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-3-1">原文 §1.3.1</a></p>
+
+<hr>
+<h2 id="s-2-5"><span class="num">2.5</span> 输入表示：(1.20)</h2>
+<p>BERT 的每个输入位置是三个向量的和：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{e}=\mathbf{x}+\mathbf{e}_{\mathrm{pos}}+\mathbf{e}_{\mathrm{seg}}
+\]
+<span class="eqtag">(1.20)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}\) 是 token embedding（词表里查出来的向量），\(\mathbf{e}_{\mathrm{pos}}\) 是位置 embedding，\(\mathbf{e}_{\mathrm{seg}}\) 是段 embedding（标出这个 token 属于 \(\mathrm{Sent}_A\) 还是 \(\mathrm{Sent}_B\)）。三者都是 \(d_e\) 维，逐元素相加，结果是 \(d_e\) 维。</p>
+<p><b>怎么来的。</b>没有推导，是设计选择。但要把「为什么是加」说清：</p>
+<ul>
+<li><b>维度必须一致。</b>加法要求三个向量同维；书里用 \(d_e\) 表示这个共同宽度，多数实现里 \(d_e=d\)。若 \(d_e\ne d\)，中间要再加一个投影。</li>
+<li><b>加 vs 拼。</b>拼接会得到 \(3d_e\) 维，第一层矩阵要跟着变大 \(3\) 倍；相加保持 \(d_e\)，参数最少，且在 \(d_e\) 足够大时三种信息可以各占若干方向、互不干扰（这是「分布式表示」的直觉，不是严格定理）。</li>
+<li><b>位置信息是加进去的。</b>这一点在 m10 会被彻底改写：RoPE 不加上位置向量，而是旋转每对维度。</li>
+</ul>
+<p><b>能用来算什么。</b>三个 embedding 表的大小分别是 \(V\times d_e\)、\(m_{\max}\times d_e\)、\(2\times d_e\)。位置表只到最大长度 \(m_{\max}\)，所以 BERT 不能直接处理更长的序列——这正是 m09、m10 要解决的问题。</p>
+<div class="warn"><span class="tag">易错</span><p>(1.20) 的 \(\mathbf{x}\) 在这里是<b>向量</b>（token embedding），不是 m01 (1.1) 里那个 token 序列 \(\mathbf{x}\)。同一个字母两种用法，看书时靠上下文区分：出现 \(+\mathbf{e}_{\mathrm{pos}}\) 就一定是向量。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-3-1-2">原文 §1.3.1.2</a></p>
+
+<hr>
+<h2 id="s-2-6"><span class="num">2.6</span> 三个损失的账</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>项</th><th>作用对象</th><th class="num">每句项数</th></tr></thead>
+<tbody>
+<tr><td>(1.18) MLM</td><td>被遮位置</td><td class="num">≈ 15% × token 数</td></tr>
+<tr><td>(1.19) NSP</td><td>\([\mathrm{CLS}]\) 一行</td><td class="num">1</td></tr>
+<tr><td>(1.17) 合计</td><td>编码器 \(\theta\) + 两个头</td><td class="num">两者相加</td></tr>
+</tbody></table></div>
+<p>下一篇处理「预训练完之后怎么用」：把 (1.8) 的 softmax 层换成任务头，得到 (1.21)–(1.22)；再讲序列标注与 span 抽取的损失 (1.23)–(1.24)，以及把二维 argmax 拆成两步的 (1.25)。</p>
+<div class="further"><span class="tag">延伸</span><p>掩码比例 80/10/10 的实验依据在原文 §1.3.1.1；「MLM 不等于联合似然」的讨论见 <a href="../bllmmath/index.html">bllmmath</a> 的损失章；m05 会把 (1.18) 与自回归损失并排比较。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

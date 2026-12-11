@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>解码：beam / 采样 / 投机 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m15.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-15"><span class="num">15</span> 解码：beam / 采样 / 投机</h1>
+<p>本篇覆盖 (5.1)–(5.33)，共 33 条编号公式，对应原书第 5 章前半。三块：<b>怎么算概率</b>（(5.1)–(5.13)：序列概率、KV cache、prefill/decode 两阶段）、<b>怎么搜</b>（(5.14)–(5.22)：搜索树、贪心、beam）、<b>怎么采</b>（(5.23)–(5.33)：top-\(k\)、top-\(p\)、温度、惩罚、投机解码）。</p>
+<p>核心只有一句话：推理要解 \(\hat{\mathbf{y}}=\arg\max_{\mathbf{y}}\Pr(\mathbf{y}\mid\mathbf{x})\)，但精确解不可能，所有算法都是「怎么近似这个 argmax」。</p>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1">原文 §5.1</a></p>
+<hr>
+
+<h2 id="s-15-1"><span class="num">15.1</span> 序列概率与 KV cache：(5.1)–(5.9)</h2>
+<p>推理问题的标准形式：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}=\arg\max_{\mathbf{y}}\Pr(\mathbf{y}\mid\mathbf{x})
+\]
+<span class="eqtag">(5.1)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}=x_0\cdots x_m\) 是输入（\(x_0\) 是起始符），\(\mathbf{y}=y_1\cdots y_n\) 是输出，\(\hat{\mathbf{y}}\) 是概率最大的输出。</p>
+<p><b>为什么难。</b>两件事都难：对任意 \(\mathbf{y}\) 算 \(\Pr(\mathbf{y}\mid\mathbf{x})\) 需要一次前向；在所有可能的 \(\mathbf{y}\) 上取 argmax 是组合爆炸。所以第 5 章分成「模型计算」与「搜索」两个子问题。</p>
+<p>decoder-only 模型不直接建模条件概率，而是用两个联合概率相减：</p>
+<div class="math" style="position:relative">
+\[
+\log\Pr(\mathbf{y}\mid\mathbf{x})=\log\Pr([\mathbf{x},\mathbf{y}])-\log\Pr(\mathbf{x})
+\]
+<span class="eqtag">(5.2)</span></div>
+<p><b>它是什么。</b>\([\mathbf{x},\mathbf{y}]\) 是拼接序列。右边第一项是整条序列的联合对数概率，第二项是输入本身的。</p>
+<p><b>怎么来的。</b>条件概率定义：\(\Pr(\mathbf{y}\mid\mathbf{x})=\frac{\Pr([\mathbf{x},\mathbf{y}])}{\Pr(\mathbf{x})}\)，取 log。</p>
+<p>输入序列的联合概率按链式法则展开：</p>
+<div class="math" style="position:relative">
+\[
+\log\Pr(\mathbf{x})=\sum_{j=1}^{m}\log\Pr(x_j\mid\mathbf{x}_{\lt j})
+\]
+<span class="eqtag">(5.3)</span></div>
+<p><b>它是什么。</b>求和从 \(j=1\) 开始，因为 \(\log\Pr(x_0)=0\)（\(x_0\) 是固定起始符，概率 1）。</p>
+<p><b>能用来算什么。</b>这是「给输入打分」的公式：perplexity、数据筛选、序列似然排序都用它。注意它与生成本身无关，只是同一套前向的副产品。</p>
+<p>实际实现直接用输出侧的条件概率，不必真的算 \(\log\Pr(\mathbf{x})\)：</p>
+<div class="math" style="position:relative">
+\[
+\log\Pr(\mathbf{y}\mid\mathbf{x})=\sum_{i=1}^{n}\log\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\]
+<span class="eqtag">(5.4)</span></div>
+<p><b>它是什么。</b>与 m12 的 (4.2) 同形。\(\mathbf{x}\) 与 \(\mathbf{y}_{\lt i}\) 一起构成预测 \(y_i\) 的上下文。</p>
+<p><b>与 (5.2) 的关系。</b>把 \([\mathbf{x},\mathbf{y}]\) 的联合概率按 (5.3)(5.4) 展开再相减，输入部分 \((1..m)\) 正好抵消，只剩输出部分。所以 (5.2) 与 (5.4) 等价；实现用 (5.4) 更省。</p>
+<p>每个位置的概率由一个 softmax 给出：</p>
+<div class="math" style="position:relative">
+\[
+\Pr(\cdot\mid\mathbf{x},\mathbf{y}_{\lt i})=\mathrm{Softmax}(\mathbf{H}\mathbf{W}^{o})_{m+i}
+\]
+<span class="eqtag">(5.5)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}=\mathrm{Dec}([\mathbf{x},\mathbf{y}_{\lt i}])
+\]
+<span class="eqtag">(5.6)</span></div>
+<p><b>它是什么。</b>\(\mathbf{H}\) 是 \(i'\times d\) 的隐状态矩阵，\(i'=m+i\)；\(\mathbf{W}^o\in\mathbb{R}^{d\times|V|}\)；下标 \(m+i\) 表示只取最后一行做 softmax。\(\mathrm{Dec}\) 是整叠 Transformer 层。</p>
+<p><b>为什么只取最后一行。</b>预测 \(y_i\) 只需要位置 \(m+i\) 的表示（它能看到全部前缀）。前面的行在生成时用不到，但在训练时要全算。</p>
+<p>单头注意力：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_{i'},\mathbf{K},\mathbf{V})=\mathrm{Softmax}\Bigl(\frac{\mathbf{q}_{i'}\mathbf{K}^{\top}}{\sqrt{d}}\Bigr)\mathbf{V}
+\]
+<span class="eqtag">(5.7)</span></div>
+<p><b>它是什么。</b>\(\mathbf{q}_{i'}\in\mathbb{R}^{d}\) 是当前位置的 query，\(\mathbf{K},\mathbf{V}\in\mathbb{R}^{i'\times d}\) 是到位置 \(i'\) 为止的 key/value 堆叠。</p>
+<p><b>成本。</b>每次算 \(\mathbf{q}_{i'}\mathbf{K}^\top\) 要 \(i'\) 次向量内积，再乘 \(\mathbf{V}\) 又 \(i'\) 次。生成长度为 <code>len</code> 的序列，总复杂度 \(O(L\cdot d\cdot \mathrm{len}^2)\)——这就是长上下文慢的根源。</p>
+<p>但 \(\mathbf{K},\mathbf{V}\) 一旦算出就<b>反复使用</b>，不需要重算。于是把它们存起来：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{K}=\mathrm{Append}(\mathbf{K},\mathbf{k}_{i'})
+\]
+<span class="eqtag">(5.8)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathbf{V}=\mathrm{Append}(\mathbf{V},\mathbf{v}_{i'})
+\]
+<span class="eqtag">(5.9)</span></div>
+<p><b>它是什么。</b>每来一个新位置，就把它的 \(\mathbf{k},\mathbf{v}\) 追加到矩阵末尾。这就是 <b>KV cache</b>。</p>
+<p><b>能用来算什么。</b>有了 cache，每步只需算当前 token 的 \(q,k,v\)，再与整个 cache 做注意力。计算从「每步重算全部前缀」降到「每步一次增量」，这是所有推理引擎的基本盘。</p>
+<div class="warn"><span class="tag">易错</span><p>(5.7) 的 \(\sqrt{d}\) 是按<b>头</b>的维度缩放的；多头时 \(d\) 是每头维度，不是模型宽度。另外 (5.8)(5.9) 追加的是「已经做过线性投影的」\(\mathbf{k},\mathbf{v}\)，不是 token 的 embedding。</p></div>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-1">原文 §5.1.1</a></p>
+
+<hr>
+<h2 id="s-15-2"><span class="num">15.2</span> prefill 与 decode：(5.10)–(5.13)</h2>
+<p>按 KV cache 的生成方式，推理天然分成两段。第一段把输入整条跑一遍，填好 cache：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{cache}=\mathrm{Dec}_{\mathrm{kv}}(\mathbf{x})
+\]
+<span class="eqtag">(5.10)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Dec}_{\mathrm{kv}}\) 与 (5.6) 的 \(\mathrm{Dec}\) 是同一个网络，但返回的是每层的 KV，而不是输出表示。这叫 <b>prefilling</b>。</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{cache}=\{\mathrm{cache}^{1},\cdots,\mathrm{cache}^{L}\}
+\]
+<span class="eqtag">(5.11)</span></div>
+<p><b>它是什么。</b>每层各有一份 KV，\(L\) 是层数。所以 KV cache 的大小是 \(2\cdot L\cdot n_{\mathrm{kv}}\cdot d_{\mathrm{head}}\cdot\text{token 数}\)（乘 2 是 K 与 V 各一份，\(n_{\mathrm{kv}}\) 是共享后的头数）。</p>
+<p>第二段基于 cache 继续生成：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}=\arg\max_{\mathbf{y}}\Pr(\mathbf{y}\mid\mathrm{cache})
+\]
+<span class="eqtag">(5.12)</span></div>
+<p><b>它是什么。</b>条件从 \(\mathbf{x}\) 换成了 \(\mathrm{cache}\)，强调生成只依赖缓存。这叫 <b>decoding</b>。</p>
+<p>prefill 可以一次算完整条 \(\mathbf{x}\)，因为不需要因果之外的并行限制。它的注意力写成矩阵形式，并加掩码：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{Q},\mathbf{K},\mathbf{V})=\mathrm{Softmax}\Bigl(\frac{\mathbf{Q}\mathbf{K}^{\top}}{\sqrt{d}}+\mathbf{Mask}\Bigr)\mathbf{V}
+\]
+<span class="eqtag">(5.13)</span></div>
+<p><b>它是什么。</b>\(\mathbf{Q},\mathbf{K},\mathbf{V}\in\mathbb{R}^{(m+1)\times d}\)，一次算完所有位置。\(\mathbf{Mask}_{i,j}=-\infty\)（当 \(i&lt;j\)）保证位置 \(i\) 看不到未来。</p>
+<p><b>为什么加 \(-\infty\) 而不是乘 0。</b>softmax 之前遮住未来位置，只有加 \(-\infty\)（或一个极大负数）才能让 \(e^{-\infty}=0\)。如果先算 softmax 再乘 0，分母里已经包含了未来项的份额，归一化就错了。这是实现里最常见的一个错。</p>
+<p><b>prefill vs decode。</b>prefill 是<b>算力受限</b>（大矩阵乘，GPU 打满）；decode 是<b>显存带宽受限</b>（每步只有一个 token 的矩阵向量乘，大部分时间在搬 KV cache）。这个区别是所有调度策略（continuous batching、chunked prefill、prefill/decode 分离）的出发点。</p>
+<div class="key"><span class="tag">结果</span><p>(5.1)–(5.4) 是「要算什么」，(5.5)–(5.9) 是「怎么算得快」，(5.10)–(5.13) 是「怎么分段算」。四块的连接点是 KV cache：它把 \(O(\mathrm{len}^2)\) 的重复计算变成了 \(O(\mathrm{len})\) 的增量。</p></div>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-2">原文 §5.1.2</a></p>
+
+<hr>
+<h2 id="s-15-3"><span class="num">15.3</span> 搜索空间：(5.14)–(5.17)</h2>
+<p>把 argmax 的定义域写明确：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}=\arg\max_{\mathbf{y}\in\mathcal{Y}}\Pr(\mathbf{y}\mid\mathbf{x})
+\]
+<span class="eqtag">(5.14)</span></div>
+<p><b>它是什么。</b>\(\mathcal{Y}\) 是所有可能输出序列的集合。穷举它是精确解，但不可行。</p>
+<p>搜索空间按层组织。第 \(i\) 层是长度为 \(i\) 的所有前缀：</p>
+<div class="math" style="position:relative">
+\[
+Y_i=Y_{i-1}\times V
+\]
+<span class="eqtag">(5.15)</span></div>
+<p><b>它是什么。</b>笛卡尔积：每个前缀接上词表里的每个 token。\(|Y_i|=|V|^i\)，指数增长。</p>
+<p>完整序列是各层里「已经结束」的那些：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{Y}=\Psi(Y_1)\bigcup\Psi(Y_2)\bigcup\cdots\bigcup\Psi(Y_{n_{\mathrm{max}}})
+\]
+<span class="eqtag">(5.16)</span></div>
+<p><b>它是什么。</b>\(\Psi(Y_i)\) 是 \(Y_i\) 里以 EOS 结尾的完整序列；\(n_{\mathrm{max}}\) 是最大长度。已经结束的序列不再扩展。</p>
+<p>实际算法都剪枝：</p>
+<div class="math" style="position:relative">
+\[
+Y_i=\mathrm{Prune}(Y_{i-1}\times V)
+\]
+<span class="eqtag">(5.17)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Prune}\) 丢掉「不太可能有好结果」的候选。目标是 \(|Y_i|\ll|Y_{i-1}|\cdot|V|\)，把指数增长压成常数。</p>
+<p><b>所有解码算法的差别就在 \(\mathrm{Prune}\)。</b>贪心保留 1 个；beam 保留 \(K\) 个；top-\(k\) 保留概率最高的 \(k\) 个 token；top-\(p\) 保留累积概率到 \(p\) 的最小集合。</p>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-3">原文 §5.1.3</a></p>
+
+<hr>
+<h2 id="s-15-4"><span class="num">15.4</span> 贪心与 beam：(5.18)–(5.22)</h2>
+<p>序列的 log 概率可以增量累加：</p>
+<div class="math" style="position:relative">
+\[
+\log\Pr(\mathbf{y}\mid\mathbf{x})=\underbrace{\log\Pr(\mathbf{y}_{\lt i}\mid\mathbf{x})}_{\text{父节点已算}}+\underbrace{\log\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})}_{\text{当前节点新算}}
+\]
+<span class="eqtag">(5.18)</span></div>
+<p><b>它是什么。</b>从根到父节点的路径分数，加上这一步的分。这样每层只需算一次新 token 的 log 概率。</p>
+<p>贪心解码在每一步取最大的那个 token：</p>
+<div class="math" style="position:relative">
+\[
+y_i^{\mathrm{top}1}=\arg\max_{y_i\in V}\log\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\]
+<span class="eqtag">(5.19)</span></div>
+<p><b>怎么来的。</b>由 (5.18)，父节点分数与 \(y_i\) 无关，可以从 argmax 里拿掉：</p>
+<div class="math" style="position:relative">
+\[
+\arg\max_{y_i\in V}\bigl[\underbrace{\log\Pr(\mathbf{y}_{\lt i}\mid\mathbf{x})}_{\text{与 }y_i\text{ 无关}}+\log\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})\bigr]=\arg\max_{y_i\in V}\log\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\]
+</div>
+<p><b>因此</b>当前最优序列是</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{y}^{\mathrm{top}1}=y_1\cdots y_{i-1}y_i^{\mathrm{top}1}
+\]
+<span class="eqtag">(5.20)</span></div>
+<div class="math" style="position:relative">
+\[
+Y_i=\{\mathbf{y}^{\mathrm{top}1}\}
+\]
+<span class="eqtag">(5.21)</span></div>
+<p><b>它是什么。</b>贪心每层只留一个候选，所以 \(Y_i\) 永远只有一个元素。<b>代价</b>：早期一步选错，后面无法回头——它是「局部最优」，不是全局最优。</p>
+<p>beam search 保留 \(K\) 个：</p>
+<div class="math" style="position:relative">
+\[
+Y_i=\{\mathbf{y}^{\mathrm{top}1},\cdots,\mathbf{y}^{\mathrm{top}K}\}=\mathop{\mathrm{argTopK}}_{\mathbf{y}\in Y_{i-1}\times V}\log\Pr(\mathbf{y}\mid\mathbf{x})
+\]
+<span class="eqtag">(5.22)</span></div>
+<p><b>它是什么。</b>把 \(K\) 个父节点各自扩展成 \(|V|\) 个孩子，共 \(K|V|\) 个候选，取整条序列 log 概率最高的 \(K\) 个。</p>
+<p><b>怎么算得快。</b>每个候选的分数 = 父节点分数 + 新 token 的 log 概率。所以不用重新跑整条序列，只要对 \(K|V|\) 个「父 + 新 token」排序。这就是 (5.18) 的直接应用。</p>
+<p><b>什么时候停。</b>直到攒够一定数量的完整序列，或达到最大长度。注意 beam 的分数会随长度变负（log 概率 ≤ 0），所以不同长度之间的比较需要长度惩罚（见 15.6）。</p>
+<div class="warn"><span class="tag">易错</span><p>(5.22) 的 \(\mathrm{argTopK}\) 是在 \(Y_{i-1}\times V\) 上取，不是在 \(V\) 上取；每个父节点的候选要各自加分。<b>另一个坑</b>：贪心是 beam 在 \(K=1\) 时的特例，但 (5.19) 的化简只在 \(K=1\) 时成立；\(K&gt;1\) 时不能把父节点分数丢掉，否则会变成「每层按局部概率排序」，与 beam 不同。</p></div>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-3">原文 §5.1.3.1–5.1.3.2</a></p>
+
+<hr>
+<h2 id="s-15-5"><span class="num">15.5</span> 采样：top-\(k\)、top-\(p\)、温度 (5.23)–(5.29)</h2>
+<p>贪心与 beam 都是确定性的。要多样性就采样。top-\(k\) 先把候选池缩到前 \(k\) 个：</p>
+<div class="math" style="position:relative">
+\[
+\overline{V}_i=\{y_i^{\mathrm{top}1},\cdots,y_i^{\mathrm{top}k}\}
+\]
+<span class="eqtag">(5.23)</span></div>
+<p>然后<b>在池内重新归一化</b>：</p>
+<div class="math" style="position:relative">
+\[
+\overline{\Pr}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})=\frac{\Pr(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})}{\sum_{y_j\in\overline{V}_i}\Pr(y_j\mid\mathbf{x},\mathbf{y}_{\lt i})}
+\]
+<span class="eqtag">(5.24)</span></div>
+<p><b>它是什么。</b>分母只跑池内的 token，所以池内概率之和变成 1。被截掉的 token 概率<b>不是丢弃，而是重新分配</b>给池内。</p>
+<p>等价地，用 logits 写：</p>
+<div class="math" style="position:relative">
+\[
+\overline{\Pr}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})=\frac{\exp(u_{y_i})}{\sum_{y_j\in\overline{V}_i}\exp(u_{y_j})}
+\]
+<span class="eqtag">(5.25)</span></div>
+<p><b>它是什么。</b>\(u_{y_i}\) 是 logit。它与 (5.24) 相同，因为原来的 softmax 分子分母同乘一个常数（被截断部分的配分）后仍是 softmax，只是分母换了范围。</p>
+<p>从池里采一个：</p>
+<div class="math" style="position:relative">
+\[
+\bar{y}_i\sim\overline{\Pr}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\]
+<span class="eqtag">(5.26)</span></div>
+<div class="math" style="position:relative">
+\[
+Y_i=\{\bar{\mathbf{y}}\}
+\]
+<span class="eqtag">(5.27)</span></div>
+<p><b>它是什么。</b>采完只保留这一条序列（(5.27) 与贪心的 (5.21) 同形，区别是这里选的是采样结果）。</p>
+<p>top-\(p\)（nucleus）不用固定的 \(k\)，而是取「累积概率达到 \(p\)」的最小集合：</p>
+<div class="math" style="position:relative">
+\[
+\overline{V}_i=\{y_i^{\mathrm{top}1},\cdots,y_i^{\mathrm{top}k_p}\}
+\]
+<span class="eqtag">(5.28)</span></div>
+<p><b>它是什么。</b>先把 token 按概率降序排，从第一个开始累加，直到累计 ≥ \(p\)，此时池大小为 \(k_p\)。\(p=1\) 就是全词表，\(p\to0\) 就退化成贪心。</p>
+<p>温度把 logits 先缩放再 softmax：</p>
+<div class="math" style="position:relative">
+\[
+\overline{\Pr}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})=\frac{\exp(u_{y_i}/\beta)}{\sum_{y_j\in\overline{V}_i}\exp(u_{y_j}/\beta)}
+\]
+<span class="eqtag">(5.29)</span></div>
+<p><b>它是什么。</b>\(\beta\) 越小分布越尖（趋向 argmax），\(\beta\) 越大越平（趋向均匀）。原书这里的 \(\beta\) 就是常说的温度 \(T\)；下面的第 6 章用 \(T\) 表示同一个量。</p>
+<p><b>怎么理解温度。</b>对 logits 整体除以 \(\beta\)，等价于把 log 概率乘 \(1/\beta\)。若原分布是 \(p\propto e^{u}\)，新分布是 \(p'\propto e^{u/\beta}=p^{1/\beta}\)，再归一化。所以 \(\beta&lt;1\) 是「把概率的差别放大」，\(\beta&gt;1\) 是「压平」。</p>
+<div class="key"><span class="tag">结果</span><p>top-\(k\) 与 top-\(p\) 只决定<b>候选池</b>，温度只决定<b>池内的形状</b>。两者正交：先用 top-\(p\) 截断，再在截断集合上用温度 softmax，是常见组合。三者的共同目的都是避免从长尾里采到无意义的 token。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(1) (5.24) 的归一化是在<b>截断集合</b>上重做，不是在原分布上直接采样再丢弃——两者结果不同。(2) 温度在 softmax <b>之前</b>作用在 logits 上；若在概率上做幂再归一化，数学上等价，但数值上容易溢出。(3) top-\(p\) 的 \(p\) 是<b>累积概率阈值</b>，不是「保留 \(p\) 比例的 token」。(4) 把 \(\beta\) 与 PPO 的 \(\beta\)、DPO 的 \(\beta\) 混为一谈是常见错误，它们没有关系。</p></div>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-3-3">原文 §5.1.3.3</a></p>
+
+<hr>
+<h2 id="s-15-6"><span class="num">15.6</span> 惩罚项与投机解码：(5.30)–(5.33)</h2>
+<p>解码目标可以加惩罚：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}=\arg\max_{\mathbf{y}\in\mathcal{Y}}\bigl[\log\Pr(\mathbf{y}\mid\mathbf{x})-\lambda\cdot\mathrm{Penalty}(\mathbf{x},\mathbf{y})\bigr]
+\]
+<span class="eqtag">(5.30)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Penalty}\) 可以是重复惩罚、长度惩罚、多样性惩罚、约束惩罚；\(\lambda\) 是权重。</p>
+<p><b>怎么来的。</b>这是带约束的 argmax 的拉格朗日形式：想在「满足约束」的前提下最大化似然，就把约束违反量当罚项减掉。</p>
+<h3>投机解码</h3>
+<p>大模型慢、小模型快。让小模型先猜 \(\tau\) 个 token，再用大模型一次验证：</p>
+<div class="math" style="position:relative">
+\[
+\hat{y}_{i+t}=\arg\max_{y_{i+t}}\mathrm{Pr}_q(y_{i+t}\mid\mathbf{x},\mathbf{y}_{\le i},\hat{y}_{i+1}\cdots\hat{y}_{i+t-1})
+\]
+<span class="eqtag">(5.31)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Pr}_q\) 是草稿模型（draft），\(\mathrm{Pr}_p\) 是验证模型（大模型）。这一步是普通的自回归生成，只是用的小模型。</p>
+<p>验证模型并行算出这 \(\tau\) 个位置的概率，然后逐个决定接不接受。接受规则：若 \(q(\hat y)\le p(\hat y)\)，接受；否则以 \(1-\frac{p(\hat y)}{q(\hat y)}\) 的概率拒绝。等价地「以 \(\min(1,p/q)\) 的概率接受」。最多连续接受多少个，定义为</p>
+<div class="math" style="position:relative">
+\[
+n_a=\min\Bigl\{t-1\ \Big|\ 1\le t\le\tau,\ r_t&gt;\frac{p(\hat{y}_{i+t})}{q(\hat{y}_{i+t})}\Bigr\}
+\]
+<span class="eqtag">(5.32)</span></div>
+<p><b>它是什么。</b>\(r_t\sim U(0,1)\) 是独立均匀随机数。从 \(t=1\) 开始找第一个「拒绝」的位置，接受数就是它前面有几个。若全部接受，取 \(n_a=\tau\)。</p>
+<p><b>为什么这个规则保证分布不变。</b>这是拒绝采样：草稿分布 \(q\) 与目标分布 \(p\) 的比值决定接受概率。被接受的部分恰好按 \(p\) 分布；被拒绝的位置由验证模型重新采，补上剩余的质量。所以整体输出仍然服从 \(\mathrm{Pr}_p\)，不是近似。</p>
+<p>被拒绝后，用验证模型在该位置生成新 token：</p>
+<div class="math" style="position:relative">
+\[
+\bar{y}_{i+n_a+1}=\arg\max_{y_{i+n_a+1}}\mathrm{Pr}_p(y_{i+n_a+1}\mid\mathbf{x},\mathbf{y}_{\le i},\hat{y}_{i+1}\cdots\hat{y}_{i+n_a})
+\]
+<span class="eqtag">(5.33)</span></div>
+<p><b>它是什么。</b>保留已接受的 \(n_a\) 个猜测，再由大模型补一个。<b>注意</b>这是贪心版的写法（argmax）；采样版会从修正后的分布里采。</p>
+<p><b>期望接受多少。</b>设第 \(t\) 个猜测的接受概率为 \(\alpha_t=\min\bigl(1,\frac{p(\hat y_{i+t})}{q(\hat y_{i+t})}\bigr)\)，且各位置独立，则</p>
+<div class="math" style="position:relative">
+\[
+\mathbb{E}[n_a]=\sum_{t=1}^{\tau}\Pr(n_a\ge t)=\sum_{t=1}^{\tau}\prod_{k=1}^{t}\alpha_k
+\]
+</div>
+<p>若所有 \(\alpha_t=\alpha\) 相同，就是 \(\sum_{t=1}^{\tau}\alpha^t=\frac{\alpha(1-\alpha^{\tau})}{1-\alpha}\)。一次验证实际产出 \(\mathbb{E}[n_a]+1\) 个 token（最后一个来自验证模型）。所以加速比约是 \(\frac{\mathbb{E}[n_a]+1}{\text{验证一次的成本}}\)。草稿模型越准、越大，\(\alpha\) 越高，但草稿本身也越贵——这就是要调的那个平衡。</p>
+<div class="warn"><span class="tag">易错</span><p>(5.32) 里 \(n_a\) 是「接受数」，不是「拒绝位置」。若第一个猜测就被拒，\(n_a=0\)，此时 (5.33) 从 \(i+1\) 开始生成，等价于普通解码。另外 \(q&gt;p\) 才可能拒绝；\(q\le p\) 一定接受，不需要随机数。</p></div>
+<p><a class="src" href="../fllm/05-inference.html#sec-5-1-3-4">原文 §5.1.3.4–5.1.3.5</a></p>
+
+<hr>
+<h2 id="s-15-7"><span class="num">15.7</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(5.1)</td><td>推理 = 在序列空间上取 argmax</td></tr>
+<tr><td>(5.2)–(5.4)</td><td>条件概率 = 联合概率之差；逐 token 展开</td></tr>
+<tr><td>(5.5)–(5.6)</td><td>softmax 只取最后一行；H 是整条序列的表示</td></tr>
+<tr><td>(5.7)</td><td>单头注意力；\(O(\mathrm{len}^2)\)</td></tr>
+<tr><td>(5.8)–(5.9)</td><td>KV cache 追加</td></tr>
+<tr><td>(5.10)–(5.11)</td><td>prefill 填 cache；每层一份</td></tr>
+<tr><td>(5.12)</td><td>decode 基于 cache 继续生成</td></tr>
+<tr><td>(5.13)</td><td>prefill 的批量注意力，加 −∞ 掩码</td></tr>
+<tr><td>(5.14)</td><td>argmax 限定在搜索空间</td></tr>
+<tr><td>(5.15)–(5.16)</td><td>逐层扩展；完整序列的并集</td></tr>
+<tr><td>(5.17)</td><td>剪枝：所有解码算法的差别</td></tr>
+<tr><td>(5.18)</td><td>序列分数增量累加</td></tr>
+<tr><td>(5.19)–(5.21)</td><td>贪心：每层取一个</td></tr>
+<tr><td>(5.22)</td><td>beam：在 \(K|V|\) 个候选里取 top-\(K\)</td></tr>
+<tr><td>(5.23)–(5.27)</td><td>top-\(k\)：截断、重归一化、采样</td></tr>
+<tr><td>(5.28)</td><td>top-\(p\)：累积概率到 p 的最小集合</td></tr>
+<tr><td>(5.29)</td><td>温度：logits 缩放后再 softmax</td></tr>
+<tr><td>(5.30)</td><td>带惩罚项的解码目标</td></tr>
+<tr><td>(5.31)</td><td>草稿模型自回归猜 τ 个</td></tr>
+<tr><td>(5.32)</td><td>接受数 = 第一个拒绝之前的个数</td></tr>
+<tr><td>(5.33)</td><td>验证模型补一个新 token</td></tr>
+</tbody></table></div>
+<p>下一篇：推理时扩展 (5.34)–(5.37) 与第 6 章 (6.1)–(6.29)——思考路径、验证器、PRM、过程监督、GRPO、在线蒸馏。</p>
+<div class="further"><span class="tag">延伸</span><p>KV cache 的容量与分页见 <a href="../kvcache/index.html">KV cache 的数学</a>；prefill/decode 的 roofline 分析见 <a href="../kvcache/04-roofline.html">KV cache · roofline</a>；采样与温度的复习见 <a href="../math/index.html">推理服务的数学</a>。投机解码的原始推导见 Leviathan et al. (2023)。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

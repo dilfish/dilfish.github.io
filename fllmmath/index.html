@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>大语言模型的数学（FLLM） · 目录</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>大语言模型的数学</h1>
+<div class="plainbox">
+<p>这是 Tong Xiao / Jingbo Zhu《Foundations of Large Language Models》的<strong>数学伴读</strong>：把书里 313 条编号公式逐条讲清「它是什么、怎么来的、能用来算什么」，公式编号与原书完全一致。</p>
+<p>原书的正文（英文）在站内的 <a href="../fllm/index.html">《大语言模型基础》</a>。读法是一边看原文一边对照：原文给出结论和使用场景，这里补中间步骤与符号解释。这不是原书的译文，而是它的注解。</p>
+</div>
+<h2>许可与出处</h2>
+<div class="plainbox">
+<p><b>原书</b>：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>，arXiv:2501.09223v4（DOI <a href="https://doi.org/10.48550/arXiv.2501.09223">10.48550/arXiv.2501.09223</a>），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p>
+<p>本站为原书的数学注解，<b>非原书译文</b>；公式编号与原文一致（(4.82) 就是原书的 (4.82)），符号基本沿用原书，个别地方为了推导方便加了临时记号，都就地说明。</p>
+<p>本系列按同样的 CC BY-NC 4.0 使用：可转载、可演绎，须署名并注明改动，<b>不得用于商业目的</b>。本站不放广告、不做付费墙。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>一条公式三段。</b>每条编号公式都拆成「它是什么」（逐个符号解释）→「怎么来的」（完整中间步骤）→「能用来算什么」（工程用法或常见踩坑）。没有「显然」「易得」。</li>
+<li><b>先读 <a href="m00.html">第 P 篇</a>。</b>那里统一了全书符号：\(m\) 是序列长、\(d\) 是隐藏维、\(V\) 是词表；也会点明哪几处写法和 <a href="../rlhfmath/index.html">RLHF 的数学</a>、<a href="../kvcache/index.html">KV Cache 系统</a> 不一样。</li>
+<li><b>按需跳读。</b>页面之间只用编号和章节互相引用，不必从头读。三条推荐路径见 P 篇末尾。</li>
+<li><b>两边对照。</b>每篇开头写了「本篇覆盖哪几条公式」，正文里的「原文 §x.y」和「(N.M)」都可以直接点到 <code>../fllm/</code> 的对应位置。</li>
+</ol>
+<h2>十八篇</h2>
+<ul class="index">
+<li><div class="row"><span class="n">P</span><a href="m00.html">记号与阅读路径</a></div><p class="note">符号约定、三个容易混淆的维度、与其它系列的写法对照、三条阅读路径。</p></li>
+<li><div class="row"><span class="n">1</span><a href="m01.html">预训练的目标函数</a></div><p class="note">(1.1)–(1.7)、(1.9)–(1.10)、(1.15)–(1.16)：统一的序列模型、token 级交叉熵、argmin 与 argmax 的等价。</p></li>
+<li><div class="row"><span class="n">2</span><a href="m02.html">BERT 的三个损失</a></div><p class="note">(1.8)、(1.11)–(1.14)、(1.17)–(1.20)：行归一化的 softmax、同一联合分布的三种分解、NSP 与三路 embedding。</p></li>
+<li><div class="row"><span class="n">3</span><a href="m03.html">下游适配与结构化解码</a></div><p class="note">(1.21)–(1.25)：任务头、逐位置 CE，以及把二维 argmax 拆成两次一维 argmax 的条件。</p></li>
+<li><div class="row"><span class="n">4</span><a href="m04.html">语言模型与 Transformer 的代数</a></div><p class="note">(2.1)–(2.12)：链式法则、缩放点积注意力的方差论证、多头拼接的维度账。</p></li>
+<li><div class="row"><span class="n">5</span><a href="m05.html">三套训练目标</a></div><p class="note">(2.13)–(2.22)：预训练、只对回答算损失的微调、Bradley–Terry 奖励模型。</p></li>
+<li><div class="row"><span class="n">6</span><a href="m06.html">现代组件、分布式与缩放律</a></div><p class="note">(2.23)–(2.39)：LayerNorm 与 RMSNorm、SwiGLU、张量并行、Chinchilla 的最优分配。</p></li>
+<li><div class="row"><span class="n">7</span><a href="m07.html">注意力的重写：稀疏、线性</a></div><p class="note">(2.40)–(2.51)：把 softmax 拆成分子分母，线性注意力的递推状态。</p></li>
+<li><div class="row"><span class="n">8</span><a href="m08.html">记忆：压缩、FIFO、kNN</a></div><p class="note">(2.52)–(2.69)：递推均值的归纳证明、FIFO 与分层 K/V、kNN 插值与门控。</p></li>
+<li><div class="row"><span class="n">9</span><a href="m09.html">头共享与 ALiBi</a></div><p class="note">(2.70)–(2.83)：MHA / MQA / GQA 的省账、加性相对位置偏置与斜率安排。</p></li>
+<li><div class="row"><span class="n">10</span><a href="m10.html">RoPE 与 YaRN</a></div><p class="note">(2.84)–(2.104)：旋转矩阵与复数写法、内积只依赖相对位置的证明、YaRN 的 λ 推导。</p></li>
+<li><div class="row"><span class="n">11</span><a href="m11.html">提示：集成、软提示、压缩</a></div><p class="note">(3.1)–(3.27)：问题分解、在 log 概率上聚合的集成、软提示蒸馏与 prompt 压缩。</p></li>
+<li><div class="row"><span class="n">12</span><a href="m12.html">SFT 与弱到强</a></div><p class="note">(4.1)–(4.13)：为什么只对回答算损失、多轮拼接与掩码、PGR 的定义。</p></li>
+<li><div class="row"><span class="n">13</span><a href="m13.html">策略梯度与 PPO</a></div><p class="note">(4.14)–(4.56)：MDP 建模、策略梯度定理、优势函数、重要性采样与 PPO-clip。</p></li>
+<li><div class="row"><span class="n">14</span><a href="m14.html">Listwise、势函数整形与 DPO</a></div><p class="note">(4.57)–(4.86)：Plackett–Luce、奖励整形的策略不变性、DPO 的完整推导。</p></li>
+<li><div class="row"><span class="n">15</span><a href="m15.html">解码：beam / 采样 / 投机</a></div><p class="note">(5.1)–(5.33)：两阶段框架、beam 的剪枝、top-p 的重新归一化、投机解码的接受率。</p></li>
+<li><div class="row"><span class="n">16</span><a href="m16.html">推理时扩展、验证与学习推理</a></div><p class="note">(5.34)–(5.37)、(6.1)–(6.29)：自一致性、PRM 聚合、过程监督的望远镜求和、组内归一化。</p></li>
+<li><div class="row"><span class="n">17</span><a href="m17.html">评估指标</a></div><p class="note">(6.30)–(6.33)：Accuracy、Pass@k 的组合数推导、Cons@k 的偏差。</p></li>
+</ul>
+<h2>说明</h2>
+<div class="note">
+<p><b>公式</b>由浏览器用本地 KaTeX 渲染，离线可用。展示式上方的小标签是原书编号；点正文里的编号可跳到对应公式。</p>
+<p><b>交叉引用</b>：与 <a href="../rlhfmath/index.html">RLHF 的数学</a>、<a href="../kvcache/index.html">KV Cache 系统</a>、<a href="../bllmmath/index.html">大语言模型的数学（bllmmath）</a>、<a href="../barmmath/index.html">推理模型的数学</a> 重复的部分只给链接、不重复推导。</p>
+<p><b>勘误</b>：如果推不出书里的某一步，先查本篇的「易错」框——多数是下标、归一化范围或求和集合的差别。</p>
+</div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

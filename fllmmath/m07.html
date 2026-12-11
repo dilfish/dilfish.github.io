@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>注意力的重写：稀疏、线性 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m07.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-7"><span class="num">7</span> 注意力的重写：稀疏、线性</h1>
+<p>本篇覆盖 (2.40)–(2.51)，共 12 条编号公式。它们把 m04 的 (2.6) 拆成三种写法：<b>按行摊开</b> (2.40)–(2.42)；<b>按节点摊开</b> (2.43)–(2.44)，用于序列并行；<b>按结构改写</b> (2.45)–(2.51)，得到稀疏与线性注意力。核心是 (2.42)：把 softmax 写成「分子 / 分母」，这一步既让分布式求和可行，也让线性注意力的核技巧有地方下手。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-1">原文 §2.3.1–2.3.2</a></p>
+<hr>
+
+<h2 id="s-7-1"><span class="num">7.1</span> 按行摊开：(2.40)–(2.42)</h2>
+<p>固定一个位置 \(i\)，只看它这一行的输出：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K},\mathbf{V})
+=\sum_{j=0}^{m-1}\alpha_{i,j}\mathbf{v}_j
+\]
+<span class="eqtag">(2.40)</span></div>
+<p><b>它是什么。</b>\(\mathbf{q}_i\) 是第 \(i\) 个 query（\(d\) 维），\(\mathbf{K}=[\mathbf{k}_0;\dots;\mathbf{k}_{m-1}]\)、\(\mathbf{V}=[\mathbf{v}_0;\dots;\mathbf{v}_{m-1}]\) 是 \((m\times d)\) 的矩阵；输出是 \(\mathbf{v}_j\) 的加权平均。\(\alpha_{i,j}\) 是第 \(i\) 行第 \(j\) 个权重。</p>
+<p><b>怎么来的。</b>把 (2.6) 的矩阵乘法按行展开：\((\mathbf{Q}\mathbf{K}^\top)_{ij}=\mathbf{q}_i\cdot\mathbf{k}_j\)；softmax 按行做，得到 \(\alpha_{i,j}\)；再乘 \(\mathbf{V}\)，第 \(i\) 行就是 \(\sum_j\alpha_{i,j}\mathbf{v}_j\)。</p>
+<p>打分的定义是</p>
+<div class="math" style="position:relative">
+\[
+\beta_{i,j}=\frac{\mathbf{q}_i\cdot\mathbf{k}_j}{\sqrt{d}}+\mathrm{Mask}(i,j)
+\]
+<span class="eqtag">(2.41)</span></div>
+<p>\(\mathrm{Mask}(i,j)=0\)（\(j\le i\)）或 \(-\infty\)（\(j\gt i\)）。权重是这一行的 softmax：</p>
+<div class="math" style="position:relative">
+\[
+\alpha_{i,j}=\mathrm{Softmax}(\beta_{i,j})
+=\frac{\exp(\beta_{i,j})}{\sum_{j'}\exp(\beta_{i,j'})}
+\]
+<span class="eqtag">(2.42)</span></div>
+<p><b>关键的一步。</b>把 (2.42) 读成「一个分子除以一个和」。分子只依赖 \((i,j)\) 这一对，可以在拿到该对的瞬间算；分母要对<b>所有</b> \(j'\) 求和，是一行里唯一的全局量。后面所有分布式与线性化的技巧，都是围绕「怎么处理这个分母」展开的。</p>
+<div class="warn"><span class="tag">易错</span><p>分母里的 \(j'\) 遍历的是<b>整行</b>，包括被掩码的位置——它们贡献 \(\exp(-\infty)=0\)，所以求和范围等价于 \(j'\le i\)。若实现里先把上三角删掉（只保留 \(\le i\) 的列），结果相同；若先 softmax 再置零，分母就错了（m04 的易错框）。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-1">原文 §2.3.1</a></p>
+
+<hr>
+<h2 id="s-7-2"><span class="num">7.2</span> 按节点摊开：序列并行 (2.43)–(2.44)</h2>
+<p>长序列放不进一张卡，就把 \(\mathbf{K},\mathbf{V}\) 按<b>行</b>（序列维）切给多个节点。设 \(\mathbf{k}_j\) 落在节点 \(u\) 上，则 (2.42) 的分母可以拆成各节点的和：</p>
+<div class="math" style="position:relative">
+\[
+\alpha_{i,j}=\frac{\exp(\beta_{i,j})}{\sum_{u=1}^{n_u}D_u},
+\qquad
+D_u=\sum_{\mathbf{k}_{j'}\in\mathbf{K}^{[u]}}\exp(\beta_{i,j'})
+\]
+<span class="eqtag">(2.43)</span></div>
+<p><b>它是什么。</b>书里把分母逐节点展开、用 \(\underbrace{}\) 标出 node 1 … node \(n_u\)，上式是同一个东西的紧凑写法。\(D_u\) 是节点 \(u\) 上那些 key 的指数和。</p>
+<p><b>怎么来的。</b>求和的可结合性：把 \(\{0,\dots,m-1\}\) 划分成各节点负责的下标集合，\(\sum_{j'}=\sum_u\sum_{j'\in\text{node }u}\)。分子 \(\exp(\beta_{i,j})\) 留在本节点，分母需要一次跨节点求和。</p>
+<p>输出同理，按 value 所属节点分组：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K},\mathbf{V})
+=\sum_{u=1}^{n_u}\ \sum_{\mathbf{v}_{j'}\in\mathbf{V}^{[u]}}\alpha_{i,j'}\mathbf{v}_{j'}
+\]
+<span class="eqtag">(2.44)</span></div>
+<p><b>怎么来的。</b>把 (2.40) 的求和按同样的下标划分拆开，\(\alpha\) 已经在 (2.43) 里算好。每个节点各自做「加权求和」，再把结果相加。</p>
+<div class="key"><span class="tag">结果</span><p>(2.43) 与 (2.44) 都是<b>精确</b>等价，只用了「和的结合律」。实现上两步各需要一次 collective：分母用 all-reduce 求和，输出用 all-reduce（或 reduce-scatter）求和。序列并行的代价是每层两次跨卡规约，收益是 \(\mathbf{K},\mathbf{V}\) 与中间激活按卡分摊。</p></div>
+<div class="warn"><span class="tag">易错</span><p>分母是全局量，所以每张卡都必须拿到<b>完整</b>的 \(\sum D_u\) 才能算 \(\alpha\)；不能各卡用自己的 \(D_u\) 归一化。否则等于把注意力限制在本卡的片段上，模型行为完全变了。这类「局部归一化」是很多手写并行实现里最难发现的 bug。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-1">原文 §2.3.1</a></p>
+
+<hr>
+<h2 id="s-7-3"><span class="num">7.3</span> 矩阵形式与下三角：(2.45)–(2.47)</h2>
+<p>把整句一次写完：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{Q},\mathbf{K},\mathbf{V})
+=\alpha(\mathbf{Q},\mathbf{K})\mathbf{V}
+\]
+<span class="eqtag">(2.45)</span></div>
+<p>其中权重矩阵 \(\alpha(\mathbf{Q},\mathbf{K})\in\mathbb{R}^{m\times m}\) 是</p>
+<div class="math" style="position:relative">
+\[
+\alpha(\mathbf{Q},\mathbf{K})
+=\mathrm{Softmax}\Bigl(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d}}+\mathbf{Mask}\Bigr)
+\]
+</div>
+<div class="math" style="position:relative">
+\[
+=\begin{bmatrix}
+\alpha_{0,0}&0&\cdots&0\\
+\alpha_{1,0}&\alpha_{1,1}&\cdots&0\\
+\vdots&\vdots&\ddots&\vdots\\
+\alpha_{m-1,0}&\cdots&\cdots&\alpha_{m-1,m-1}
+\end{bmatrix}
+\]
+<span class="eqtag">(2.46)</span></div>
+<p><b>它是什么。</b>下三角矩阵，每行和为 1。第 \(i\) 行的非零元素是 \([\alpha_{i,0}\cdots\alpha_{i,i},0,\cdots,0]\)，即「第 \(i\) 个 token 怎样看它左边（含自己）」。</p>
+<p><b>怎么来的。</b>\(\mathbf{Mask}_{ij}=0\)（\(j\le i\)）、\(-\infty\)（\(j\gt i\)），softmax 后上三角精确为 0；再按行归一化，行和为 1。</p>
+<p>于是第 \(i\) 行的输出可以只写它看得见的那一段：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K}_{\le i},\mathbf{V}_{\le i})
+&=\begin{bmatrix}\alpha_{i,0}&\cdots&\alpha_{i,i}\end{bmatrix}
+\begin{bmatrix}\mathbf{v}_0\\ \vdots\\ \mathbf{v}_i\end{bmatrix}\\
+&=\sum_{j=0}^{i}\alpha_{i,j}\mathbf{v}_j
+\end{aligned}
+\]
+<span class="eqtag">(2.47)</span></div>
+<p><b>能用来算什么。</b>这条说明了两件事：<b>注意力是 \(O(m^2)\) 的</b>（矩阵有 \(m^2\) 个位置，实际非零约 \(m^2/2\)）；<b>KV cache 是必需的</b>——生成第 \(i\) 个 token 时，\(\mathbf{k}_0\cdots\mathbf{k}_i\) 都要留着。这两个事实就是本篇后半部分的动机。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-2">原文 §2.3.2</a></p>
+
+<hr>
+<h2 id="s-7-4"><span class="num">7.4</span> 稀疏注意力：(2.48)</h2>
+<p>只算一部分位置，其余强制为零。令 \(\mathcal{G}\subseteq\{0,\dots,i\}\) 是激活下标集合：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{sparse}}(\mathbf{q}_i,\mathbf{K}_{\le i},\mathbf{V}_{\le i})
+=\sum_{j\in\mathcal{G}}\alpha'_{i,j}\mathbf{v}_j
+\]
+<span class="eqtag">(2.48)</span></div>
+<p><b>它是什么。</b>\(\{\alpha'_{i,j}\}\) 是在 \(\mathcal{G}\) 上<b>重新归一化</b>的权重，所以</p>
+<div class="math" style="position:relative">
+\[
+\alpha'_{i,j}=\frac{\alpha_{i,j}}{\sum_{j'\in\mathcal{G}}\alpha_{i,j'}}\ \gt\ \alpha_{i,j}
+\]</div>
+<p><b>怎么来的。</b>把 (2.42) 的分母从「全体 \(j'\)」改成「\(j'\in\mathcal{G}\)」，其余位置直接不计。因为去掉了一些正项，分母变小，保留下来的权重变大。</p>
+<div class="key"><span class="tag">结果</span><p>稀疏注意力省的是<b>计算与带宽</b>（只算 \(|\mathcal{G}|\) 个非零），不省 KV cache——\(\mathbf{K}_{\le i},\mathbf{V}_{\le i}\) 还得留着，因为不知道未来哪些位置会用到。这正是 7.5 要解决的问题。</p></div>
+<p><b>能用来算什么。</b>\(\mathcal{G}\) 的选择决定模型：窗口（只看最近 \(w\) 个）、跨步（每隔 \(s\) 个看一个）、块状、以及「窗口 + 少量全局 token」。工程上要真的省时间，\(\mathcal{G}\) 必须能映射成规则的块，否则稀疏算子在大 GPU 上并不比稠密快。</p>
+<div class="warn"><span class="tag">易错</span><p>\(\alpha'_{i,j}\gt\alpha_{i,j}\) 只在 \(\mathcal{G}\) 内成立；被丢弃的位置权重是 0，不是「保持原值」。若实现里只把被丢弃的 logits 置 \(-\infty\)，再照常 softmax，结果与「在 \(\mathcal{G}\) 上重归一化」一致——两种写法等价，不要既置 \(-\infty\) 又手动除以 \(\sum_\mathcal{G}\)。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-2">原文 §2.3.2</a></p>
+
+<hr>
+<h2 id="s-7-5"><span class="num">7.5</span> 线性注意力：(2.49)–(2.51)</h2>
+<p>用一个核函数 \(\phi\) 把 query 与 key 映射到特征空间：\(\mathbf{q}'_i=\phi(\mathbf{q}_i)\)、\(\mathbf{k}'_i=\phi(\mathbf{k}_i)\)。把 \(\exp(\mathbf{q}\cdot\mathbf{k})\) 换成可分解的形式 \(\mathbf{q}'\cdot\mathbf{k}'\)，就得到</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K}_{\le i},\mathbf{V}_{\le i})
+&\approx\mathrm{Att}_{\mathrm{linear}}(\mathbf{q}'_i,\mathbf{K}'_{\le i},\mathbf{V}_{\le i})\\
+&=\frac{\mathbf{q}'_{i}\boldsymbol{\mu}_i}{\mathbf{q}'_{i}\boldsymbol{\nu}_i}
+\end{aligned}
+\]
+<span class="eqtag">(2.49)</span></div>
+<p>其中两个状态递推更新：</p>
+<div class="math" style="position:relative">
+\[
+\boldsymbol{\mu}_i=\boldsymbol{\mu}_{i-1}+{\mathbf{k}'}_{i}^{\top}\mathbf{v}_{i}
+\]
+<span class="eqtag">(2.50)</span></div>
+<div class="math" style="position:relative">
+\[
+\boldsymbol{\nu}_i=\boldsymbol{\nu}_{i-1}+{\mathbf{k}'}_{i}^{\top}
+\]
+<span class="eqtag">(2.51)</span></div>
+<p><b>它是什么（形状先摆清）。</b>若 \(\phi\) 的输出是 \(d'\) 维，则 \(\boldsymbol\mu_i\) 是 \(d'\times d_v\) 的矩阵（\(\mathbf{k}'^\top_i\mathbf{v}_i\) 是外积），\(\boldsymbol\nu_i\) 是 \(d'\times1\) 的列向量。分子 \(\mathbf{q}'_i\boldsymbol\mu_i\) 是 \(1\times d_v\)，分母 \(\mathbf{q}'_i\boldsymbol\nu_i\) 是标量。</p>
+<p><b>怎么来的。</b>把 softmax 的分母去掉，权重改成 \(\mathbf{q}'_i\cdot\mathbf{k}'_j\)：</p>
+<div class="math" style="position:relative">
+\[
+\sum_{j\le i}(\mathbf{q}'_i\cdot\mathbf{k}'_j)\mathbf{v}_j
+=\mathbf{q}'_i\sum_{j\le i}{\mathbf{k}'}^{\top}_j\mathbf{v}_j
+=\mathbf{q}'_i\boldsymbol\mu_i
+\]</div>
+<p>分母同理：\(\sum_{j\le i}\mathbf{q}'_i\cdot\mathbf{k}'_j=\mathbf{q}'_i\sum_{j\le i}{\mathbf{k}'}^{\top}_j=\mathbf{q}'_i\boldsymbol\nu_i\)。既然 \(\boldsymbol\mu_i,\boldsymbol\nu_i\) 只通过「加上第 \(i\) 项」增长，就得到 (2.50)–(2.51)。</p>
+<div class="key"><span class="tag">结果</span><p>每步只更新一个固定大小的状态，<b>不再需要 KV cache</b>：显存与序列长度无关，每步计算量也是常数。代价是把 \(\exp\) 的精确归一化换成了近似——(2.49) 里书用的是 \(\approx\)，不是等号。</p></div>
+<p><b>能用来算什么。</b>三个要点：</p>
+<ul>
+<li><b>训练可以并行。</b>上式是递推，但 \(\boldsymbol\mu_i=\sum_{j\le i}{\mathbf{k}'}^\top_j\mathbf{v}_j\) 是前缀和，可以用 scan 一次算完，不必逐步循环。</li>
+<li><b>状态大小是超参数。</b>\(d'\) 决定 \(\boldsymbol\mu\) 的体积；\(d'\) 小则省，但表达能力弱。</li>
+<li><b>「线性」指的是复杂度。</b>每步 \(O(d'd_v)\)，与 \(i\) 无关；整句 \(O(m)\)。它不是「注意力权重线性」。</li>
+</ul>
+<div class="warn"><span class="tag">易错</span><p>(2.43) 的拆分是<b>恒等</b>（softmax 的分母本来就是和），(2.49) 的替换是<b>近似</b>（改变了函数形式）。把两者混为一谈，就会误以为线性注意力「只是把求和换了个顺序」。另一个坑：\(\phi\) 必须能让内积分解成 \(\phi(q)\cdot\phi(k)\)；随便换个非线性函数不一定对应某个核。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-2">原文 §2.3.2</a></p>
+
+<hr>
+<h2 id="s-7-6"><span class="num">7.6</span> 三种写法的关系</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>改了什么</th><th class="num">是否精确</th></tr></thead>
+<tbody>
+<tr><td>(2.40)–(2.42)</td><td>按行展开</td><td class="num">恒等</td></tr>
+<tr><td>(2.43)–(2.44)</td><td>按节点分组求和</td><td class="num">恒等</td></tr>
+<tr><td>(2.48)</td><td>只保留 \(\mathcal{G}\)，重新归一化</td><td class="num">改变了模型</td></tr>
+<tr><td>(2.49)–(2.51)</td><td>去掉 softmax、核分解、递推状态</td><td class="num">近似</td></tr>
+</tbody></table></div>
+<p>下一篇处理「记忆」：既然 \(\boldsymbol\mu_i\) 是一种压缩，那能不能用别的压缩方式——窗口、FIFO、kNN？这是 (2.52)–(2.69)。</p>
+<div class="further"><span class="tag">延伸</span><p>KV cache 的容量与分页见 <a href="../kvcache/05-capacity.html">KV Cache · 容量</a>；线性注意力的前身（核方法）见 <a href="../bllmmath/07-attention.html">bllmmath · 注意力</a>；稀疏注意力的实现取舍见原书 §2.3.2 的讨论。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

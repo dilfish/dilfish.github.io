@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>语言模型与 Transformer 的代数 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m04.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-4"><span class="num">4</span> 语言模型与 Transformer 的代数</h1>
+<p>本篇覆盖 (2.1)–(2.12)，共 12 条编号公式。前三条把「语言模型」写成链式法则与贪心解码；后九条把 (1.1) 里那个抽象的 \(g_\theta\) 具体成一个 decoder-only Transformer：残差与归一化的顺序（(2.4)–(2.5)）、缩放点积注意力（(2.6)）、多头的拆分与拼接（(2.7)–(2.11)）、以及一次前向得到所有位置的分布（(2.12)）。核心是 (2.6)：\(\sqrt{d}\) 不是随手加的，它把打分拉回单位方差。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1">原文 §2.1</a></p>
+<hr>
+
+<h2 id="s-4-1"><span class="num">4.1</span> 链式法则：(2.1)–(2.2)</h2>
+<p>一个序列的概率，按「每次只预测下一个」拆开：</p>
+<div class="math" style="position:relative">
+\[
+\Pr(x_0,\cdots,x_m)=\prod_{i=0}^{m}\Pr(x_i\mid x_0,\cdots,x_{i-1})
+\]
+<span class="eqtag">(2.1)</span></div>
+<div class="math" style="position:relative">
+\[
+\log\Pr(x_0,\cdots,x_m)=\sum_{i=0}^{m}\log\Pr(x_i\mid x_0,\cdots,x_{i-1})
+\]
+<span class="eqtag">(2.2)</span></div>
+<p><b>它们是什么。</b>\(x_0\) 是起始符。当 \(i=0\) 时条件是空集 \(x_0,\cdots,x_{-1}\)，约定 \(\Pr(x_0\mid\varnothing)=\Pr(x_0)\)。\(m+1\) 个因子对应 \(m+1\) 个位置。</p>
+<p><b>怎么来的。</b>这是概率的链式法则，与 m02 的 (1.12) 是同一条，只是把上界写成 \(m\)、把 \(x_0\) 也纳入乘积（它的条件为空）。证明：对 \(m\) 归纳。\(m=0\) 时两边都是 \(\Pr(x_0)\)；设对 \(m-1\) 成立，则
+\(\Pr(x_0,\dots,x_m)=\Pr(x_0,\dots,x_{m-1})\Pr(x_m\mid x_0,\dots,x_{m-1})\)，代入归纳假设即得。</p>
+<p>(2.2) 只是对 (2.1) 两边取 \(\log\)，把连乘变连加。取 log 的两个理由（m01 已说）：数值上避免下溢；优化上把乘积的梯度变成求和，尺度稳定。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.1) 与 m01 的 (1.7) 起止不同。(1.7) 写 \(\sum_{i=0}^{|\mathbf{x}|-2}\log\Pr(x_{i+1}\mid\dots)\)，(2.2) 写 \(\sum_{i=0}^{m}\log\Pr(x_i\mid\dots)\)。前者是「用 \(i\) 位置预测 \(i+1\)」，后者是「对 \(i\) 位置求它自己的概率」；两者项数都是 \(m+1\)，只是索引平移。换算：把 (2.2) 的 \(i\) 换成 \(i+1\) 就得到 (1.7) 再补上 \(i=0\) 那一项。</p></div>
+<p><b>能用来算什么。</b>训练时取负号就是 (1.5) 的损失；推理时按这个乘积逐步采样，就得到第 5 章的解码过程。困惑度是 \(\exp\!\bigl(-\frac{1}{m+1}\log\Pr(\mathbf{x})\bigr)\)，即每个位置平均 NLL 的指数。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1">原文 §2.1</a></p>
+
+<hr>
+<h2 id="s-4-2"><span class="num">4.2</span> 贪心解码：(2.3)</h2>
+<p>每一步取概率最大的词：</p>
+<div class="math" style="position:relative">
+\[
+\hat x_i=\arg\max_{x_i\in V}\Pr(x_i\mid x_0,\cdots,x_{i-1})
+\]
+<span class="eqtag">(2.3)</span></div>
+<p><b>它是什么。</b>在词表 \(V\) 上取 argmax。注意 \(V\) 在书里既指词表集合，也用作词表大小；argmax 的取值是单个 token。</p>
+<p><b>能用来算什么。</b>贪心的代价是<b>不保证全局最优</b>：它最大化的不是 \(\Pr(\mathbf{x})\)，而是在每一步已经选定的前缀上「再看一步」。反例：第一步有 \(a\)（0.6）与 \(b\)（0.4），选 \(a\) 后下一步最多 0.4，选 \(b\) 后下一步能到 0.9；贪心得到 \(0.6\times0.4=0.24\)，而 \(b\) 路径是 \(0.4\times0.9=0.36\)。<b>前缀概率高不等于整句概率高</b>——这是 m15 的 beam search 存在的理由。</p>
+<p>另外，argmax 是确定性的：同一个输入永远给同一个输出。要多样性就得换采样，代价是可能抽到低概率词。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1">原文 §2.1</a></p>
+
+<hr>
+<h2 id="s-4-3"><span class="num">4.3</span> 残差与归一化的顺序：(2.4)–(2.5)</h2>
+<p>每个子层（自注意力或 FFN）有两种接法。post-norm：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{output}=\mathrm{LNorm}\bigl(F(\mathrm{input})+\mathrm{input}\bigr)
+\]
+<span class="eqtag">(2.4)</span></div>
+<p>pre-norm：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{output}=F\bigl(\mathrm{LNorm}(\mathrm{input})\bigr)+\mathrm{input}
+\]
+<span class="eqtag">(2.5)</span></div>
+<p><b>它们是什么。</b>\(F\) 是子层的核心函数（注意力或 FFN），\(\mathrm{LNorm}\) 是层归一化。两者的区别只有一个：归一化在<b>残差加回之前还是之后</b>。</p>
+<p><b>把路径画出来。</b>记输入为 \(h\)：</p>
+<ul>
+<li>post-norm：\(h\to F\to +h\to \mathrm{LNorm}\to h'\)。残差是「先加后归一化」，所以主路径上每个子层之后都有一次归一化，<b>残差本身也被归一化</b>。</li>
+<li>pre-norm：\(h\to \mathrm{LNorm}\to F\to +h\to h'\)。残差是一条<b>不被归一化</b>的直通路，从第一层一路通到最后一层。</li>
+</ul>
+<div class="key"><span class="tag">结果</span><p>pre-norm 的直通路让梯度可以「不经过任何归一化」从损失传回底层，深层网络更容易训；(2.5) 的输出没有归一化，所以最后要补一个 \(\mathrm{LNorm}\) 再接输出层（书里 (2.12) 的 \(\mathbf{H}^L\) 就是补过的那一层）。post-norm 是原始 Transformer 的写法，深了以后需要 warmup 与更小的学习率。</p></div>
+<p><b>能用来算什么。</b>这条差别在推理时也有账：pre-norm 每层多一个 LN（在 \(F\) 之前），post-norm 每层一个 LN（在加之后），数量相同；但 pre-norm 的残差直通路让「最后一层输出」的范数随深度增长，所以最后的 LN 不能省。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.5) 右边没有外层 \(\mathrm{LNorm}\)。若照抄 (2.5) 当整层输出并直接接 \(W^o\)，就把「最终归一化」漏了。很多实现里它写作 <code>ln_f</code>，位于所有层之后、输出头之前。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-1">原文 §2.1.1</a></p>
+
+<hr>
+<h2 id="s-4-4"><span class="num">4.4</span> 缩放点积注意力：(2.6)</h2>
+<p>Transformer 的核心一步：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{Q},\mathbf{K},\mathbf{V})
+=\mathrm{Softmax}\Bigl(\frac{\mathbf{Q}\mathbf{K}^\top}{\sqrt{d}}+\mathbf{Mask}\Bigr)\mathbf{V}
+\]
+<span class="eqtag">(2.6)</span></div>
+<p><b>它是什么。</b>三个矩阵：\(\mathbf{Q}\) 是 \(n\times d\)（每行一个 query），\(\mathbf{K}\) 是 \(m\times d\)，\(\mathbf{V}\) 是 \(m\times d\)。三步：</p>
+<ol class="steps">
+<li><b>打分</b> \(\mathbf{S}=\mathbf{Q}\mathbf{K}^\top/\sqrt{d}\)，形状 \(n\times m\)，第 \((i,j)\) 项是第 \(i\) 个 query 与第 \(j\) 个 key 的相似度。</li>
+<li><b>掩码</b> \(\mathbf{S}+\mathbf{Mask}\)。因果掩码取 \(\mathbf{Mask}_{ij}=0\)（\(j\le i\)）、\(-\infty\)（\(j\gt i\)）。</li>
+<li><b>归一化并加权</b>：对每一行做 softmax 得 \(\alpha_{ij}\)，再乘 \(\mathbf{V}\) 得 \(n\times d\) 的输出。</li>
+</ol>
+<p>按行写就是</p>
+<div class="math" style="position:relative">
+\[
+\alpha_{ij}=\frac{\exp\bigl(\mathbf{q}_i\cdot\mathbf{k}_j/\sqrt{d}+\mathbf{Mask}_{ij}\bigr)}{\sum_{j'}\exp\bigl(\mathbf{q}_i\cdot\mathbf{k}_{j'}/\sqrt{d}+\mathbf{Mask}_{ij'}\bigr)}
+\]</div>
+<p>当 \(j\gt i\) 时 \(\exp(-\infty)=0\)，权重被精确地置零。</p>
+<p><b>为什么除以 \(\sqrt{d}\)。</b>设 \(\mathbf{q},\mathbf{k}\in\mathbb{R}^{d}\) 的各分量独立、均值 0、方差 1，则</p>
+<div class="math" style="position:relative">
+\[
+\mathbb{E}[\mathbf{q}\cdot\mathbf{k}]=\sum_{l=1}^{d}\mathbb{E}[q_lk_l]=0
+\]
+\[
+\mathrm{Var}[\mathbf{q}\cdot\mathbf{k}]=\sum_{l=1}^{d}\mathrm{Var}[q_lk_l]=d
+\]</div>
+<p>所以点积的标准差是 \(\sqrt{d}\)，随维度增长。若不缩放，\(d=128\) 时打分动辄 \(\pm30\)，softmax 会饱和成一个 one-hot，梯度几乎为 0（\(\partial\,\mathrm{softmax}\) 在饱和区极小）。除以 \(\sqrt{d}\) 后方差回到 1，打分落在 \([-3,3]\) 量级，softmax 保持平滑。</p>
+<div class="key"><span class="tag">结果</span><p>\(\sqrt{d}\) 是一个<b>方差归一化常数</b>，不是超参数。它等价于把 softmax 的温度设成 \(\sqrt{d}\)。如果 query/key 的初始化或归一化变了（比如每分量方差不是 1），正确的缩放系数也要跟着变。</p></div>
+<p><b>能用来算什么。</b>这条公式直接决定显存与算力：打分矩阵 \(n\times m\)，每头每层都要存。prefill 时 \(n=m\)，是 \(O(m^2)\)；decode 时 \(n=1\)，是 \(O(m)\)。m07 会把它改写成求和与递推，m09 处理 \(n\ne m\)（GQA），m10 处理位置。</p>
+<div class="warn"><span class="tag">易错</span><p>因果掩码要<b>加 \(-\infty\) 再做 softmax</b>，不能「先 softmax 再把上三角乘 0」。后者会让每行的分母仍包含未来位置，权重和小于 1；而且若一行全被置零还会除零。实现里用 \(-10^9\) 或 <code>-inf</code> 都可以，但要保证 exp 之后确实是 0。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-1">原文 §2.1.1</a></p>
+
+<hr>
+<h2 id="s-4-5"><span class="num">4.5</span> 多头：拆分、计算、拼回 (2.7)–(2.11)</h2>
+<p>把宽度 \(d\) 切成 \(\tau\) 份，每份宽度 \(d_h=d/\tau\)，各自做一次 (2.6)，再拼回来：</p>
+<div class="math" style="position:relative">
+\[
+F(\mathbf{H})=\mathrm{Merge}(\mathrm{head}_1,\cdots,\mathrm{head}_{\tau})\,\mathbf{W}^{\mathrm{head}}
+\]
+<span class="eqtag">(2.7)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathrm{head}_j=\mathrm{Att}_{\mathrm{qkv}}\bigl(\mathbf{Q}^{[j]},\mathbf{K}^{[j]},\mathbf{V}^{[j]}\bigr)
+\]
+<span class="eqtag">(2.8)</span></div>
+<p>每头的三个投影：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathbf{Q}^{[j]}&=\mathbf{H}\mathbf{W}^{q}_j\\
+\mathbf{K}^{[j]}&=\mathbf{H}\mathbf{W}^{k}_j\\
+\mathbf{V}^{[j]}&=\mathbf{H}\mathbf{W}^{v}_j
+\end{aligned}
+\]
+<span class="eqtag">(2.9)–(2.11)</span></div>
+<p><b>它们是什么。</b>\(\mathbf{H}\) 是 \((m+1)\times d\)；\(\mathbf{W}^q_j,\mathbf{W}^k_j,\mathbf{W}^v_j\) 都是 \(d\times d_h\)，所以每个 \(\mathbf{Q}^{[j]}\) 是 \((m+1)\times d_h\)。\(\mathrm{Merge}\) 沿<b>特征维</b>拼接，\(\tau\) 个 \((m+1)\times d_h\) 拼回 \((m+1)\times d\)；\(\mathbf{W}^{\mathrm{head}}\) 是 \(d\times d\)，把拼接结果再混一遍。</p>
+<p><b>怎么来的（维度账）。</b></p>
+<ol class="steps">
+<li>\(\mathrm{head}_j\) 的输出形状是 \((m+1)\times d_h\)（因为 (2.6) 的输出宽度等于 \(\mathbf{V}\) 的宽度）。</li>
+<li>拼接：\((\tau)\times d_h=d\)，得 \((m+1)\times d\)。</li>
+<li>乘 \(\mathbf{W}^{\mathrm{head}}\in\mathbb{R}^{d\times d}\)，形状不变。</li>
+</ol>
+<p>参数账：每个头三组 \(d\times d_h\)，共 \(3d^2\)；加上 \(\mathbf{W}^{\mathrm{head}}\) 的 \(d^2\)，每层注意力 \(4d^2\)。它<b>与头数 \(\tau\) 无关</b>——切分只是改变了「谁和谁算相似度」，不改变参数总量。这是多头最容易被误解的地方：多头不是「多几倍参数」，而是把同样的宽度分成 \(\tau\) 个子空间。</p>
+<div class="key"><span class="tag">结果</span><p>多头 = 在 \(\tau\) 个低维子空间里各做一次注意力，再拼回原宽度。<b>每个头能看到全部位置，只是用不同的投影</b>；它不会「一个头看主语、一个头看动词」这样被硬性分工，分工是训练出来的。</p></div>
+<p><b>能用来算什么。</b>实现上通常不真的切矩阵：一次算 \(\mathbf{Q}=\mathbf{H}\mathbf{W}^q\)（宽度 \(d\)），再 <code>reshape</code> 成 \((m+1,\tau,d_h)\) 并转置成 \((\tau,m+1,d_h)\)，批量做 (2.6)，最后转回并 <code>reshape</code>。这样并行度最高。m09 的 MQA/GQA 会改这里的 \(\mathbf{K},\mathbf{V}\)：不再每头一份，而是多头共享。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.6) 里的 \(\sqrt{d}\) 在多头里应当用<b>每头宽度</b> \(\sqrt{d_h}\)，不是 \(\sqrt{d}\)。有些实现沿用了 \(\sqrt{d}\)，等于给每头加了一个与 \(\tau\) 有关的温度，效果会偏。另一个坑：\(\mathrm{Merge}\) 是拼接（concatenation），不是逐元素相加。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-1">原文 §2.1.1</a></p>
+
+<hr>
+<h2 id="s-4-6"><span class="num">4.6</span> 一次前向，所有位置：(2.12)</h2>
+<p>最后一层隐藏状态 \(\mathbf{H}^L\) 是 \((m+1)\times d\)。乘输出矩阵 \(\mathbf{W}^o\in\mathbb{R}^{d\times V}\)，逐行 softmax，得到所有位置的分布：</p>
+<div class="math" style="position:relative">
+\[
+\begin{bmatrix}
+\Pr(\cdot\mid x_0)\\
+\Pr(\cdot\mid x_0,x_1)\\
+\vdots\\
+\Pr(\cdot\mid x_0,\cdots,x_{m-1})
+\end{bmatrix}
+=\mathrm{Softmax}(\mathbf{H}^{L}\mathbf{W}^{o})
+\]
+<span class="eqtag">(2.12)</span></div>
+<p><b>它是什么。</b>左边是 \(m\) 行分布（书里从第 0 行 \(\Pr(\cdot\mid x_0)\) 列到第 \(m-1\) 行），每行长度 \(V\)；右边先做矩阵乘再做<b>按行</b> softmax。第 \(i\) 行就是「给定前 \(i+1\) 个 token，下一个词的分布」。</p>
+<p><b>怎么来的。</b>把 (1.8) 从编码器搬到 decoder：同样是 \(\mathbf{H}\mathbf{W}\) 加逐行 softmax，只是这里 \(\mathbf{H}^L\) 的每一行已经通过因果掩码「只看左边」。所以一次前向就同时得到 \(m\) 个位置的条件分布，而训练时这 \(m\) 个分布各自与金标准算损失（m01 的 (1.5)）。</p>
+<div class="key"><span class="tag">结果</span><p>训练可以并行、推理必须串行，差别只在 <b>掩码</b>：训练时整句已在手，掩码让每个位置只能看左边，于是 \(m\) 个预测一次算完；推理时第 \(i\) 个预测要靠第 \(i\) 个 token，而它还没生成，只能一步一步来。这就是 m15 的 prefill/decode 两阶段的来源。</p></div>
+<p><b>能用来算什么。</b>(2.12) 的矩阵形状决定了两个工程事实：<b>logits 很大</b>（\((m+1)\times V\)，\(m=8192\)、\(V=15\) 万时是 12 亿个数），所以推理时常只取最后一个位置；<b>输出层参数是 \(d\times V\)</b>，与 embedding 表同形，很多模型让它们共享权重（tied embedding）。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.12) 左边的第 0 行是 \(\Pr(\cdot\mid x_0)\)——它预测的是 \(x_1\)。因此「第 \(i\) 行」对应「预测第 \(i+1\) 个 token」，与 (1.5) 的 \(\mathbf{p}^\theta_{i+1}\) 对齐。写代码时若拿第 \(i\) 行去对 \(x_i\)，会整体错位一位。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-1">原文 §2.1.1</a></p>
+
+<hr>
+<h2 id="s-4-7"><span class="num">4.7</span> 这一篇的形状清单</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>量</th><th>形状</th><th class="num">备注</th></tr></thead>
+<tbody>
+<tr><td>\(\mathbf{H}\)</td><td>\((m+1)\times d\)</td><td class="num">每位置一行</td></tr>
+<tr><td>\(\mathbf{Q},\mathbf{K},\mathbf{V}\)</td><td>\((m+1)\times d\)</td><td class="num">合起来算</td></tr>
+<tr><td>\(\mathbf{Q}^{[j]}\)</td><td>\((m+1)\times d/\tau\)</td><td class="num">每头</td></tr>
+<tr><td>\(\mathbf{Q}\mathbf{K}^\top\)</td><td>\((m+1)\times(m+1)\)</td><td class="num">平方项</td></tr>
+<tr><td>logits</td><td>\((m+1)\times V\)</td><td class="num">最占显存</td></tr>
+</tbody></table></div>
+<p>下一篇把 (2.1)–(2.12) 拼成三套完整目标：预训练 (2.13)–(2.14)、指令微调 (2.15)–(2.18)、以及 Bradley–Terry 奖励模型 (2.19)–(2.22)。</p>
+<div class="further"><span class="tag">延伸</span><p>注意力的最小实现见 <a href="../bllmmath/07-attention.html">bllmmath · 注意力</a>；softmax 与温度的细节见 <a href="../bllmmath/06-softmax.html">bllmmath · softmax</a>；RoPE 对 (2.6) 的改造见 <a href="m10.html">m10</a>；KV cache 的形状账见 <a href="../kvcache/b-notation.html">KV Cache · 记号与形状</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -32,6 +32,8 @@ isl/                《An Introduction to Statistical Learning》站内副本
 islmath/            《ISLP 的数学》系列
 thellm/             《Large Language Models》站内副本
 thellmmath/         《Large Language Models》公式推导手册
+fllm/               《大语言模型基础》（FLLM 原书）站内副本（index.html + 章节 + series.js）
+fllmmath/           《大语言模型的数学（FLLM）》系列（index.html + 章节 + series.js）
 assets/
   css/site.css      站点首页 / 404 的样式
   css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，

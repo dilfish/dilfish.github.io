@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>头共享与 ALiBi · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m09.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-9"><span class="num">9</span> 头共享与 ALiBi</h1>
+<p>本篇覆盖 (2.70)–(2.84)，共 15 条编号公式（其中 (2.79) 是分桶函数的完整分段写法，(2.80) 是 T5 脚注里去掉 \(\sqrt{d}\) 缩放的无缩放变体）。两条省显存的路线：<b>让多个头共享同一份 K/V</b>（(2.71)–(2.73) 的 MHA / MQA / GQA），和<b>不存位置向量、只在打分上加偏置</b>（(2.74)–(2.84) 的 T5 分桶与 ALiBi）。核心是两句：KV cache 的大小是 \(O(L\cdot n_g\cdot d_h\cdot m)\)；ALiBi 的斜率按 \(2^{-8k/n_{\mathrm{head}}}\) 几何递减。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-4">原文 §2.3.4–2.3.5</a></p>
+<hr>
+
+<h2 id="s-9-1"><span class="num">9.1</span> 头共享：(2.70)–(2.73)</h2>
+<p>先写下标准多头的出口：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Output}
+=\mathrm{Merge}(\mathrm{head}_1,\cdots,\mathrm{head}_{\tau})\,\mathbf{W}^{\mathrm{head}}
+\]
+<span class="eqtag">(2.70)</span></div>
+<p><b>它是什么。</b>与 m04 的 (2.7) 同一个式子：\(\tau\) 个头沿特征维拼回 \(d\)，再乘一次输出投影。\(\tau=n_{\mathrm{head}}\)。</p>
+<p>标准多头里，每个头有自己的一套 Q、K、V：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{head}_j
+=\mathrm{Att}_{\mathrm{qkv}}\bigl(\mathbf{q}^{[j]}_{i},\mathbf{K}^{[j]}_{\le i},\mathbf{V}^{[j]}_{\le i}\bigr)
+\]
+<span class="eqtag">(2.71)</span></div>
+<p><b>它是什么。</b>\(\mathbf{q}^{[j]}_i\) 是第 \(j\) 个头的 query，\(\mathbf{K}^{[j]},\mathbf{V}^{[j]}\) 是它自己的 key/value。KV cache 每层有 \(\tau\) 份，总量 \(O(L\cdot\tau\cdot d_h\cdot m)\)。</p>
+<p><b>MQA：所有头共用一份 K/V。</b></p>
+<div class="math" style="position:relative">
+\[
+\mathrm{head}_j
+=\mathrm{Att}_{\mathrm{qkv}}\bigl(\mathbf{q}^{[j]}_{i},\mathbf{K}_{\le i},\mathbf{V}_{\le i}\bigr)
+\]
+<span class="eqtag">(2.72)</span></div>
+<p>注意 \(\mathbf{K},\mathbf{V}\) 上没有上标 \([j]\)：每层只有一份。cache 降到 \(O(L\cdot d_h\cdot m)\)，是 MHA 的 \(1/\tau\)。query 仍然是每头一份——省的只是「记什么」，不是「怎么问」。</p>
+<p><b>GQA：分组共享。</b>把 \(\tau\) 个头分成 \(n_g\) 组，每组共用一份 K/V，组号记作 \(g(j)\)：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{head}_j
+=\mathrm{Att}_{\mathrm{qkv}}\bigl(\mathbf{q}^{[j]}_{i},
+\mathbf{K}^{[g(j)]}_{\le i},\mathbf{V}^{[g(j)]}_{\le i}\bigr)
+\]
+<span class="eqtag">(2.73)</span></div>
+<p><b>它是什么。</b>\(g:\{1,\dots,\tau\}\to\{1,\dots,n_g\}\) 把每个头映到组。cache 是 \(O(L\cdot n_g\cdot d_h\cdot m)\)。两个端点：\(n_g=\tau\) 退回 MHA，\(n_g=1\) 就是 MQA。</p>
+<p><b>怎么来的（参数账）。</b>标准 MHA 的 Q、K、V 投影各是 \(d\times d\)（即 \(\tau\) 个 \(d\times d_h\)）；GQA 的 K、V 只需 \(d\times(n_g d_h)\)。省下的参数量是</p>
+<div class="math" style="position:relative">
+\[
+2d^2-2d\,n_g d_h=2d^2\Bigl(1-\frac{n_g}{\tau}\Bigr)
+\]</div>
+<p>运行时省的是 cache 带宽：每步 decode 要读全部历史 K/V，读到的东西少了 \(n_g/\tau\) 倍。</p>
+<div class="key"><span class="tag">结果</span><p>GQA 是在「表达能力」与「推理成本」之间的一条连续档位：\(n_g\) 越小越省，模型容量越低。Llama 3 的 8B 模型用 \(\tau=32\)、\(n_g=8\)，即 4 个 query 头共享一份 K/V。</p></div>
+<div class="warn"><span class="tag">易错</span><p>共享的是 K/V，<b>不是 Q</b>，也不是「整个头的输出」。每个头仍然有自己的 \(\mathbf{q}^{[j]}\) 与自己的输出，拼接方式不变 (2.70)。另一个坑：共享后每头宽度仍是 \(d_h=d/\tau\)，不是 \(d/n_g\)——组的宽度 \(n_g d_h\) 是「有几份」，不是「每份多宽」。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-4">原文 §2.3.4</a>；容量账见 <a href="../kvcache/05-capacity.html">KV Cache · 容量</a>。</p>
+
+<hr>
+<h2 id="s-9-2"><span class="num">9.2</span> 从绝对位置到相对偏置：(2.74)–(2.77)</h2>
+<p>最直接的位置编码是「加一个位置向量」：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{e}_i=\mathbf{x}_i+\mathrm{PE}(i)
+\]
+<span class="eqtag">(2.74)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}_i\) 是 token embedding，\(\mathrm{PE}(i)\) 是位置 \(i\) 的向量，两者同维、逐元素相加（m02 的 (1.20) 是它的三路版本）。</p>
+<p><b>问题。</b>\(\mathrm{PE}(i)\) 通常是一张可学习的表，只有 \(m_l\) 行（训练时见到的最大长度）。推理超过 \(m_l\) 就没有对应的行——表里没学过，模型不知道怎么办。</p>
+<p>改进思路：不看「绝对位置」，看「两者的距离」。把偏置塞进 softmax：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K}_{\le i},\mathbf{V}_{\le i})
+=\sum_{j=0}^{i}\alpha(i,j)\mathbf{v}_j
+\]
+<span class="eqtag">(2.75)</span></div>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\alpha(i,j)=\mathrm{Softmax}\Bigl(&\frac{\mathbf{q}_i\mathbf{k}^{\top}_{j}+\mathrm{PE}(i,j)}{\sqrt{d}}\\
+&+\mathrm{Mask}(i,j)\Bigr)
+\end{aligned}
+\]
+<span class="eqtag">(2.76)</span></div>
+<p><b>它是什么。</b>与 (2.42) 只差一项 \(\mathrm{PE}(i,j)\)——加在 query-key 乘积上、在除以 \(\sqrt{d}\) 之前。它可以是可学习的（T5），也可以是固定公式（ALiBi）。</p>
+<p><b>怎么理解。</b>\(\mathrm{PE}(i,j)\) 是「距离惩罚」：\(i\) 与 \(j\) 越远，它越小，这一对的权重越低。因为它只依赖 \((i,j)\) 的差，模型对「绝对位置」没有依赖，从而能外推到更长的序列。</p>
+<p>距离的取法是</p>
+<div class="math" style="position:relative">
+\[
+d(i,j)=i-j
+\]
+<span class="eqtag">(2.77)</span></div>
+<p><b>它是什么。</b>非负整数（因为 \(j\le i\)）。0 表示自己。</p>
+<div class="warn"><span class="tag">易错</span><p>\(\mathrm{PE}(i,j)\) 加在<b>除 \(\sqrt{d}\) 之前</b>，所以它的量级要按「logits」来定（通常是几个单位）；如果实现里在缩放之后再加，同样的数值效果会差 \(\sqrt{d}\) 倍。看论文里的 β 数值时先确认它站在除号的哪一边。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-5-1">原文 §2.3.5.1</a></p>
+
+<hr>
+<h2 id="s-9-3"><span class="num">9.3</span> T5 的分桶偏置：(2.78)–(2.81)</h2>
+<p>为每个距离学一个标量 \(\mathrm{PE}(i,j)=u_{i-j}\) 的问题是：训练时只见过有限的距离，更远的下标没有参数。T5 的办法是把距离<b>分桶</b>，同一个桶共享一个可学习标量。设 \(n_b\) 个桶：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+b(i-j)=\Bigl\lfloor\frac{n_b}{2}\Bigr\rfloor
++\Biggl\lfloor&\frac{\log(i-j)-\log(\lfloor n_b/2\rfloor)}
+{\log(\mathrm{dist}_{\max})-\log(\lfloor n_b/2\rfloor)}\\
+&\cdot\bigl(n_b-\lfloor n_b/2\rfloor-1\bigr)\Biggr\rfloor
+\end{aligned}
+\]
+<span class="eqtag">(2.78)</span></div>
+<p><b>它是什么。</b>对距离 \(i-j\ge\lfloor n_b/2\rfloor\) 的桶号。\(\mathrm{dist}_{\max}\) 是「预期最大距离」这个超参数。</p>
+<p><b>怎么来的。</b>这是一个把距离映射到「后一半桶」的线性插值：</p>
+<ul>
+<li>距离从 \(\lfloor n_b/2\rfloor\) 到 \(\mathrm{dist}_{\max}\) 时，\(\log\) 比值从 0 走到 1；</li>
+<li>乘上后一半桶的个数 \(n_b-\lfloor n_b/2\rfloor-1\)，加回起点 \(\lfloor n_b/2\rfloor\)，就是桶号。</li>
+</ul>
+<p>用 \(\log\) 而不是距离本身，是因为桶宽要按<b>几何级数</b>增长：近处密、远处疏。第一行只有 \(\lfloor n_b/2\rfloor\) 个桶，每个装一个精确距离；之后每桶宽度翻倍式增长。</p>
+<p>完整的分段函数是</p>
+<div class="math" style="position:relative">
+\[
+b(i-j)=
+\begin{cases}
+i-j, & 0\le i-j\lt\lfloor n_b/2\rfloor\\
+\min\bigl(n_b-1,\ b_{\log}\bigr), & \text{否则}
+\end{cases}
+\]
+<span class="eqtag">(2.79)</span></div>
+<p><b>它是什么。</b>前一半精确、后一半对数分桶，超过 \(\mathrm{dist}_{\max}\) 的所有距离被裁到最后一个桶 \(n_b-1\)（兜底桶）；\(b_{\log}\) 是 (2.78) 的右端，这里省略了它的自变量 \((i-j)\)。</p>
+<p>代入 \(\mathrm{PE}(i,j)=u_{b(i-j)}\) 得</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\alpha(i,j)=\mathrm{Softmax}\Bigl(&\frac{\mathbf{q}_i\mathbf{k}^{\top}_{j}+u_{b(i-j)}}{\sqrt{d}}\\
+&+\mathrm{Mask}(i,j)\Bigr)
+\end{aligned}
+\]
+<span class="eqtag">(2.81)</span></div>
+<p><b>(2.80) 是什么。</b>原书脚注里还有去掉 \(\sqrt{d}\) 缩放的 T5 原版：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\alpha(i,j)=\mathrm{Softmax}\bigl(&\mathbf{q}_i\mathbf{k}^{\top}_{j}+u_{b(i-j)}\\
+&+\mathrm{Mask}(i,j)\bigr)
+\end{aligned}
+\]
+<span class="eqtag">(2.80)</span></div>
+<p>Raffel et al. [2020] 的 T5 在加偏置时去掉了 query-key 的缩放。两式的区别只在「\(u\) 的相对量级」：有缩放时 \(u\) 的影响被 \(\sqrt{d}\) 除掉，需要学得更大。</p>
+<div class="key"><span class="tag">结果</span><p>分桶的意义是<b>泛化</b>：距离 100 与 110 可能落在同一个桶，共享参数；距离 10000 也有桶可落（最后一个），不会「没有参数」。\(n_b\) 越小，越不容易过拟合长距离，但分辨率越低。</p></div>
+<p><b>算一个例子。</b>取 \(n_b=32\)、\(\mathrm{dist}_{\max}=1024\)：前 16 个桶装距离 0–15；距离 16 落在桶 16，距离 1024 落在桶 30；桶 31 兜底。所以第一个对数桶的宽度约 1–2，最后一个约几百——这就是图 2.10 的分布。</p>
+<div class="warn"><span class="tag">易错</span><p>桶号从 0 开始，而 (2.78) 里的 \(\lfloor n_b/2\rfloor\) 是「桶号」也是「距离阈值」，两者数值相同只是巧合。写代码时用下面的分段验证 0 与 \(\mathrm{dist}_{\max}\) 两个端点，别凭直觉。另外 \(i-j\) 是<b>非负</b>的，若传入负数（比如实现了双向注意力）会取到 \(\log\) 的非法输入。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-5-1">原文 §2.3.5.1</a></p>
+
+<hr>
+<h2 id="s-9-4"><span class="num">9.4</span> ALiBi：固定线性偏置 (2.82)–(2.84)</h2>
+<p>不学，直接给一个线性惩罚：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{PE}(i,j)=-\beta\cdot(i-j)=\beta\cdot(j-i)
+\]
+<span class="eqtag">(2.82)</span></div>
+<p><b>它是什么。</b>每远一步，打分减 \(\beta\)。\(\beta\gt0\) 是缩放因子。写成 \(\beta(j-i)\) 是为了让「\(j\) 越靠左（越远）」值越小。</p>
+<p>代进 (2.76)：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\alpha(i,j)=\mathrm{Softmax}\Bigl(&\frac{\mathbf{q}_i\mathbf{k}^{\top}_{j}+\beta\cdot(j-i)}{\sqrt{d}}\\
+&+\mathrm{Mask}(i,j)\Bigr)
+\end{aligned}
+\]
+<span class="eqtag">(2.83)</span></div>
+<p><b>怎么理解。</b>在 query-key 相似度的基础上，对「距离」收一笔线性税。距离为 0 时不收税；每远一步少 \(\beta\)。这与 T5 的「查表」不同：ALiBi 不需要训练位置参数，天然能外推到任意长度。</p>
+<p>β 不用调，按头分配：</p>
+<div class="math" style="position:relative">
+\[
+\beta_k=2^{-\frac{8k}{n_{\mathrm{head}}}}
+\]
+<span class="eqtag">(2.84)</span></div>
+<p><b>它是什么。</b>第 \(k\) 个头的斜率（\(k=1,\dots,n_{\mathrm{head}}\)）。相邻头之间差一个固定比例 \(2^{-8/n_{\mathrm{head}}}\)——几何级数。</p>
+<p><b>数值感受。</b>\(n_{\mathrm{head}}=8\) 时，\(\beta=2^{-1},2^{-2},\dots,2^{-8}\)，即 \(1/2\) 到 \(1/256\)。β 大的头「视野短」（稍远一点就被压掉），β 小的头「视野长」。一个模型里同时有这两种头，就同时具备局部与长程注意力，不需要额外调参。</p>
+<div class="key"><span class="tag">结果</span><p>(2.84) 把「多头的多样性」用在<b>距离尺度</b>上：不同头看不同范围。这与 GQA 的多样性（不同头共享同一份 K/V 但问法不同）正交，可以同时使用。</p></div>
+<div class="warn"><span class="tag">易错</span><p>符号：\(\mathrm{PE}=-\beta(i-j)\)，不是 \(+\beta(i-j)\)。写成后者会奖励「越远越好」，模型行为反了。另外 \(k\) 从 1 数起，\(k=n_{\mathrm{head}}\) 时 \(\beta=2^{-8}=1/256\)；若代码里从 0 数起，指数要写成 \(8(k+1)/n_{\mathrm{head}}\)。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-5-2">原文 §2.3.5.2</a></p>
+
+<hr>
+<h2 id="s-9-5"><span class="num">9.5</span> 两种偏置的对照</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>项</th><th>T5 bias</th><th>ALiBi</th></tr></thead>
+<tbody>
+<tr><td>形式</td><td>分桶查表 \(u_{b(i-j)}\)</td><td>线性 \(\beta(j-i)\)</td></tr>
+<tr><td>参数</td><td>\(n_b\) 个标量（可学）</td><td>无（按头算）</td></tr>
+<tr><td>外推</td><td>靠兜底桶</td><td>天然</td></tr>
+<tr><td>位置向量</td><td>不再加 (2.74)</td><td>不再加 (2.74)</td></tr>
+</tbody></table></div>
+<p>两者都替换掉了 (2.74) 的「加位置向量」，改在打分上动刀。下一篇是全书最难的 RoPE：它不加、也不偏置，而是<b>旋转</b>——(2.85)–(2.105)。</p>
+<div class="further"><span class="tag">延伸</span><p>MQA/GQA 的推理收益见 <a href="../kvcache/10-architecture.html">KV Cache · 架构</a>；位置编码的直觉与图示见 <a href="../bllmmath/index.html">bllmmath</a>；位置与缓存的交互见 <a href="../kvcache/02-validity.html">KV Cache · 有效性</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>版权、序与记号 · Foundations of Large Language Models</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%BB%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="00-front.html" data-series="fllm">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型基础</a>
+</header>
+<main>
+<article>
+<h1>版权、序与记号</h1>
+<div class="plainbox"><p>原书的前置部分：版权与许可声明、前言、全书记号表。正文从第 1 章开始。</p></div>
+<h2 id="copyright"><span class="num">0</span> 版权与许可</h2>
+<div class="note"><p>Copyright © 2021–2026 Tong Xiao and Jingbo Zhu. Natural Language Processing Lab, Northeastern University &amp; NiuTrans Research.</p><p>Licensed under the Creative Commons Attribution-NonCommercial 4.0 Unported License. 许可全文见 <a href="https://creativecommons.org/licenses/by-nc/4.0/">creativecommons.org/licenses/by-nc/4.0</a>。</p><p>原书：<i>Foundations of Large Language Models</i>，<a href="https://arxiv.org/abs/2501.09223">arXiv:2501.09223v4</a>，DOI <a href="https://doi.org/10.48550/arXiv.2501.09223">10.48550/arXiv.2501.09223</a>。</p><p>本站为排版转换版：由作者公开的 LaTeX 源码重排为移动端 HTML，公式、图、表的内容未改动；章节标题译为中文并保留英文原名；删去原书页码与索引。非商业用途，未作删节。</p></div>
+<p>Large language models originated from natural language processing, but they have undoubtedly become one of the most revolutionary technological advancements in the field of artificial intelligence in recent years. An important insight brought by large language models is that knowledge of the world and languages can be acquired through large-scale language modeling tasks, and in this way, we can create a universal model that handles diverse problems. This discovery has profoundly impacted the research methodologies in natural language processing and many related disciplines. We have shifted from training specialized systems from scratch using a large amount of labeled data to a new paradigm of using large-scale pre-training to obtain foundation models, which are then fine-tuned, aligned, and prompted.</p>
+<p>This book aims to outline the basic concepts of large language models and introduce the related techniques. As the title suggests, the book focuses more on the foundational aspects of large language models rather than providing comprehensive coverage of all cutting-edge methods. The book consists of six chapters:</p>
+<ul><li><p>Chapter 1 introduces the basics of pre-training. This is the foundation of large language models, and common pre-training methods and model architectures will be discussed here.</p></li><li><p>Chapter 2 introduces generative models, which are the large language models we commonly refer to today. After presenting the basic process of building these models, we will also explore how to scale up model training and handle long texts.</p></li><li><p>Chapter 3 introduces prompting methods for large language models. We will discuss various prompting strategies, along with more advanced methods such as chain-of-thought reasoning and automatic prompt design.</p></li><li><p>Chapter 4 introduces alignment methods for large language models. We will focus on instruction fine-tuning and alignment based on human feedback.</p></li><li><p>Chapter 5 introduces inference methods for large language models. We will discuss various decoding algorithms, acceleration methods, and the inference-time scaling issue.</p></li><li><p>Chapter 6 introduces methods for improving the reasoning ability of large language models. We will discuss how training can strengthen reasoning, and how additional computation during inference can help models solve complex problems.</p></li></ul>
+<p>If readers have some background in machine learning and natural language processing, along with a certain understanding of neural networks like Transformers, reading this book will be quite easy. However, even without this prior knowledge, it is still perfectly fine, as we have made the content of each chapter as self-contained as possible, ensuring that readers will not be burdened with too much reading difficulty.</p>
+<p>The content presented here is part of a comprehensive introductory resource on neural networks and large language models in natural language processing. For readers who wish to learn more about background topics, such as sequence modeling and attention mechanisms, you can visit <a href="https://github.com/NiuTrans/NLPBook">https://github.com/NiuTrans/NLPBook</a> or <a href="https://niutrans.github.io/NLPBook">https://niutrans.github.io/NLPBook</a> for further information.</p>
+<p>We would like to thank the students in our laboratory and all our friends who have shared with us their views on large language models and helped with corrections of errors in writing. In particular, we wish to thank Weiqiao Shan, Yongyu Mu, Chenglong Wang, Kaiyan Chang, Yuchun Fan, Hang Zhou, Chuanhao Lv, Xinyu Liu, Tao Zhou, Huiwen Bao, Tong Zheng, Junhao Ruan, Yingfeng Luo, Yuzhang Wu, Yifu Huo, Xiaoqian Liu, Yucheng Qiao, Junxiang Zhang, Miaohe Niu, Junxin Wang, Xin Liu, Xinyi Xu, Dan Chen, Xihan Yang, and Jingqi Xiao.</p>
+<p>Tong Xiao and Jingbo Zhu</p>
+<p><em></em></p>
+<h2 id="notation"><span class="num">0</span> 记号</h2>
+<p>1.6</p>
+<div class="tablewrap tight" style="position:relative"><table style=""><tbody>
+<tr><td>\(a\)</td><td>variable</td></tr>
+<tr><td>\(\mathbf{a}\)</td><td>row vector or matrix</td></tr>
+<tr><td>\(\mathbf{a}^\top\)</td><td>transpose of vector or matrix \(\mathbf{a}\)</td></tr>
+<tr><td>\(f(a)\)</td><td>function of \(a\)</td></tr>
+<tr><td>\(\max f(a)\)</td><td>maximum value of \(f(a)\)</td></tr>
+<tr><td>\(\argmax_{a} f(a)\)</td><td>value of \(a\) that maximizes \(f(a)\)</td></tr>
+<tr><td>\(\mathbf{x}\)</td><td>input token sequence to a model</td></tr>
+<tr><td>\(x_j\)</td><td>input token at position \(j\)</td></tr>
+<tr><td>\(\mathbf{y}\)</td><td>output token sequence produced by a model</td></tr>
+<tr><td>\(y_i\)</td><td>output token at position \(i\)</td></tr>
+<tr><td>\(|\mathbf{x}|\) (or \(|\mathbf{y}|\))</td><td>length of sequence \(\mathbf{x}\) (or \(\mathbf{y}\))</td></tr>
+<tr><td>\(V\)</td><td>vocabulary</td></tr>
+<tr><td>\(\theta\)</td><td>model parameters</td></tr>
+<tr><td>\(\Pr(a)\)</td><td>probability of \(a\)</td></tr>
+<tr><td>\(\Pr(a|b)\)</td><td>conditional probability of \(a\) given \(b\)</td></tr>
+<tr><td>\(\Pr(\cdot|b)\)</td><td>probability distribution of a variable given \(b\)</td></tr>
+<tr><td>\(\Pr_{\theta}(a)\)</td><td>probability of \(a\) as parameterized by \(\theta\)</td></tr>
+<tr><td>\(\mathbb{E}_{a\sim \Pr(a)}[f(a)]\)</td><td>expected value of \(f(a)\) when \(a\) follows the distribution \(\Pr(a)\)</td></tr>
+<tr><td>\(\mathbf{h}_t\)</td><td>hidden state at time step \(t\) in sequential models</td></tr>
+<tr><td>\(\mathbf{H}\)</td><td>matrix of all hidden states over time in a sequence</td></tr>
+<tr><td>\(\mathbf{Q}\), \(\mathbf{K}\), \(\mathbf{V}\)</td><td>query, key, and value matrices in attention mechanisms</td></tr>
+<tr><td>\(\mathrm{Softmax}(\mathbf{A})\)</td><td>Softmax function that normalizes the input vector or matrix \(\mathbf{A}\)</td></tr>
+<tr><td>\(\mathcal{L}\)</td><td>loss function</td></tr>
+<tr><td>\(\mathcal{D}\)</td><td>dataset used for training or fine-tuning a model</td></tr>
+<tr><td>\(\frac{\partial \mathcal{L}}{\partial \theta}\)</td><td>gradient of the loss function \(\mathcal{L}\) with respect to the parameters \(\theta\)</td></tr>
+<tr><td>\(D_{\mathrm{KL}}(p\ ||\ q)\)</td><td>KL divergence between distributions \(p\) and \(q\)</td></tr>
+</tbody></table></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：由作者公开的 LaTeX 源码重排为移动端 HTML，公式与插图内容未改动，图与表按原书编号裁自 PDF；章节标题译为中文并保留英文原名；删去原书页码与索引，参考文献改为锚点。非商业用途，未作删节。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

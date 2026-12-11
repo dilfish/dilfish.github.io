@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>SFT 与弱到强 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m12.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-12"><span class="num">12</span> SFT 与弱到强</h1>
+<p>本篇覆盖 (4.1)–(4.13)，共 13 条编号公式，是第 4 章的前半段。它讲的是<b>指令对齐</b>：怎样把「会续写」的预训练模型变成「会照指令干活」的模型。三块：SFT 的目标函数（(4.1)–(4.7)）、指令泛化的度量（(4.8)–(4.9)）、用弱模型监督强模型（(4.10)–(4.13)）。全篇的核心是 (4.3)：它用一次链式法则把「只对回答算损失」这件事讲成了恒等式，而不是工程上的小技巧。</p>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-2">原文 §4.2</a></p>
+<hr>
+
+<h2 id="s-12-1"><span class="num">12.1</span> 监督微调的目标：(4.1)–(4.4)</h2>
+<p>SFT（supervised fine-tuning）的数据是一堆输入输出对：输入是指令加用户内容，输出是期望的回答。目标很直白——让模型在给定输入时，把输出的概率调到最高：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\hat{\theta}^{+}}\sum_{(\mathbf{x},\mathbf{y})\in\mathcal{D}}\log\mathrm{Pr}_{\hat{\theta}^{+}}(\mathbf{y}\mid\mathbf{x})
+\]
+<span class="eqtag">(4.1)</span></div>
+<p><b>它是什么。</b>\(\mathcal{D}\) 是 SFT 数据集；\(\mathbf{x}=x_0\cdots x_m\) 是输入（指令 + 用户输入），\(\mathbf{y}=y_1\cdots y_n\) 是回答。\(\hat{\theta}\) 是预训练参数，\(\hat{\theta}^{+}\) 表示「在 \(\hat{\theta}\) 基础上被改动的那份参数」，\(\tilde{\theta}\) 是微调结束后的参数。</p>
+<p><b>怎么来的。</b>这就是最大似然：把数据集的联合似然 \(\prod_{(\mathbf{x},\mathbf{y})}\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})\) 取 log，再对参数求 argmax。取 log 是单调变换，不改变最优解的位置，只把连乘变成连加，避免下溢。</p>
+<p><b>为什么写 \(\hat{\theta}^{+}\) 而不直接写 \(\theta\)。</b>原书要强调微调是<b>从预训练参数出发</b>，不是随机初始化。\(\hat{\theta}^{+}\) 是「\(\hat{\theta}\) 加了个扰动」的意思，\(\tilde{\theta}\) 是扰动之后的结果。后文为了简洁会把 \(\hat{\theta}^{+}\) 简写成 \(\theta\)，但起点这件事一直在。</p>
+<p>单条序列的概率按自回归展开：</p>
+<div class="math" style="position:relative">
+\[
+\log\mathrm{Pr}_{\theta}(\mathbf{y}\mid\mathbf{x})=\sum_{i=1}^{n}\log\mathrm{Pr}_{\theta}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\]
+<span class="eqtag">(4.2)</span></div>
+<p><b>它是什么。</b>\(\mathbf{y}_{\lt i}=y_1\cdots y_{i-1}\)。求和范围是 \(i=1\) 到 \(n\)，每一项都是「词表上的一个分布里，取真值 \(y_i\) 那一项的对数」。</p>
+<p><b>怎么来的。</b>链式法则 \(\Pr(y_1\cdots y_n)=\prod_i\Pr(y_i\mid y_{\lt i})\)，取 log 后连乘变连加。条件里再加 \(\mathbf{x}\)，是因为模型是条件生成。</p>
+<p><b>能用来算什么。</b>这是所有实现里真正算的东西：一次前向得到每个位置对全词表的 logits，取出真值 token 的那一列，取 log-softmax，再在回答区间上求和。<b>注意求和从 \(i=1\) 开始</b>，因为 \(y_1\) 已经以 \(\mathbf{x}\) 为条件；而 \(x_0\) 是起始符，不参与。</p>
+<h3>为什么要「只对回答算损失」</h3>
+<p>把 \(\mathbf{x}\) 与 \(\mathbf{y}\) 拼成一条序列 \(\mathrm{seq}_{\mathbf{x},\mathbf{y}}=[\mathbf{x},\mathbf{y}]\)，就可以按普通语言模型的方式训练。链式法则给出：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\log\mathrm{Pr}_{\theta}(\mathrm{seq}_{\mathbf{x},\mathbf{y}})
+&=\log\mathrm{Pr}_{\theta}(\mathbf{x},\mathbf{y})\\
+&=\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{x})}_{\text{置 0}}
++\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{y}\mid\mathbf{x})}_{\text{算损失}}
+\end{aligned}
+\]
+<span class="eqtag">(4.3)</span></div>
+<p><b>它是什么。</b>等式右边有两项：第一项是「模型自己生成输入」的对数概率，第二项是「给定输入生成回答」的对数概率。原书把第一项标成 <i>set to 0</i>、第二项标成 <i>loss computation</i>。</p>
+<p><b>怎么来的。</b>就是条件概率的定义 \(\Pr(\mathbf{x},\mathbf{y})=\Pr(\mathbf{x})\Pr(\mathbf{y}\mid\mathbf{x})\) 取 log。没有近似。</p>
+<p><b>为什么可以「置 0」。</b>因为我们要优化的目标本来就是 (4.1)，即 \(\log\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})\)，没有 \(\log\mathrm{Pr}(\mathbf{x})\) 这一项。把两者拼成一条序列只是为了让实现只需要一次前向；<b>在反向传播时把 \(\mathbf{x}\) 区间的损失权重设为 0</b>，等价于对 (4.1) 求梯度。这是 <b>实现层面的等价</b>，不是把 (4.3) 改写成 (4.1) ——(4.3) 是恒等式，被丢掉的那一项确实存在，只是我们不想让它参与梯度。</p>
+<div class="warn"><span class="tag">易错</span><p>「置 0」不是「把 \(\log\Pr(\mathbf{x})\) 当作 0 代进式子」。如果真代进去，等式就不成立了。正确理解是：<b>目标函数取 (4.3) 的第二项，丢弃第一项</b>；两者之所以能对应同一条拼接序列，是因为前向可以共享。</p></div>
+<p>于是 SFT 可以写成普通语言模型训练的样式：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}\sum_{(\mathbf{x},\mathbf{y})\in\mathcal{D}}\log\mathrm{Pr}_{\theta}(\mathrm{seq}_{\mathbf{x},\mathbf{y}})
+\]
+<span class="eqtag">(4.4)</span></div>
+<p><b>它是什么。</b>形式上与预训练完全一样——对整条序列求对数似然；区别只在反向传播时按位置掩掉输入区间。</p>
+<p><b>能用来算什么。</b>这解释了为什么 SFT 不需要改模型结构、不需要额外的分类头：只要数据准备成「输入 + 回答」的拼接，再给每个位置一个 0/1 的损失权重即可。工程上这就是所谓 <code>labels</code> 里把输入段设成 <code>-100</code> 的做法。</p>
+<div class="key"><span class="tag">结果</span><p>(4.1) 是目标，(4.2) 是展开，(4.3) 是「拼接为什么合法」的证明，(4.4) 是统一实现形式。四条的数学内容其实只有一句：<b>条件似然 = 联合似然减去输入似然</b>。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-2-1">原文 §4.2.1</a></p>
+
+<hr>
+<h2 id="s-12-2"><span class="num">12.2</span> 多轮对话：(4.5)–(4.7)</h2>
+<p>真实对话有 \(K\) 轮，记作 \(\{\mathbf{x}^1,\mathbf{y}^1,\dots,\mathbf{x}^K,\mathbf{y}^K\}\)，\(\mathbf{x}^k\) 是第 \(k\) 轮用户输入，\(\mathbf{y}^k\) 是第 \(k\) 轮回答。目标是每一轮的回答都在「此前的全部对话」条件下概率最大：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}\sum_{k=1}^{K}\log\mathrm{Pr}_{\theta}(\mathbf{y}^{k}\mid\mathbf{x}^{1},\mathbf{y}^{1},\dots,\mathbf{x}^{k})
+\]
+<span class="eqtag">(4.5)</span></div>
+<p><b>它是什么。</b>第 \(k\) 轮的条件是「前 \(k-1\) 轮的问答 + 本轮的用户输入」，<b>不含本轮的 \(\mathbf{y}^k\)</b>。求和是对轮次。</p>
+<p><b>怎么来的。</b>把每一轮当成一次独立的单轮 SFT，条件集合换成对话历史；再对 \(k\) 求和。</p>
+<p><b>问题。</b>直接按 (4.5) 实现要跑 \(K\) 次前向，每次的上下文都比上一次长，总计算量是 \(O(K^2)\) 级别的。</p>
+<p>更省的做法是把整段对话拼成一条序列，一次算完：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\log\mathrm{Pr}_{\theta}(\mathrm{seq})
+&=\log\mathrm{Pr}_{\theta}(\mathbf{x}^{1},\mathbf{y}^{1},\dots,\mathbf{x}^{K},\mathbf{y}^{K})\\
+&=\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{x}^{1})}_{\text{置 0}}
++\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{y}^{1}\mid\mathbf{x}^{1})}_{\text{算损失}}+\cdots\\
+&\quad+\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{x}^{K}\mid\mathbf{x}^{1},\mathbf{y}^{1},\dots,\mathbf{y}^{K-1})}_{\text{置 0}}\\
+&\quad+\underbrace{\log\mathrm{Pr}_{\theta}(\mathbf{y}^{K}\mid\mathbf{x}^{1},\mathbf{y}^{1},\dots,\mathbf{x}^{K})}_{\text{算损失}}
+\end{aligned}
+\]
+<span class="eqtag">(4.6)</span></div>
+<p><b>它是什么。</b>这是 (4.3) 的多轮版本：整段对话的联合概率，按「谁在说话」切成 \(2K\) 段，用户输入的段置 0，回答的段算损失。</p>
+<p><b>怎么来的。</b>反复用条件概率定义：\(\log\Pr(a,b,c)=\log\Pr(a)+\log\Pr(b\mid a)+\log\Pr(c\mid a,b)\)。把 \(a,b,c\) 换成每一轮的 \(\mathbf{x}^k,\mathbf{y}^k\)。</p>
+<p><b>为什么不重不漏。</b>右边所有段拼起来正好是整条序列，每一段的条件都精确到前一段为止；丢掉的那些段（用户输入）对应的正是 (4.5) 里没有的项，所以剩下的和就是 (4.5)。</p>
+<p>SFT 的最终形式就是对数据集里的整条对话取最大似然：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}\sum_{\mathrm{seq}\in\mathcal{D}}\log\mathrm{Pr}_{\theta}(\mathrm{seq})
+\]
+<span class="eqtag">(4.7)</span></div>
+<p><b>它是什么。</b>\(\mathrm{seq}\) 是任意一条拼接好的对话序列。这一行与 (4.4) 同形，说明单轮与多轮在实现上是同一件事。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.6) 的掩码必须<b>逐轮</b>设置：\(\mathbf{x}^k\) 全部不计损失、\(\mathbf{y}^k\) 全部计损失。常见错误是把整段对话只掩掉第一段，或者把角色标记（<code>User:</code> / <code>Assistant:</code>）也算进回答——后者会让模型学会生成角色名，而不是回答内容。另外 \(\mathbf{x}^k\) 的条件里含 \(\mathbf{y}^{k-1}\)，说明损失段与上下文段是交错的，不能简单按「前半 / 后半」切。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-2-1">原文 §4.2.1</a></p>
+
+<hr>
+<h2 id="s-12-3"><span class="num">12.3</span> 指令泛化怎么量：(4.8)–(4.9)</h2>
+<p>「泛化」在这里有两个层次。第一个是<b>任务内</b>泛化：指令固定为 \(\mathbf{c}^{*}\)，换输入还能做对。设 \(\mathcal{Z}\) 是新输入集合，\(\mathrm{P}(\mathbf{c},\mathbf{z},\mathbf{y})\) 是性能指标（越大越好），要求平均性能超过阈值 \(\epsilon\)：</p>
+<div class="math" style="position:relative">
+\[
+\frac{1}{|\mathcal{Z}|}\sum_{\mathbf{z}'\in\mathcal{Z}}\mathrm{P}(\mathbf{c}^{*},\mathbf{z}',\mathbf{y}')>\epsilon
+\]
+<span class="eqtag">(4.8)</span></div>
+<p><b>它是什么。</b>\(\mathbf{z}'\) 是新输入，\(\mathbf{y}'\) 是模型对它的输出。左边是新输入上的平均性能。</p>
+<p><b>怎么来的。</b>把「平均」写成 \(1/|\mathcal{Z}|\sum\)，就是经验平均的定义。它是 (4.1) 的评估版：训练时最大化似然，评估时算任务指标。</p>
+<p>第二个是<b>任务间</b>泛化：指令和输入都换，即在新任务上也能做：</p>
+<div class="math" style="position:relative">
+\[
+\frac{1}{|\mathcal{D}|}\sum_{(\mathbf{c}',\mathbf{z}')\in\mathcal{D}}\mathrm{P}(\mathbf{c}',\mathbf{z}',\mathbf{y}')>\epsilon
+\]
+<span class="eqtag">(4.9)</span></div>
+<p><b>它是什么。</b>\(\mathcal{D}\) 是「新指令 + 新输入」的集合，\(\mathbf{c}'\) 是从未见过的指令。</p>
+<p><b>能用来算什么。</b>(4.8) 是同一任务的留出集；(4.9) 是跨任务留出集，也是真正的「指令跟随」检验。两者的差别在于变化了几个维度：前者只变 \(\mathbf{z}\)，后者同时变 \(\mathbf{c}\) 与 \(\mathbf{z}\)。</p>
+<div class="warn"><span class="tag">易错</span><p>\(\mathrm{P}\) 不是概率，是性能指标（准确率、胜率、BLEU 都行），所以 (4.8)(4.9) 里的 \(\mathbf{y}'\) 是被「评分」的，不是被积分的。不要把 \(\mathrm{P}(\mathbf{c},\mathbf{z},\mathbf{y})\) 误读成 \(\Pr(\mathbf{y}\mid\mathbf{c},\mathbf{z})\)。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-2-3">原文 §4.2.3</a></p>
+
+<hr>
+<h2 id="s-12-4"><span class="num">12.4</span> 弱到强：(4.10)–(4.13)</h2>
+<p>当手头的模型已经很强，找不到更强的监督者时，能不能反过来用<b>弱模型</b>监督强模型？这就是 weak-to-strong generalization。最朴素的做法是让弱模型先生成答案，强模型去拟合：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}\sum_{\mathbf{x}\in X}\log\mathrm{Pr}_{\theta}^{s}(\hat{\mathbf{y}}\mid\mathbf{x})
+\]
+<span class="eqtag">(4.10)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Pr}^{w}\) 是弱模型，\(\hat{\mathbf{y}}=\arg\max_{\mathbf{y}}\mathrm{Pr}^{w}(\mathbf{y}\mid\mathbf{x})\) 是它的预测；\(\mathrm{Pr}^{s}_{\theta}\) 是强模型。\(X\) 是一批输入（指令 + 用户输入）。</p>
+<p><b>怎么来的。</b>把 (4.1) 的数据集换成「弱模型生成的硬标签」，就是把微调问题转成了知识蒸馏，而且是最粗的那一档：只学一个样本，不学分布。</p>
+<p><b>风险。</b>强模型可能只是模仿弱模型的错误。所以需要度量：弱监督到底补回了多少差距？</p>
+<p>定义三个性能：\(\mathrm{P}_{\mathrm{weak}}\)（弱模型）、\(\mathrm{P}_{\mathrm{weak}\to\mathrm{strong}}\)（用弱模型微调后的强模型）、\(\mathrm{P}_{\mathrm{ceiling}}\)（用真值微调的强模型，天花板）。性能恢复率 PGR 为</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{PGR}=\max\left\{0,\ \frac{\mathrm{P}_{\mathrm{weak}\to\mathrm{strong}}-\mathrm{P}_{\mathrm{weak}}}{\mathrm{P}_{\mathrm{ceiling}}-\mathrm{P}_{\mathrm{weak}}}\right\}
+\]
+<span class="eqtag">(4.11)</span></div>
+<p><b>它是什么。</b>分子是「弱监督带来的提升」，分母是「弱模型与天花板之间的总差距」。PGR \(=1\) 表示完全补齐，\(=0\) 表示毫无提升，负值被截断为 0。</p>
+<p><b>怎么来的。</b>把提升幅度按总差距归一化。之所以要 \(\max\{0,\cdot\}\)，是因为弱监督可能让性能低于弱模型，负的「恢复率」没有解释意义。</p>
+<p><b>注意分母。</b>是 \(\mathrm{P}_{\mathrm{ceiling}}-\mathrm{P}_{\mathrm{weak}}\)，不是 \(1-\mathrm{P}_{\mathrm{weak}}\)。只有当指标以 1 为上界且天花板恰好等于 1 时，两种写法才一样。不要混。</p>
+<p>除了硬标签，还可以直接对齐分布，用 KL：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{kd}}=D_{\mathrm{KL}}\bigl(\mathrm{Pr}^{w}(\cdot\mid\mathbf{x})\,\|\,\mathrm{Pr}^{s}_{\theta}(\cdot\mid\mathbf{x})\bigr)
+\]
+<span class="eqtag">(4.12)</span></div>
+<p><b>它是什么。</b>教师是弱模型 \(\mathrm{Pr}^{w}\)，学生是强模型 \(\mathrm{Pr}^{s}_{\theta}\)，KL 在整个词表上取值。</p>
+<p><b>怎么来的。</b>KL 的定义 \(D_{\mathrm{KL}}(P\|Q)=\sum_{v}P(v)\log\frac{P(v)}{Q(v)}\)。展开成「教师熵（常数）− 交叉熵」，所以最小化 KL 等价于最小化交叉熵 \(\mathbb{E}_{v\sim P^w}[-\log P^s(v)]\)。</p>
+<p><b>为什么比 (4.10) 信息多。</b>(4.10) 每个位置只给一个词（one-hot 目标），(4.12) 给整个分布，教师对「次优候选」的偏好也传给了学生。代价是每步要算全词表的 KL，显存与算力都更高。</p>
+<p>把 KL 加进原始语言模型损失，得到</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}\sum_{(\mathbf{x},\mathbf{y})\in\mathcal{D}}\log\mathrm{Pr}_{\theta}^{s}(\mathbf{y}\mid\mathbf{x})-\lambda\cdot\mathcal{L}_{\mathrm{kd}}
+\]
+<span class="eqtag">(4.13)</span></div>
+<p><b>它是什么。</b>第一项是普通的 SFT 损失（拟合真值数据），第二项是蒸馏损失（拟合弱模型），\(\lambda\) 控制两者的权重。</p>
+<p><b>怎么来的。</b>就是拉格朗日式加权：既不想丢掉真值监督，又想让弱模型的分布起作用。符号上写成「argmax（第一项）− λ（第二项）」，等价于 minimization 里的「−第一项 + λ 第二项」。</p>
+<p><b>能用来算什么。</b>\(\lambda\) 可以随训练<b>逐步衰减</b>：一开始依赖弱模型（提供密集信号），后面逐渐回到真值监督（避免被弱模型的天花板卡住）。这也是「弱到强」论文里的典型做法。</p>
+<div class="key"><span class="tag">结果</span><p>(4.10) 是硬标签蒸馏，(4.12) 是软分布蒸馏，(4.13) 把软蒸馏与真值监督加权。(4.11) 则是一个<b>评估</b>公式：它不问「像不像教师」，而问「补回了多少与天花板之间的差距」。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(4.11) 的分子、分母都以「弱模型」为基准。如果把分母写成「天花板减零」或「天花板减当前强模型」，含义就变成绝对性能或相对提升，不再是「恢复率」。另外 (4.13) 的 \(\lambda\) 与 (4.12) 的 KL 都作用在<b>整个分布</b>上，若实现时只对 top-\(k\) 近似，就要说明这一点。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-2-4">原文 §4.2.4</a></p>
+
+<hr>
+<h2 id="s-12-5"><span class="num">12.5</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(4.1)</td><td>SFT = 条件似然最大化，起点是预训练参数</td></tr>
+<tr><td>(4.2)</td><td>序列概率按 token 展开成求和</td></tr>
+<tr><td>(4.3)</td><td>联合似然 = 输入似然 + 回答似然；前者置 0</td></tr>
+<tr><td>(4.4)</td><td>拼接序列上的普通语言模型训练</td></tr>
+<tr><td>(4.5)</td><td>多轮对话：每轮回答以历史为条件</td></tr>
+<tr><td>(4.6)</td><td>多轮的链式展开；用户段置 0</td></tr>
+<tr><td>(4.7)</td><td>数据集层面的最终写法</td></tr>
+<tr><td>(4.8)</td><td>任务内泛化：新输入上的平均性能</td></tr>
+<tr><td>(4.9)</td><td>任务间泛化：新指令 + 新输入</td></tr>
+<tr><td>(4.10)</td><td>弱模型生成硬标签，强模型拟合</td></tr>
+<tr><td>(4.11)</td><td>PGR：补回多少与天花板之间的差距</td></tr>
+<tr><td>(4.12)</td><td>弱→强的分布蒸馏（KL）</td></tr>
+<tr><td>(4.13)</td><td>真值损失 + λ·蒸馏损失</td></tr>
+</tbody></table></div>
+<p>下一篇进入第 4 章后半：MDP 建模 (4.14)–(4.17)、策略梯度 (4.18)–(4.32)、奖励模型 (4.33)–(4.38)、PPO (4.39)–(4.56)。</p>
+<div class="further"><span class="tag">延伸</span><p>SFT 的另一种讲法与 LoRA 等参数高效方法见 <a href="../rlhfmath/index.html">RLHF 的数学</a> 第 2 篇；对话模板与掩码的工程细节见 <a href="../bllmmath/index.html">bllmmath</a>；弱到强的原始实验见原文引用的 Burns et al. (2023)。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

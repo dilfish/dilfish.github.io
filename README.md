@@ -28,6 +28,8 @@
 | `islmath/` | 《ISLP 的数学》—— 原书公式逐条推导，14 篇 |
 | `thellm/` | 《Large Language Models》—— 原书副本（英文正文 + 全图），23 篇 |
 | `thellmmath/` | 《Large Language Models》公式推导手册，17 篇 |
+| `fllm/` | 《大语言模型基础》—— Tong Xiao / Jingbo Zhu《Foundations of Large Language Models》站内副本（英文正文 + 全图 + 表），8 篇 |
+| `fllmmath/` | 《大语言模型的数学（FLLM）》—— 原书 313 条编号公式逐条推导，编号与原书一致，18 篇 |
 | `llms.txt` | 给 LLM 用的站点索引：每个系列一节，列出全部章节的标题与绝对链接 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 

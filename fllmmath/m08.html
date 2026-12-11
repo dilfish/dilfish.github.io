@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>记忆：压缩、FIFO、kNN · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m08.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-8"><span class="num">8</span> 记忆：压缩、FIFO、kNN</h1>
+<p>本篇覆盖 (2.52)–(2.69)，共 18 条编号公式。主线只有一句：<b>把「全部历史」换成「固定大小的状态」</b>。\(O(i)\) 的 KV cache (2.52)–(2.53) 先换成窗口均值 (2.54)–(2.55)，再换成可递推的累计均值 (2.56)–(2.57)，然后抽象成任意更新函数 (2.58)–(2.60)、分层记忆 (2.61)–(2.63)、以及「检索 + 门控」的 kNN 记忆 (2.64)–(2.69)。最值得写细的一步是 (2.56) 与 (2.57) 的等价——用归纳法。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3">原文 §2.3.3</a></p>
+<hr>
+
+<h2 id="s-8-1"><span class="num">8.1</span> 记忆就是 KV cache：(2.52)–(2.53)</h2>
+<p>先写一个最一般的注意力，把历史交给一个「记忆」对象：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}(\mathbf{q}_i,\mathrm{Mem})
+=\mathrm{Att}_{\mathrm{qkv}}(\mathbf{q}_i,\mathbf{K}_{\le i},\mathbf{V}_{\le i})
+\]
+<span class="eqtag">(2.52)</span></div>
+<p><b>它是什么。</b>最朴素的取法是 \(\mathrm{Mem}=(\mathbf{K}_{\le i},\mathbf{V}_{\le i})\)——所有历史 key 与 value。此时 (2.52) 就是 (2.47)，没有引入任何近似。问题是 \(|\mathrm{Mem}|\) 随 \(i\) 线性增长。</p>
+<p>固定大小的第一种做法是「只留最近 \(n_c\) 个」：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\bigl(\mathbf{K}_{[i-n_c+1,\,i]},\ \mathbf{V}_{[i-n_c+1,\,i]}\bigr)
+\]
+<span class="eqtag">(2.53)</span></div>
+<p><b>它是什么。</b>\(\mathbf{K}_{[a,b]}\) 表示第 \(a\) 到第 \(b\) 行的子矩阵，共 \(n_c\) 行。这是滑窗注意力：显存与计算都是 \(O(n_c)\)，与 \(i\) 无关。</p>
+<p><b>代价。</b>窗口外的一切被直接丢掉，且是<b>硬截断</b>——第 \(i-n_c\) 个 token 的信息在第 \(i\) 步之后永久消失。如果它是一段关键指令，模型就再也看不到。后面几种方法都是在这个「丢」的方式上做文章。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-1">原文 §2.3.3.1</a></p>
+
+<hr>
+<h2 id="s-8-2"><span class="num">8.2</span> 用均值代替整段：(2.54)–(2.55)</h2>
+<p>与其留 \(n_c\) 个 key，不如把它们压成一个：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\left(\frac{1}{n_c}\sum_{j=i-n_c+1}^{i}\mathbf{k}_j,\ 
+\frac{1}{n_c}\sum_{j=i-n_c+1}^{i}\mathbf{v}_j\right)
+\]
+<span class="eqtag">(2.54)</span></div>
+<p><b>它是什么。</b>窗口内 key 的算术平均与 value 的算术平均。记忆变成两个向量，大小固定且极小。</p>
+<p><b>能用来算什么。</b>一个必须看清的近似：注意力原本是 \(\sum_j\alpha_{ij}\mathbf{v}_j\)（对 value 加权平均），而 (2.54) 先对 value 做<b>等权</b>平均，再让 query 去和「平均后的 key」算一个分数。这两步一般不可交换：</p>
+<div class="math" style="position:relative">
+\[
+\sum_j\alpha_{ij}\mathbf{v}_j\ \ne\ \Bigl(\sum_j\alpha_{ij}\Bigr)\cdot\frac{1}{n_c}\sum_j\mathbf{v}_j
+\]</div>
+<p>右边等于「所有位置同权重」，丢掉了「query 只关注其中几个」的能力。所以压缩均值只适合历史整体同质的场景；一旦需要精确回忆某个位置，就会失败。</p>
+<p>给不同位置不同权重，就得到加权均值：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Mem}&=\bigl(\bar{\mathbf{k}}_i,\ \bar{\mathbf{v}}_i\bigr)\\
+\bar{\mathbf{k}}_i&=\frac{\sum_{j=i-n_c+1}^{i}\beta_{j-i+n_c}\,\mathbf{k}_j}{\sum_{j=1}^{n_c}\beta_j}
+\end{aligned}
+\]
+<span class="eqtag">(2.55)</span></div>
+<p><b>它是什么。</b>\(\beta_1,\dots,\beta_{n_c}\) 是一组预设的正权重，下标 \(j-i+n_c\) 把「窗口内第几个」映射到 \(1..n_c\)：最老的取 \(\beta_1\)，最新的取 \(\beta_{n_c}\)。<b>\(\bar{\mathbf{v}}_i\) 把上式中的 \(\mathbf{k}_j\) 换成 \(\mathbf{v}_j\)，其余不变。</b></p>
+<p><b>怎么来的。</b>这就是加权平均的定义：分子是加权和，分母是权重之和（归一化，保证权重相加为 1）。取所有 \(\beta_j\) 相等，就退化成 (2.54)。</p>
+<p><b>怎么选 \(\beta\)。</b>常见取法是几何衰减 \(\beta_t=\rho^{\,t}\)（\(0\lt\rho\lt1\)），越新权重越大；\(\rho\) 越小，记忆越「短视」。指数衰减还有一个好处：$\sum\beta$ 有闭式，且递推更新时可以把旧记忆乘一个常数，几乎不用重算。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.55) 的分母是 \(\sum_{j=1}^{n_c}\beta_j\)，<b>不随窗口滑动位置变化</b>；分子里的下标 \(j-i+n_c\) 只负责对齐「窗口内次序」。若把分母误写成 \(\sum_{j=i-n_c+1}^{i}\beta_j\)，在没有对齐的情况下会差一个偏移量，窗口早期与晚期权重分布会错位。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-1">原文 §2.3.3.1</a></p>
+
+<hr>
+<h2 id="s-8-3"><span class="num">8.3</span> 全历史均值与它的递推：(2.56)–(2.57)</h2>
+<p>把窗口拉到从头开始：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\left(\frac{\sum_{j=0}^{i}\mathbf{k}_j}{i+1},\ \frac{\sum_{j=0}^{i}\mathbf{v}_j}{i+1}\right)
+\]
+<span class="eqtag">(2.56)</span></div>
+<p><b>它是什么。</b>位置 \(i\) 之前的全部 key/value 的算术平均。分母是 \(i+1\)（从 0 数到 \(i\)）。</p>
+<p>直接算 (2.56) 每步都要扫一遍历史，代价 \(O(i)\)。把它写成递推：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}_{i}=\frac{(\mathbf{k}_i,\mathbf{v}_i)+i\cdot\mathrm{Mem}_{i-1}}{i+1}
+\]
+<span class="eqtag">(2.57)</span></div>
+<p><b>它是什么。</b>新记忆 = 「当前这一对 + 旧记忆乘 \(i\)」再除以 \(i+1\)。注意系数是 \(i\)，不是 \(i+1\)：旧记忆代表前 \(i\) 项的平均，乘上项数 \(i\) 才还原成「前 \(i\) 项之和」。</p>
+<p><b>证明（归纳法）。</b>记 \(\mathbf{S}_i=\sum_{j=0}^{i}\mathbf{k}_j\)（value 部分同理，逐元素）。要证 \(\mathrm{Mem}_i=\mathbf{S}_i/(i+1)\)。</p>
+<ol class="steps">
+<li><b>基础情形 \(i=0\)。</b>\(\mathrm{Mem}_0=\dfrac{(\mathbf{k}_0,\mathbf{v}_0)+0}{1}=(\mathbf{k}_0,\mathbf{v}_0)=\dfrac{\mathbf{S}_0}{1}\)。成立。</li>
+<li><b>归纳假设。</b>设 \(\mathrm{Mem}_{i-1}=\mathbf{S}_{i-1}/i\)。</li>
+<li><b>代入递推。</b>
+\[
+\begin{aligned}
+\mathrm{Mem}_i
+&=\frac{\mathbf{k}_i+i\cdot(\mathbf{S}_{i-1}/i)}{i+1}\\
+&=\frac{\mathbf{k}_i+\mathbf{S}_{i-1}}{i+1}
+=\frac{\mathbf{S}_i}{i+1}
+\end{aligned}
+\]
+最后一步用了 \(\mathbf{S}_i=\mathbf{S}_{i-1}+\mathbf{k}_i\)。归纳完成。</li>
+</ol>
+<div class="key"><span class="tag">结果</span><p>(2.57) 与 (2.56) <b>逐项相等</b>，不是近似；它把 \(O(i)\) 的一次求和换成 \(O(1)\) 的更新。代价是旧信息被「平均」掉：越早的 token 权重越小，且一旦平均就再也取不回来。这正是指数移动平均（EMA）的雏形，只是系数 \(1/(i+1)\) 随 \(i\) 衰减、而不是固定常数。</p></div>
+<p><b>能用来算什么。</b>实现上只需要存一对向量 \(\mathrm{Mem}\) 和一个计数器 \(i\)；每来一个新 token 做一次加权和。显存 \(O(d)\)，与序列长度无关。浮点误差会随步数累积（\(i\) 很大时 \(i/(i+1)\to1\)，新信息几乎加不进去），实际中会定期重算或改用衰减因子 < 1 的 EMA。</p>
+<div class="warn"><span class="tag">易错</span><p>分母是 \(i+1\) 而不是 \(i\)，分子里旧记忆乘的是 \(i\)。写错成 \(\mathrm{Mem}_i=\frac{(\mathbf{k}_i,\mathbf{v}_i)+\mathrm{Mem}_{i-1}}{i+1}\) 会让每次更新过度收缩，几轮之后记忆趋近于 0；写成分母 \(i\) 则第一步就除零。用 \(i=1\) 验证：正确值 \((\mathbf{k}_0+\mathbf{k}_1)/2\)，错误写法会得到 \((\mathbf{k}_1+\mathbf{k}_0/1)/2\) —— 恰好相等，所以要用 \(i=2\) 才能暴露错误：正确 \((\mathbf{k}_0+\mathbf{k}_1+\mathbf{k}_2)/3\)。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-1">原文 §2.3.3.1</a></p>
+
+<hr>
+<h2 id="s-8-4"><span class="num">8.4</span> 抽象成更新函数：(2.58)–(2.60)</h2>
+<p>把「怎么压」抽出来，只保留「有状态、逐步更新」：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\mathrm{Update}(S_{\mathrm{kv}},\mathrm{Mem}_{\mathrm{pre}})
+\]
+<span class="eqtag">(2.58)</span></div>
+<p><b>它是什么。</b>\(S_{\mathrm{kv}}\) 是新来的 key/value 片段（不一定是单个 token），\(\mathrm{Mem}_{\mathrm{pre}}\) 是上一步的记忆，输出新记忆。\(S_{\mathrm{kv}}\) 这个名字在 m00 里提过：它是「缓存下来的 K/V 状态」。</p>
+<p>若一次只来一对，且更新函数与具体位置无关，就写成 RNN 式的递推：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=f\bigl((\mathbf{k}_i,\mathbf{v}_i),\mathrm{Mem}_{\mathrm{pre}}\bigr)
+\]
+<span class="eqtag">(2.59)</span></div>
+<p>FIFO 是其中一种特例：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\mathrm{FIFO}(S_{\mathrm{kv}},\mathrm{Mem}_{\mathrm{pre}})
+\]
+<span class="eqtag">(2.60)</span></div>
+<p><b>它是什么。</b>固定容量的队列：把新片段推入，把最老的片段弹出。与 (2.53) 的滑窗是同一个东西，只是写成「状态更新」的视角。</p>
+<p><b>怎么理解这三条。</b>(2.58) 是接口，(2.59) 是「单步、参数共享」的特例，(2.60) 是「丢最老」的策略。这样写的好处是：后面 (2.61)–(2.63) 的分层记忆、以及现代的状态空间模型，都能塞进同一个接口。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.58) 与 (2.59) 的等号是<b>定义</b>，不是恒等式；把任意 \(\mathrm{Update}\) 当成 \(f\) 会丢掉「一次处理多对」的批处理语义。另外 \(\mathrm{Mem}_{\mathrm{pre}}\) 是<b>上一步</b>的记忆，不是「预训练的记忆」——pre 是 previous。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-1">原文 §2.3.3.1</a></p>
+
+<hr>
+<h2 id="s-8-5"><span class="num">8.5</span> 分层记忆：(2.61)–(2.63)</h2>
+<p>一层记忆不够，就叠两层：短期记忆 \(\mathrm{Mem}\) + 压缩记忆 \(\mathrm{CMem}\)，拼起来做注意力：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+&\mathrm{Att}_{\mathrm{com}}(\mathbf{q}_i,\mathrm{Mem},\mathrm{CMem})\\
+&\quad=\mathrm{Att}_{\mathrm{qkv}}\bigl(\mathbf{q}_i,[\mathrm{Mem},\mathrm{CMem}]\bigr)
+\end{aligned}
+\]
+<span class="eqtag">(2.61)</span></div>
+<p><b>它是什么。</b>方括号表示拼接：把两层记忆的 key/value 摞成一个更大的 \(\mathbf{K},\mathbf{V}\)，再走一次标准注意力。这样 query 可以同时看到「近处细节」与「远处摘要」。</p>
+<p>两层各自用 FIFO 维护：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Mem}=\mathrm{FIFO}\bigl(S^{k}_{\mathrm{kv}},\mathrm{Mem}_{\mathrm{pre}}\bigr)
+\]
+<span class="eqtag">(2.62)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathrm{CMem}=\mathrm{FIFO}\bigl(C^{k}_{\mathrm{kv}},\mathrm{CMem}_{\mathrm{pre}}\bigr)
+\]
+<span class="eqtag">(2.63)</span></div>
+<p><b>它是什么。</b>\(S^{k}_{\mathrm{kv}}\) 与 \(C^{k}_{\mathrm{kv}}\) 是两种不同粒度的片段：一层存细粒度的近邻，一层存粗粒度（比如每 \(w\) 个 token 合一个）的摘要。上标 \(k\) 表示各自的片段长度/层号，书里用上标区分。</p>
+<p><b>能用来算什么。</b>这就是「滑动窗口 + 摘要」的原型：细节看得清但只到 \(n_c\) 步，更早的信息以更粗的粒度保留。代价是每层各有一份容量，总显存是两层之和；收益是在相同预算下覆盖更长的有效上下文。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.61) 的拼接要求两层的 key/value 维度相同（都是 \(d\)），只是<b>行数</b>相加。若两层宽度不同，得先投影到同一宽度，否则根本拼不起来。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-2">原文 §2.3.3.2</a></p>
+
+<hr>
+<h2 id="s-8-6"><span class="num">8.6</span> kNN 记忆与门控：(2.64)–(2.68)</h2>
+<p>另一种思路：不压缩，而是<b>检索</b>——把历史存进外部库，按相似度取回几个近邻。先定义两个注意力：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+&\mathrm{Att}(\mathbf{q}_i,\mathrm{Mem},\mathrm{Mem}_{k\mathrm{nn}})\\
+&\quad=\mathbf{g}\odot\mathrm{Att}_{\mathrm{local}}
++(1-\mathbf{g})\odot\mathrm{Att}_{k\mathrm{nn}}
+\end{aligned}
+\]
+<span class="eqtag">(2.64)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{\mathrm{local}}=\mathrm{Att}(\mathbf{q}_i,\mathrm{Mem})
+\]
+<span class="eqtag">(2.65)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathrm{Att}_{k\mathrm{nn}}=\mathrm{Att}(\mathbf{q}_i,\mathrm{Mem}_{k\mathrm{nn}})
+\]
+<span class="eqtag">(2.66)</span></div>
+<p><b>它们是什么。</b>(2.65) 是本地注意力（看当前窗口），(2.66) 是检索注意力（看取回的近邻），(2.64) 用门 \(\mathbf{g}\) 把两者逐元素混合。\(\mathbf{g}\) 通常在 \([0,1]\)，由一个小网络根据 \(\mathbf{q}_i\) 算出（sigmoid 输出）。</p>
+<p><b>它是什么。</b>可以逐维门控，也可以是标量；逐维时模型能对不同特征采用不同的「信本地 / 信检索」比例。注意两个 \(\mathrm{Att}\) 的输出必须同维（都是 \(d_v\)），否则不能逐元素混合。</p>
+<p>检索出来的近邻怎么变成概率？用核密度：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Pr}_{k\mathrm{nn}}(v\mid\mathbf{h}_i)
+\propto\sum_{\substack{(\mathbf{z}_j,w_j)\in\text{top-}k\\ w_j=v}}
+\exp\bigl(-d(\mathbf{h}_i,\mathbf{z}_j)\bigr)
+\]
+<span class="eqtag">(2.67)</span></div>
+<p><b>它是什么。</b>\(\mathbf{h}_i\) 是当前位置的表示；库里存的是 \((\mathbf{z}_j,w_j)\)——历史位置的表示与它后面出现的词。先取距离最近的 \(k\) 条（\(\text{top-}k\)），对每个候选词 \(v\) 把「指向 \(v\) 的近邻」的核值 \(\exp(-d)\) 加起来，再归一化（\(\propto\) 表示还没除总和）。</p>
+<p><b>怎么来的。</b>这是 Parzen 窗/核密度估计：把每个近邻看成一个以 \(\mathbf{z}_j\) 为中心、宽度由 \(d\) 决定的核，查询点 \(\mathbf{h}_i\) 处的密度是各核在该点的和。核取 \(\exp(-d)\) 时，距离越小贡献越大；若取 \(\exp(-d/T)\)，\(T\) 就是温度：\(T\to0\) 变成「只看最近的一个」，\(T\to\infty\) 变成「所有近邻等权」。</p>
+<p>把它与语言模型自己的分布插值：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Pr}(\cdot\mid\mathbf{h}_i)
+&=\lambda\cdot\mathrm{Pr}_{k\mathrm{nn}}(\cdot\mid\mathbf{h}_i)\\
+&\quad+(1-\lambda)\cdot\mathrm{Pr}_{\mathrm{lm}}(\cdot\mid\mathbf{h}_i)
+\end{aligned}
+\]
+<span class="eqtag">(2.68)</span></div>
+<p><b>它是什么。</b>\(\lambda\in[0,1]\) 是插值系数：\(\lambda=0\) 退回纯语言模型，\(\lambda=1\) 完全靠检索。两者都是词表上的分布，按系数加权仍是一个分布（非负、和为 1）。</p>
+<div class="key"><span class="tag">结果</span><p>(2.67) 给出「记忆里有哪些词跟着出现过」，(2.68) 给出「在多大程度上相信记忆」。(2.64) 的门控与 (2.68) 的 \(\lambda\) 是同一件事的两种位置：一个在注意力层混合，一个在输出分布混合。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(2.67) 的 \(\propto\) 很容易漏掉归一化：不同 \(k\) 或不同温度下，未归一化的值不可比。若直接把它当概率用，\(\lambda\) 的含义会被悄悄改掉。另外 \(d(\cdot,\cdot)\) 必须是距离（越小越近），若误用相似度（越大越近），指数要改成正的 \(e^{+d}\)。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-3">原文 §2.3.3.3</a></p>
+
+<hr>
+<h2 id="s-8-7"><span class="num">8.7</span> 可学习的压缩记忆：(2.69)</h2>
+<p>前面几种压缩都是「人工设计」的（窗口、均值、FIFO）。最后一种是让模型自己学：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{x}'=g(\mathbf{c}_1,\cdots,\mathbf{c}_k,\mathbf{x})
+\]
+<span class="eqtag">(2.69)</span></div>
+<p><b>它是什么。</b>\(\mathbf{c}_1,\dots,\mathbf{c}_k\) 是 \(k\) 个「压缩记忆」向量（可学习参数或由另一网络产生），\(\mathbf{x}\) 是当前输入，\(g\) 把它们融合成新的输入 \(\mathbf{x}'\)。</p>
+<p><b>怎么理解。</b>这就是 prompt tuning / 软提示的祖先：把上下文压成若干个连续的「虚拟 token」，与真实输入一起送进模型。\(g\) 可以是拼接后过一层网络，也可以是交叉注意力。(2.69) 只给了接口，具体形式由模型定。</p>
+<p><b>能用来算什么。</b>好处是压缩率由 \(k\) 控制（常数），且压缩方式可微、可端到端训练；坏处是需要训练，且压缩后的向量不可解释——不像 (2.53) 那样能明确说「忘了哪一段」。</p>
+<p>软提示的完整讨论在 m11（(3.12)–(3.27)），这里只需记住它在记忆谱系里的位置：<b>压缩比固定、但不再对应任何具体的 token</b>。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-3-3-3">原文 §2.3.3.3</a></p>
+
+<hr>
+<h2 id="s-8-8"><span class="num">8.8</span> 谱系表</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>做法</th><th>记忆大小</th><th>丢了什么</th></tr></thead>
+<tbody>
+<tr><td>(2.52) 全量</td><td>\(O(i)\)</td><td>不丢</td></tr>
+<tr><td>(2.53) 窗口</td><td>\(O(n_c)\)</td><td>窗口外全部</td></tr>
+<tr><td>(2.54)–(2.55) 均值</td><td>\(O(d)\)</td><td>位置与个体差异</td></tr>
+<tr><td>(2.56)–(2.57) 累计均值</td><td>\(O(d)\)</td><td>同上，且越老越淡</td></tr>
+<tr><td>(2.60)–(2.63) FIFO / 分层</td><td>\(O(n_c)\)</td><td>按层各自截断</td></tr>
+<tr><td>(2.64)–(2.68) kNN</td><td>\(O(\text{库})\)</td><td>只取回 top-\(k\)</td></tr>
+<tr><td>(2.69) 可学习压缩</td><td>\(O(k)\)</td><td>不可解释</td></tr>
+</tbody></table></div>
+<p>下一篇换一个维度省显存：不压记忆，而是让多个头<b>共享</b>同一份 key/value（MQA、GQA），再加上 ALiBi 的加性位置偏置：(2.70)–(2.83)。</p>
+<div class="further"><span class="tag">延伸</span><p>窗口、分页与驱逐的工程实现见 <a href="../kvcache/09-eviction.html">KV Cache · 驱逐</a> 与 <a href="../kvcache/06-paging.html">KV Cache · 分页</a>；kNN 语言模型的原始工作见 Khandelwal et al. [2020]；软提示见 <a href="m11.html">m11</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

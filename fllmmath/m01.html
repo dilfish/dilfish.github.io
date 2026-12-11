@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>预训练的目标函数 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m01.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-1"><span class="num">1</span> 预训练的目标函数</h1>
+<p>本篇覆盖 (1.1)–(1.7)、(1.9)–(1.10)、(1.15)–(1.16)，共 11 条编号公式。它们只回答一个问题：<b>预训练到底在优化什么</b>。核心链条是 (1.5)→(1.6)→(1.7)：把「每个位置预测下一个词」的交叉熵加起来，再证明它和「最大化整句对数似然」是同一件事。这条等价关系后面每一章都在用。</p>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-1">原文 §1.1–1.2</a></p>
+<hr>
+
+<h2 id="s-1-1"><span class="num">1.1</span> 一个函数装下所有任务</h2>
+<p>原书开头先做了一件看似多余、实际很省事的事：不分编码、生成、翻译，统一写成</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathbf{o}&=g(x_0,x_1,\cdots,x_m;\theta)\\
+&=g_{\theta}(x_0,x_1,\cdots,x_m)
+\end{aligned}
+\]
+<span class="eqtag">(1.1)</span></div>
+<p><b>它是什么。</b>\(x_0,\dots,x_m\) 是输入 token 序列，\(x_0\) 固定为起始符（encoder 用 \([\mathrm{CLS}]\)，decoder 用 \(\langle s\rangle\)）；\(\theta\) 是网络参数；\(g\) 是网络本身。\(g(\cdot;\theta)\) 与 \(g_{\theta}(\cdot)\) 是同一种东西的两种写法：前者把参数写在分号后，后者写成下标。<b>输出 \(\mathbf{o}\) 的类型随任务而变</b>，公式本身不限定它：</p>
+<ul>
+<li>语言模型：\(\mathbf{o}\) 是词表上的分布，形状 \(V\)；</li>
+<li>序列编码：\(\mathbf{o}\) 是表示向量（或一串向量），形状 \(d\) 或 \((m+1)\times d\)；</li>
+<li>seq2seq：\(\mathbf{o}\) 是目标序列上的分布序列，形状 \((n+1)\times V\)。</li>
+</ul>
+<p><b>为什么可以这样写。</b>因为在这三类任务里，网络内部做的事完全相同：把每个 token 变成向量、让它们互相看一眼（自注意力）、再各自投影。不同的只是「最后一层怎么读」和「损失怎么算」。把公共部分抽成 \(g_\theta\)，就能让「预训练」这个概念独立于具体任务：<b>预训练 = 在大量无标注数据上选一个自监督损失，优化 \(\theta\)</b>。</p>
+<p><b>能用来算什么。</b>这句话的一个直接后果是：同一份 \(\hat\theta\) 可以被不同下游任务复用。接分类头就是分类器，接生成头就是生成器。第 1.2–1.3 节的 (1.2)–(1.4) 就是这条思路的展开。</p>
+<div class="warn"><span class="tag">易错</span><p>(1.1) 里没有写「输出长度」和「是否自回归」。读后面的公式时不要默认 \(\mathbf{o}\) 一定是概率分布：在 (1.2) 里它就变成了矩阵 \(\mathbf{H}\)。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-1">原文 §1.1</a></p>
+
+<hr>
+<h2 id="s-1-2"><span class="num">1.2</span> 编码、分类、两个参数集</h2>
+<p>假设已经预训练好一个编码器，参数 \(\hat\theta\)（带帽子表示「训好的、固定的」）。用它把输入序列 \(\mathbf{x}=\{x_0,\dots,x_m\}\) 变成表示：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}=\mathrm{Encode}_{\hat\theta}(\mathbf{x})
+\]
+<span class="eqtag">(1.2)</span></div>
+<p><b>它是什么。</b>\(\mathbf{H}\) 是 \((m+1)\times d\) 的矩阵，第 \(i\) 行是位置 \(i\) 的 \(d\) 维向量 \(\mathbf{h}_i\)。写成行向量堆叠就是</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}=\begin{bmatrix}\mathbf{h}_0\\ \mathbf{h}_1\\ \vdots\\ \mathbf{h}_m\end{bmatrix}
+\]
+</div>
+<p>注意这里的「行」是书里的记法（每个位置一行）；有些实现里习惯写成列，于是形状变成 \(d\times(m+1)\)。两者只差一个转置，公式里的乘法顺序要跟着改。</p>
+<p><b>为什么要单独一个编码器。</b>编码器输出的是<b>表示</b>，不是标签。它本身不能完成任务，必须再挂一个头。设任务头的参数是 \(\omega\)：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\Pr_{\omega,\hat\theta}(\cdot\mid\mathbf{x})
+&=\mathrm{Classify}_{\omega}(\mathbf{H})\\
+&=\mathrm{Classify}_{\omega}\bigl(\mathrm{Encode}_{\hat\theta}(\mathbf{x})\bigr)
+\end{aligned}
+\]
+<span class="eqtag">(1.3)</span></div>
+<p><b>它是什么。</b>\(\Pr_{\omega,\hat\theta}(\cdot\mid\mathbf{x})\) 是标签集上的分布；三项分别指「用分类头」「用编码器」「复合」。为了少写括号，书里把复合记作 \(F_{\omega,\hat\theta}(\cdot)\)。</p>
+<div class="key"><span class="tag">结果</span><p>「预训练 + 微调」的代数本质是<b>函数复合</b>，而两个参数集 \(\hat\theta\) 与 \(\omega\) 的角色不同：\(\hat\theta\) 来自大规模无标注数据，\(\omega\) 通常随机初始化。微调时要决定谁动谁不动，这就有了冻结、部分解冻、全量微调等做法（见 m03）。</p></div>
+<p><b>能用来算什么。</b>对一个新输入，模型输出一个标签分布：</p>
+<div class="math" style="position:relative">
+\[
+F_{\tilde\omega,\tilde\theta}(\mathbf{x}_{\mathrm{new}})
+=\begin{bmatrix}
+\Pr(\mathrm{pos}\mid\mathbf{x}_{\mathrm{new}})\\
+\Pr(\mathrm{neg}\mid\mathbf{x}_{\mathrm{new}})\\
+\Pr(\mathrm{neu}\mid\mathbf{x}_{\mathrm{new}})
+\end{bmatrix}
+\]
+<span class="eqtag">(1.4)</span></div>
+<p>这是 \(3\times1\) 的列向量（书里排成一行，只是版式），三项非负且和为 1（分类头末端是 softmax，书里省略了这一层）。决策规则是取最大项：\(\hat y=\arg\max_y\Pr(y\mid\mathbf{x}_{\mathrm{new}})\)。写成列向量时 argmax 得到的是<b>行号</b>，还要映回标签名。</p>
+<p><b>怎么来的。</b>(1.4) 就是把 (1.3) 中的 \((\omega,\hat\theta)\) 换成微调后的 \((\tilde\omega,\tilde\theta)\)，再把标签集 \(\{\mathrm{pos},\mathrm{neg},\mathrm{neu}\}\) 逐个展开。没有新推导，但它说明了一件事：<b>输出是一个概率单纯形上的点</b>，不是三个独立的分数。</p>
+<div class="warn"><span class="tag">易错</span><p>书里写的是 \(\Pr(\mathrm{positive}\mid\mathbf{x})\)，这是简写——严格写应是 \(\Pr(Y=\mathrm{positive}\mid\mathbf{x})\)，其中 \(Y\) 是标签随机变量。第 1 章的 \(\Pr_\theta(x_{i+1}\mid x_0,\dots,x_i)\) 也一样：省略了「随机变量 = 某个 token」这一层。看到 \(\Pr\) 时先问「对谁取概率」。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-1-2">原文 §1.1.2</a></p>
+
+<hr>
+<h2 id="s-1-3"><span class="num">1.3</span> token 级交叉熵：(1.5) 的展开</h2>
+<p>decoder 在每个位置 \(i\) 只看到前缀 \(x_0,\dots,x_i\)，输出一个词表上的分布，记作 \(\mathrm{Pr}_\theta(\cdot\mid x_0,\dots,x_i)\)，简写为 \(\mathbf{p}^\theta_{i+1}\)。下标是 \(i+1\)，因为它是<b>对第 \(i+1\) 个位置的预测</b>。</p>
+<p>目标分布是 \(\mathbf{p}^{\mathrm{gold}}_{i+1}\)：正确下一个词 \(x_{i+1}\) 的 one-hot 向量。单点损失是交叉熵</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}_\theta(x_0,\dots,x_m)
+=\sum_{i=0}^{m-1}\mathcal{L}\bigl(\mathbf{p}^\theta_{i+1},\mathbf{p}^{\mathrm{gold}}_{i+1}\bigr)
+\]
+</div>
+<div class="math" style="position:relative">
+\[
+=\sum_{i=0}^{m-1}\mathrm{CrossEntropy}\bigl(\mathbf{p}^\theta_{i+1},\mathbf{p}^{\mathrm{gold}}_{i+1}\bigr)
+\]
+<span class="eqtag">(1.5)</span></div>
+<p><b>它是什么。</b>整串的损失是各位置损失之和；求和范围 \(0\le i\le m-1\) 正好是 \(m\) 个预测（第 \(m\) 个位置没有「下一个词」）。\(\mathcal{L}\) 与 \(\mathrm{CrossEntropy}\) 是同一个东西的两种叫法。</p>
+<p><b>怎么来的。</b>交叉熵的定义是两个分布之间的</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{CrossEntropy}(\mathbf{p}^{\mathrm{gold}},\mathbf{p})
+=-\sum_{v\in\mathcal{V}}p^{\mathrm{gold}}(v)\log p(v)
+\]
+</div>
+<p>代 one-hot 的 \(\mathbf{p}^{\mathrm{gold}}\)：只有 \(v=x_{i+1}\) 那一项系数为 1，其余为 0，于是</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{CrossEntropy}\bigl(\mathbf{p}^\theta_{i+1},\mathbf{p}^{\mathrm{gold}}_{i+1}\bigr)
+=-\log\mathbf{p}^\theta_{i+1}(x_{i+1})
+\]
+\[
+=-\log\mathrm{Pr}_\theta(x_{i+1}\mid x_0,\dots,x_i)
+\]
+</div>
+<p>所以 (1.5) 也可以写成「负对数似然之和」。这一步是后面所有「CE 与 NLL 等价」说法的出处。</p>
+<div class="key"><span class="tag">结果</span><p>对 one-hot 目标，交叉熵就是 \(-\log p(\text{正确词})\)。<b>它既是损失，也是负对数似然</b>；最小化它就等于让正确词的概率变大。第 5 章的 (2.13)、第 12 章的 SFT 目标都是这一条的变体。</p></div>
+<p><b>能用来算什么。</b>实现上，(1.5) 对应一行 <code>cross_entropy(logits, labels)</code>。三个容易踩的点：</p>
+<ul>
+<li><b>求和还是平均。</b>(1.5) 是求和。若改成除以 \(m\)，梯度会整体乘 \(1/m\)。两者只差一个与参数无关的正因子，<b>最优解相同</b>，但同一个学习率下的有效步长差 \(m\) 倍。变长序列做 batch 时，按 token 平均比按序列平均更稳，因为长序列不会被稀释。</li>
+<li><b>对数概率从哪来。</b>实际计算先算 logits \(\mathbf{z}\)，再算 <code>log_softmax</code>，不要在 softmax 之后取 log：后者会下溢成 0，再取 log 得 \(-\infty\)。</li>
+<li><b>shift。</b>输入是 \(x_0\dots x_{m-1}\)、标签是 \(x_1\dots x_m\) 时，代码里对应 <code>logits[:, :-1]</code> 对 <code>labels[:, 1:]</code>。漏掉 shift 会让模型学会「复制当前词」，损失照降，效果全错。</li>
+</ul>
+<div class="warn"><span class="tag">易错</span><p>标签平滑（label smoothing）会破坏「CE = 负对数似然」这个等式：此时 \(\mathbf{p}^{\mathrm{gold}}\) 不再是 one-hot，(1.5) 的第二行仍成立，但不能再化简成 \(-\log p(x_{i+1})\)。书里默认 one-hot，第 5 章的 RLHF 目标才显式处理软标签。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-1">原文 §1.2.1</a></p>
+
+<hr>
+<h2 id="s-1-4"><span class="num">1.4</span> 从 (1.6) 到 (1.7)：argmin 为什么能改成 argmax</h2>
+<p>把 (1.5) 在整个数据集 \(\mathcal{D}\) 上求和，得到预训练目标：</p>
+<div class="math" style="position:relative">
+\[
+\hat\theta=\arg\min_{\theta}\sum_{\mathbf{x}\in\mathcal{D}}\mathrm{Loss}_\theta(\mathbf{x})
+\]
+<span class="eqtag">(1.6)</span></div>
+<p>书里紧接着说它与最大似然等价，并给出</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\hat\theta&=\arg\max_{\theta}\sum_{\mathbf{x}\in\mathcal{D}}\log\mathrm{Pr}_\theta(\mathbf{x})\\
+&=\arg\max_{\theta}\sum_{\mathbf{x}\in\mathcal{D}}\sum_{i=0}^{|\mathbf{x}|-2}\log\mathrm{Pr}_\theta(x_{i+1}\mid x_0,\dots,x_i)
+\end{aligned}
+\]
+<span class="eqtag">(1.7)</span></div>
+<p><b>它与 (1.6) 等价的四步。</b></p>
+<ol class="steps">
+<li><b>把 (1.5) 换成负对数。</b>由 1.3 的结论，\(\mathrm{Loss}_\theta(\mathbf{x})=-\sum_{i}\log\mathrm{Pr}_\theta(x_{i+1}\mid x_0,\dots,x_i)\)。</li>
+<li><b>整句概率用链式法则展开。</b>对任意序列（记 \(x_{\le i}=(x_0,\dots,x_i)\)），
+<div class="math" style="position:relative">
+\[
+\mathrm{Pr}_\theta(\mathbf{x})=\prod_{i=0}^{m-1}\mathrm{Pr}_\theta(x_{i+1}\mid x_{\le i})
+\]
+</div>
+取对数把连乘变成连加：\(\log\mathrm{Pr}_\theta(\mathbf{x})=\sum_{i=0}^{m-1}\log\mathrm{Pr}_\theta(x_{i+1}\mid x_{\le i})\)。这一步顺便解决了数值问题：几十个概率相乘会下溢到 0，取对数后是几十个负数相加，量级正常。</li>
+<li><b>抵消常数与符号。</b>于是 \(\mathrm{Loss}_\theta(\mathbf{x})=-\log\mathrm{Pr}_\theta(\mathbf{x})\)。对 \(\theta\) 求 \(\arg\min\) 的 \(-\log\) 就是求 \(\arg\max\) 的 \(+\log\)：\(f\) 与 \(-f\) 的极小点就是极大点。若目标里含 \(1/|\mathcal{D}|\)，它是正数常数，不改变 argmin/argmax；<b>换数据集大小时要注意，它相当于缩放学习率</b>。</li>
+<li><b>把 \(\Pr(x_0)\) 隐去。</b>严格按链式法则，
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\log\mathrm{Pr}(\mathbf{x})&=\log\mathrm{Pr}(x_0)\\
+&\quad+\sum_{i=0}^{m-1}\log\mathrm{Pr}(x_{i+1}\mid x_{\le i})
+\end{aligned}
+\]
+</div>
+而 \(x_0\) 是固定起始符，\(\mathrm{Pr}(x_0)=1\)，首项为 0，于是 (1.7) 只剩求和。</li>
+</ol>
+<p><b>为什么 (1.7) 的下标是 \(|\mathbf{x}|-2\)。</b>设序列共 \(|\mathbf{x}|=m+1\) 个 token。最后一个位置没有下一个词，能预测的位置是 \(x_1,\dots,x_m\)，共 \(m=|\mathbf{x}|-1\) 个。求和写 \(\sum_{i=0}^{|\mathbf{x}|-2}\) 正好是 \(i=0,\dots,m-1\)，与 (1.5) 逐项相同——不是少算，是换了写法。</p>
+<div class="key"><span class="tag">结果</span><p>(1.6) 与 (1.7) 是同一个优化问题的两种写法：前者按「每位置交叉熵」看，后者按「整句似然」看。<b>训练日志里的 loss 是 (1.6)，理论分析（比如似然、困惑度）用 (1.7)</b>。困惑度 \(\mathrm{PPL}=\exp(\text{每 token 平均 NLL})\)，就是把 (1.7) 的平均值再取指数。</p></div>
+<p><b>能用来算什么。</b>这条等价让「用哪个损失」不再是问题，真正要选的是<b>归一化方式</b>：</p>
+<ul>
+<li>按 token 平均：\(\frac{1}{\sum|\mathbf{x}|}\sum\dots\)，梯度尺度与序列长度无关，是最常见的做法；</li>
+<li>按序列平均：\(\frac{1}{|\mathcal{D}|}\sum\dots\)，长序列权重大；</li>
+<li>不除：等价于上面两种乘一个常数，改学习率即可。</li>
+</ul>
+<p>另一种常见写法是用期望代替求和：\(\mathbb{E}_{\mathbf{x}\sim p_{\mathrm{data}}}[-\log\mathrm{Pr}_\theta(\mathbf{x})]\)。经验分布下它就等于 \(\frac{1}{|\mathcal{D}|}\sum\)，所以「训练集求和」是「数据分布期望」的蒙特卡洛估计。</p>
+<div class="warn"><span class="tag">易错</span><p>argmax 与 argmin 互换时，别把「加上正则项」也一起翻掉。若目标写成 \(\min\; \mathrm{Loss}+\lambda\|\theta\|^2\)，换成似然形式就是 \(\max\; \log\mathrm{Pr}-\lambda\|\theta\|^2\)，正则项的符号也要跟着变。书里 (1.6)–(1.7) 没有正则项，所以只看两项。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-1">原文 §1.2.1</a></p>
+
+<hr>
+<h2 id="s-1-5"><span class="num">1.5</span> 编码器的预训练目标：(1.9) 与 (1.10)</h2>
+<p>编码器没有「下一个词」可用，只能自己造监督信号：把一部分位置遮住，让模型从<b>其余全部位置</b>（左右都有）还原它们。设被遮位置的集合是 \(\mathcal{A}(\mathbf{x})\)，遮住之后的序列是 \(\bar{\mathbf{x}}\)。最大化：</p>
+<div class="math" style="position:relative">
+\[
+(\widehat{\mathbf{W}},\hat\theta)=\arg\max_{\mathbf{W},\theta}\sum_{\mathbf{x}\in\mathcal{D}}\sum_{i\in\mathcal{A}(\mathbf{x})}\log\mathrm{Pr}^{\mathbf{W},\theta}_i(x_i\mid\bar{\mathbf{x}})
+\]
+<span class="eqtag">(1.9)</span></div>
+<p>等价地，最小化交叉熵：</p>
+<div class="math" style="position:relative">
+\[
+(\widehat{\mathbf{W}},\hat\theta)=\arg\min_{\mathbf{W},\theta}\sum_{\mathbf{x}\in\mathcal{D}}\sum_{i\in\mathcal{A}(\mathbf{x})}\mathrm{CrossEntropy}\bigl(\mathbf{p}^{\mathbf{W},\theta}_i,\mathbf{p}^{\mathrm{gold}}_i\bigr)
+\]
+<span class="eqtag">(1.10)</span></div>
+<p><b>它是什么。</b>三个细节和 (1.5)–(1.7) 不同：</p>
+<ul>
+<li><b>多了一个参数 \(\mathbf{W}\)。</b>它是编码器顶部那个 softmax 层的权重：\(\mathrm{Softmax}_{\mathbf{W}}(\mathbf{H})=\mathrm{Softmax}(\mathbf{H}\mathbf{W})\)。它与 \(\theta\) 一起训，预训练结束后就被丢掉（下游任务换自己的头）。</li>
+<li><b>求和只在被遮位置。</b>未遮位置的目标是「复制输入」，没有信息量，所以不进损失。这就是 \(\mathcal{A}(\mathbf{x})\) 的作用。</li>
+<li><b>条件集合是 \(\bar{\mathbf{x}}\) 全体。</b>不像 (1.5) 只看前缀，这里看整个被破坏的句子——所以叫双向。</li>
+</ul>
+<p><b>怎么来的。</b>从「重构」的似然出发：目标是最大化 \(\mathrm{Pr}(\mathbf{x}\mid\bar{\mathbf{x}})\)。位置之间有对齐关系，未遮位置 \(\bar x_i=x_i\) 概率恒为 1，可以约掉；剩下的就是 \(\prod_{i\in\mathcal{A}(\mathbf{x})}\mathrm{Pr}_i(x_i\mid\bar{\mathbf{x}})\)。取对数、对数据集求和，即 (1.9)。再用 1.3 的交叉熵恒等式，把 \(\log\mathrm{Pr}\) 换成 \(-\mathrm{CrossEntropy}\)，\(\arg\max\) 变 \(\arg\min\)，即 (1.10)。</p>
+<div class="warn"><span class="tag">易错</span><p>(1.10) 不是 (1.9) 的「另一种损失」，而是同一目标的另一种写法。<b>书里 (1.9) 是 \(\arg\max\)、(1.10) 是 \(\arg\min\)</b>，不要把两个箭头记反。另一个坑：\(\mathcal{A}(\mathbf{x})\) 里各位置的预测<b>不是条件独立</b>的——它们共享 \(\bar{\mathbf{x}}\)，所以 (1.9) 的乘积并不等于真实联合分布。这一点 m02 会展开。</p></div>
+<p><b>能用来算什么。</b>这就是 MLM（masked language modeling）的目标函数。工程上它对应「只对 mask 位置的 logits 算 loss」，即先按位置 gather 再求平均；如果整句都算，未遮位置占 85%，梯度会被大量无信息的项稀释。</p>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-2">原文 §1.2.2</a></p>
+
+<hr>
+<h2 id="s-1-6"><span class="num">1.6</span> 编码器-解码器的复合模型：(1.15) 与 (1.16)</h2>
+<p>把编码器和解码器串起来，就得到一个 seq2seq 模型：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{y}=\mathrm{Decode}_{\omega}\bigl(\mathrm{Encode}_{\theta}(\mathbf{x})\bigr)
+=\mathrm{Model}_{\theta,\omega}(\mathbf{x})
+\]
+<span class="eqtag">(1.15)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}\) 是源序列（如待翻译的句子），\(\mathbf{y}\) 是目标序列。\(\mathrm{Encode}_\theta\) 把源序列压成表示，\(\mathrm{Decode}_\omega\) 在表示的条件下一步步生成目标。两个参数集 \(\theta,\omega\) 都是待学的，这一点与 (1.2) 中「\(\hat\theta\) 已知」不同。</p>
+<p><b>怎么来的。</b>这就是函数复合，没有数学推导；真正的信息在<b>形状与依赖</b>上：源端长度 \(m+1\)、目标端长度 \(n+1\)，编码器输出 \((m+1)\times d\) 的 \(\mathbf{H}\)，解码器每步用交叉注意力读它。解码器的第 \(t\) 步概率是 \(\mathrm{Pr}(y_t\mid y_{<t},\mathbf{H})\)，整句概率再连乘，就又回到 (1.5) 的形式。</p>
+<p>训练目标是「去噪重构」：给输入加噪（丢词、打乱、替换），让模型还原原句。</p>
+<div class="math" style="position:relative">
+\[
+(\hat\theta,\hat\omega)=\arg\min_{\theta,\omega}\mathrm{Loss}\bigl(\mathrm{Model}_{\theta,\omega}(\mathbf{x}_{\mathrm{noise}}),\mathbf{x}\bigr)
+\]
+<span class="eqtag">(1.16)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}_{\mathrm{noise}}\) 是破坏后的输入，第二个参数是<b>干净的目标</b>。损失度量两者的差（通常是逐 token 交叉熵）。注意 (1.16) 的 argmin 同时覆盖 \(\theta\) 与 \(\omega\)，不像 (1.9) 那样固定编码器。</p>
+<p><b>为什么这样定义。</b>因为 seq2seq 的数据里「输入」和「输出」本来就是两串不同长度的 token，无法用 (1.5) 的「预测下一个」直接套。加噪自编码给出一个统一框架：输入坏了就修，修的过程就是对齐两串 token；T5 的 span corruption 是它的一个特例——把连续的几个 token 换成一个哨兵符号，目标端只还原被换掉的片段。</p>
+<div class="key"><span class="tag">结果</span><p>(1.15) 说明复合模型只是「编码器接解码器」，(1.16) 说明它的预训练是<b>以干净序列为目标的监督学习</b>。三个参数集的关系：编码器 \(\theta\) 可以来自预训练（如用 BERT 初始化），解码器 \(\omega\) 通常随机初始化，二者一起微调。</p></div>
+<p><b>能用来算什么。</b>实现时 (1.16) 的损失里，目标端通常还要右移一位并加起始符：解码器输入是 \(\langle s\rangle,y_1,\dots,y_{n-1}\)，标签是 \(y_1,\dots,y_n\)。这就是 (1.5) 的 shift 在 seq2seq 里的翻版；源端不计损失，对应 m12 里「只对回答算损失」的同一条原则。</p>
+<div class="warn"><span class="tag">易错</span><p>编号提醒：本篇写的是 (1.15) 与 (1.16)，因为原书第 1 章共有 25 条编号公式。有的二手资料（包括按源码逐条重排的清单）会把一个未编号的脚注公式算进去，导致第 1 章后面整体加 1。以 PDF 与 <a href="../fllm/01-pre-training.html">原文页</a> 的编号为准。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-2-3">原文 §1.2.3</a></p>
+
+<hr>
+<h2 id="s-1-7"><span class="num">1.7</span> 这一篇的三条结论</h2>
+<div class="key"><span class="tag">结果</span><p>1. 所有预训练任务都可以写成「某个函数 \(g_\theta\) + 某个损失」；(1.1) 是不变量。<br>2. 自回归预训练 = 逐位置交叉熵之和 (1.5) = 整句负对数似然 (1.7)，差别只在归一化常数。<br>3. 编码器预训练 (1.9)–(1.10) 与编码器-解码器预训练 (1.15)–(1.16) 把「只预测下一个」放宽成「重构被破坏的部分」，其余结构不变。</p></div>
+<p>下一篇进入 BERT：把 (1.8) 的 softmax 层、(1.11)–(1.14) 的分解顺序、(1.17)–(1.20) 的两个损失逐个推完。之后 m03 处理下游适配，也就是 (1.21)–(1.25)。</p>
+<div class="further"><span class="tag">延伸</span><p>「只对目标序列算损失」在 SFT 里的正式理由见 <a href="m12.html">m12</a>；交叉熵与 KL 的关系见 <a href="../bllmmath/kl-divergence.html">bllmmath · KL 散度</a>；预训练目标在工程上的变体（Z-loss、tie embedding）见 <a href="../bllmmath/index.html">bllmmath</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

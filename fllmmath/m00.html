@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>记号与阅读路径 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m00.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-0"><span class="num">P</span> 记号与阅读路径</h1>
+<p>这一篇没有编号公式。它做三件事：把全书反复出现的符号一次讲清；把最容易混的三个「维度」摆在一起；把本系列的写法与站内其它数学系列对号，避免同一个量在两篇文章里叫两个名字。最后给三条阅读路径。</p>
+<p>全书的地基是原书第 1 章的那一句话：<b>任何语言模型都是一个带参数的函数</b>，输入是一串 token，输出是向量或分布。后面 313 条公式，都是这句话在不同约束下的具体化。</p>
+
+<hr>
+<h2 id="s-0-1"><span class="num">P.1</span> 全书地图：六章、十八篇、313 式</h2>
+<p>原书 6 章共 313 条编号公式。本站按「一篇讲得完的推导量」切成 18 篇，编号区间不重不漏，加起来正好 313。</p>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>原书章</th><th>本书篇</th><th class="num">式数</th></tr></thead>
+<tbody>
+<tr><td>1 预训练</td><td><a href="m01.html">m01</a>–<a href="m03.html">m03</a></td><td class="num">25</td></tr>
+<tr><td>2 生成式模型</td><td><a href="m04.html">m04</a>–<a href="m10.html">m10</a></td><td class="num">105</td></tr>
+<tr><td>3 提示</td><td><a href="m11.html">m11</a></td><td class="num">27</td></tr>
+<tr><td>4 对齐</td><td><a href="m12.html">m12</a>–<a href="m14.html">m14</a></td><td class="num">86</td></tr>
+<tr><td>5 推理</td><td><a href="m15.html">m15</a>、<a href="m16.html">m16</a></td><td class="num">37</td></tr>
+<tr><td>6 推理模型</td><td><a href="m16.html">m16</a>、<a href="m17.html">m17</a></td><td class="num">33</td></tr>
+</tbody></table></div>
+<p>第 2 章独占 105 式，是全书重心：它从「一个 decoder-only Transformer 怎么算」一路推到「长序列怎么省显存、位置怎么外推」。第 5、6 章的公式数不多，但每一条都直接对应推理系统里的一个开关，读的时候建议开着原文的设计目标看。</p>
+<p><a class="src" href="../fllm/index.html">原文目录</a></p>
+
+<hr>
+<h2 id="s-0-2"><span class="num">P.2</span> 序列、向量、函数：三条记号约定</h2>
+<h3>粗体是序列，细体是 token</h3>
+<p>原书用<b>粗体</b>表示一整个序列，用普通斜体表示其中一个元素：</p>
+<div class="math" style="position:relative">\[
+\mathbf{x}=\{x_0,x_1,\cdots,x_m\},\qquad x_i\in\mathcal{V}
+\]</div>
+<p>这里 \(m\) 是「最后一个下标」，序列实际上有 \(m+1\) 个 token（从 0 数到 \(m\)）。\(x_0\) 不是正文里的词，而是人为加在开头的一个特殊符号：encoder 用 \([\mathrm{CLS}]\)，decoder 用 \(\langle s\rangle\)。\(\mathcal{V}\) 是词表，\(V=|\mathcal{V}|\) 是词表大小。</p>
+<div class="key"><span class="tag">约定</span><p>看到 \(\mathbf{x}\) 就想「一串 token」，看到 \(x_i\) 就想「第 \(i\) 个位置上的那个 token」。凡是对整个序列做的操作（编码、拼接、求概率）用粗体写；凡是逐位置的操作（取 embedding、取分布的一行）用细体写。</p></div>
+
+<h3>隐藏状态、embedding 与矩阵</h3>
+<ul>
+<li>\(\mathbf{e}_i\)：token \(x_i\) 的 embedding，\(d\) 维。第 1 章的 (1.14)–(1.15) 就是用它把「给定 token 的概率」改写成「给定 embedding 的概率」。</li>
+<li>\(\mathbf{h}_i\)：第 \(i\) 个位置经过若干层之后的隐藏状态，也是 \(d\) 维。\(\mathbf{h}_0\) 在 BERT 里就是 \([\mathrm{CLS}]\) 位置的那一行，专门用来做整句分类。</li>
+<li>\(\mathbf{H}\)：把所有位置的隐藏状态摞成矩阵，形状 \((m+1)\times d\)。第 (1.8) 式就是它的列写法。</li>
+</ul>
+<p>矩阵记法下，「每个位置各自过一个线性层」写成 \(\mathbf{H}\mathbf{W}\)，其中 \(\mathbf{W}\in\mathbb{R}^{d\times V}\)；结果仍是 \((m+1)\times V\)，<b>每一行</b>是一个位置上对词表的打分。这与「\(m+1\) 个独立的 \(d\to V\) 映射」完全等价，只是把循环写成了乘法。</p>
+
+<h3>概率：三种写法，一个意思</h3>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>写法</th><th>读法</th></tr></thead>
+<tbody>
+<tr><td>\(\Pr_{\theta}(x_{i+1}\mid x_0,\dots,x_i)\)</td><td>参数为 \(\theta\) 的模型在给定前缀后，下一个 token 是 \(x_{i+1}\) 的概率</td></tr>
+<tr><td>\(\Pr_{i+1}^{\theta}\)</td><td>上式那个分布本身（一个 \(V\) 维向量），下标表示「预测的是第 \(i+1\) 个位置」</td></tr>
+<tr><td>\(p_i(y)\)</td><td>位置 \(i\) 的分布在第 \(y\) 个词上的取值；带任务上标时写成 \(p_i(\mathrm{tag}_i)\)、\(p_j^{\mathrm{beg}}\)</td></tr>
+</tbody></table></div>
+<p>这三行在第 1、4、5 章都会出现。<b>分布用粗体或带上标，标量概率用 \(p\) 加括号</b>：\(\mathrm{CrossEntropy}(\mathbf{p},\mathbf{p}^{\mathrm{gold}})\) 里两个参数都是分布，交叉熵才是标量。</p>
+
+<h3>函数：编码、解码、分类、注意力</h3>
+<ul>
+<li>\(\mathrm{Encode}_{\theta}(\cdot)\)：序列 \(\to\) 表示，输出 \(\mathbf{H}\) 或一个定长向量。</li>
+<li>\(\mathrm{Decode}_{\theta}(\cdot)\)：表示 \(\to\) 序列，encoder-decoder 模型里与 encoder 配对出现。</li>
+<li>\(\mathrm{Classify}_{\omega}(\cdot)\)：表示 \(\to\) 标签分布，参数是 \(\omega\)，与编码器的 \(\theta\) 分开。</li>
+<li>\(\mathrm{Att}_{qkv}(\cdot)\)：注意力层；下标 \(qkv\) 表示它同时用到 query、key、value 三组投影。变体有 \(\mathrm{Att}_{\mathrm{local}}\)、\(\mathrm{Att}_{\mathrm{sparse}}\)、\(\mathrm{Att}_{k\mathrm{nn}}\)、\(\mathrm{Att}_{\mathrm{linear}}\)（见 m07、m08）。</li>
+<li>\(\mathrm{Mem}_i\) 与 \(S_{\mathrm{kv}}\)：前者是「到位置 \(i\) 为止被压缩出来的记忆」（m08），后者是「缓存下来的 K/V 状态」（第 2 章 (2.52) 一带）。两者都是「把历史塞进定长状态」，但一个是可学习的压缩，一个是原样缓存。</li>
+</ul>
+<p>带帽子的参数表示「已经训好的」：\(\hat{\theta}\) 是预训练或微调后的编码器参数；\(\tilde{\omega}\) 是下游微调后的任务头参数；\(\hat{\theta}^{+}\) 表示「从 \(\hat{\theta}\) 出发、部分解冻」的那部分参数（见 (1.23)）。</p>
+
+<hr>
+<h2 id="s-0-3"><span class="num">P.3</span> 三个维度：\(m\)、\(d\)、\(V\)</h2>
+<p>新手读 Transformer 的公式，九成的困惑来自把这三个量弄混。它们互相独立：</p>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>量</th><th>是什么</th><th class="num">典型值</th></tr></thead>
+<tbody>
+<tr><td>\(m\)</td><td>序列长度（下标上界；实际 \(m+1\) 个位置）</td><td class="num">\(10^3\)–\(10^6\)</td></tr>
+<tr><td>\(d\)</td><td>隐藏维，每个位置的向量宽度</td><td class="num">\(10^3\)–\(10^4\)</td></tr>
+<tr><td>\(V\)</td><td>词表大小，每个位置输出的分布长度</td><td class="num">\(3\times10^4\)–\(2\times10^5\)</td></tr>
+</tbody></table></div>
+<p>记住三张形状，后面所有公式都能对上号：</p>
+<ul>
+<li>输入与隐藏状态：\((m+1)\times d\)。序列变长，宽度不变。</li>
+<li>输出的 logits：\((m+1)\times V\)。Transformer 一次前向就把所有位置的分布算完，这就是 (2.12) 那句话的意思。</li>
+<li>embedding 参数：\(V\times d\)。它是模型里唯一同时依赖 \(V\) 和 \(d\) 的大矩阵，也是「词表一大、参数就涨」的原因之一。</li>
+</ul>
+<p>注意力里还多一个量：多头把 \(d\) 切成 \(\tau\) 份，每头的宽度是 \(d/\tau\)。第 2 章写 \(\mathbf{q}_i\in\mathbb{R}^{d/\tau}\)、以及 (2.7) 之后的多头拼接，都是在这上面做账。记法上要小心：第 2 章的 \(\tau\) 是<b>头数</b>，不是温度；温度在 (2.5) 一带用 \(T\) 或 \(t\) 表示，在第 5 章的采样里又出现一次，读到时看上下文。</p>
+<div class="warn"><span class="tag">易错</span><p>\(m\) 是「最后一个下标」，不是 token 数。原书在 (1.5) 写 \(\sum_{i=0}^{m-1}\)、(1.7) 写 \(\sum_{i=0}^{|\mathbf{x}|-2}\)，两者是一回事：共 \(m+1\) 个 token，每个位置预测下一个，最后一个位置没有下一个可预测，所以只有 \(m\) 项。见到 \(|\mathbf{x}|-2\) 不要以为漏了一项。</p></div>
+
+<hr>
+<h2 id="s-0-4"><span class="num">P.4</span> 同一件事的两套符号</h2>
+<p>站内还有四个数学系列，覆盖的公式与本系列有重叠。读之前先在这里对号，后文不再重复解释。</p>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>本书</th><th>其它系列</th></tr></thead>
+<tbody>
+<tr><td>状态 \(s_t\)＝前缀 \(\mathbf{y}_{<t}\)</td><td><a href="../rlhfmath/04-policy-gradient.html">RLHF 的数学 · 4</a> 里的 \(s_t\)</td></tr>
+<tr><td>动作 \(a_t\)＝token \(y_t\)</td><td>同上，\(a_t\)</td></tr>
+<tr><td>\(\Pr_{\theta}(y_t\mid \mathbf{x},\mathbf{y}_{<t})\)</td><td>策略 \(\pi_{\theta}(a_t\mid s_t)\)</td></tr>
+<tr><td>轨迹 \(\tau=(\mathbf{x},\mathbf{y})\)</td><td>轨迹 \(\tau\)、样本 \((x,y)\)</td></tr>
+<tr><td>奖励 \(r(\mathbf{x},\mathbf{y})\)</td><td>奖励模型 \(r_{\phi}(x,y)\)</td></tr>
+<tr><td>\(S_{\mathrm{kv}}\)、\(\mathrm{Mem}_i\)</td><td><a href="../kvcache/02-validity.html">KV Cache · 2</a> 的 cache 与 \(n_c\)</td></tr>
+<tr><td>相对位置 \(i-j\)</td><td><a href="../math/index.html">inferserver 的数学</a> 里 RoPE 的 \(t-s\)</td></tr>
+</tbody></table></div>
+<p>两个容易踩的差异：</p>
+<ul>
+<li><b>时间下标。</b>原书第 4 章从 1 开始数（\(a_1,\dots,a_T\)），第 1–2 章从 0 开始数（\(x_0,\dots,x_m\)）。同一篇之内是统一的，跨篇引用时按对方的下标走。</li>
+<li><b>概率的名字。</b>第 4 章用 \(\pi_{\theta}\) 表示策略，第 1–2 章用 \(\Pr_{\theta}\) 表示同一个东西。<b>\(\pi_{\theta}(a_t\mid s_t)\) 与 \(\Pr_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{<t})\) 是同一个数的两种写法</b>，本系列会在 (4.20) 处明确写出这条对应。</li>
+</ul>
+<p>与 <a href="../bllmmath/index.html">bllmmath</a>（从零构建大语言模型的数学）的分工：那边讲「一个注意力层怎么用矩阵算出来」，本系列讲「书上这条编号公式在优化什么」；基础概念（softmax、矩阵乘、交叉熵）那边更全，这里遇到会直接链过去。</p>
+
+<hr>
+<h2 id="s-0-5"><span class="num">P.5</span> 三条阅读路径</h2>
+<p>18 篇不必按顺序读。按你手上的问题选一条：</p>
+<div class="key"><span class="tag">路径 A · 只关心推理</span><p><a href="m04.html">m04</a>（Transformer 的代数）→ <a href="m07.html">m07</a>（注意力的重写）→ <a href="m08.html">m08</a>（记忆）→ <a href="m10.html">m10</a>（RoPE/YaRN）→ <a href="m15.html">m15</a>（解码与投机）。这条线回答：一次前向算什么、长上下文为什么贵、位置怎么外推、解码怎么加速。</p></div>
+<div class="key"><span class="tag">路径 B · 只关心对齐</span><p><a href="m12.html">m12</a>（SFT 为什么只对回答算损失）→ <a href="m13.html">m13</a>（策略梯度与 PPO）→ <a href="m14.html">m14</a>（DPO）。与 <a href="../rlhfmath/index.html">RLHF 的数学</a> 对照读，符号差异见 P.4。</p></div>
+<div class="key"><span class="tag">路径 C · 只关心推理模型</span><p><a href="m16.html">m16</a>（推理时扩展、PRM、过程监督）→ <a href="m17.html">m17</a>（Pass@k 与 Cons@k）。需要先有 <a href="m13.html">m13</a> 的策略梯度基础，以及 <a href="m05.html">m05</a> 的 Bradley–Terry。</p></div>
+<p>如果只是想确认某个符号，回 P.2–P.4 就够了。</p>
+
+<hr>
+<h2 id="s-0-6"><span class="num">P.6</span> 一条公式怎么读</h2>
+<p>每条编号公式都按同一格式展开，举 (1.5) 为例：</p>
+<ul>
+<li><b>它是什么</b>：给出公式本身、逐个解释符号、指出维度与下标范围。</li>
+<li><b>怎么来的</b>：从上一式或定义出发，一步一行；用到等价变形（取 log、换求和顺序、乘 1）会点明依据。</li>
+<li><b>能用来算什么</b>：在训练或推理的哪个环节用到它、实现时对应哪一行、以及常见的错法。</li>
+</ul>
+<p>「易错」框里放的是<b>书里没写、但你一定会踩</b>的坑：求和集合写错、归一化范围写错、把常数当成可省的因子。看到自己的推导与书上差一个常数或一个下标，先看易错框。</p>
+<div class="further"><span class="tag">延伸</span><p>符号的完整清单可以直接看原文的版权页与第 1 章开头：<a class="src" href="../fllm/00-front.html">原文 · 版权、序与记号</a>。原文正文的每一页都在 <a href="../fllm/index.html">《大语言模型基础》</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

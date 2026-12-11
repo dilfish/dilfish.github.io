@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>策略梯度与 PPO · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m13.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-13"><span class="num">13</span> 策略梯度与 PPO</h1>
+<p>本篇覆盖 (4.14)–(4.56)，共 43 条编号公式，是全书最长的一篇。它讲 RLHF 的 RL 部分：把生成过程看成马尔可夫决策过程（(4.14)–(4.17)），推出策略梯度（(4.18)–(4.32)），训练奖励模型（(4.33)–(4.38)），最后落到 PPO（(4.39)–(4.56)）。</p>
+<p>这篇与 <a href="../rlhfmath/index.html">RLHF 的数学</a> 的第 4、5 篇讲的是同一件事，但<b>符号按原书</b>：这里 \(a_t\) 是一个 token、\(s_t\) 是前缀 \((\mathbf{x},\mathbf{y}_{&lt;t})\)，推导链也按原书顺序。两边可以对照读，不必重推。</p>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3">原文 §4.3</a></p>
+<hr>
+
+<h2 id="s-13-1"><span class="num">13.1</span> 把生成写成 MDP：(4.14)–(4.17)</h2>
+<p>原书在这里换了记号，先明确对应关系：</p>
+<ul>
+<li><b>状态</b> \(s_t=(\mathbf{x},\mathbf{y}_{&lt;t})\)：输入加已生成的前缀；</li>
+<li><b>动作</b> \(a_t\)：下一个 token（即 \(y_t\)）；</li>
+<li><b>策略</b> \(\pi_\theta(a\mid s)\)：语言模型在该前缀上下一个词的概率；</li>
+<li><b>奖励</b> \(r_t\)：第 \(t\) 步的即时奖励。RLHF 里通常只在序列末尾给一个奖励，其余步为 0。</li>
+</ul>
+<p>策略与语言模型是同一个东西：</p>
+<div class="math" style="position:relative">
+\[
+\pi(a\mid s)=\mathrm{Pr}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})
+\]
+<span class="eqtag">(4.14)</span></div>
+<p><b>它是什么。</b>左边是 RL 的写法，右边是语言模型的写法。\(a\) 对应 \(y_t\)，\(s\) 对应 \((\mathbf{x},\mathbf{y}_{&lt;t})\)。</p>
+<p><b>怎么来的。</b>定义而已。但它很关键：它意味着<b>不需要为 RL 另建一个模型</b>，同一个 Transformer 既是策略也是似然模型。</p>
+<p>状态价值函数定义为从 \(s\) 出发、按 \(\pi\) 走，未来折扣奖励的期望：</p>
+<div class="math" style="position:relative">
+\[
+V(s)=\mathbb{E}\Bigl[\sum_{t=0}^{\infty}\gamma^{t}r_t\ \Big|\ s_0=s,\pi\Bigr]
+\]
+<span class="eqtag">(4.15)</span></div>
+<p><b>它是什么。</b>\(\gamma\in[0,1]\) 是折扣因子；期望对「所有可能的轨迹」取。<b>它是什么。</b>它回答「站在状态 \(s\) 上看，按当前策略继续走，平均能拿多少」。</p>
+<p><b>怎么来的。</b>把「回报」定义为 \(r_0+\gamma r_1+\gamma^2r_2+\cdots\)，再对轨迹分布取期望。第三行就是把前两行写成求和号的紧凑形式。</p>
+<p>动作价值函数则固定第一步动作：</p>
+<div class="math" style="position:relative">
+\[
+Q(s,a)=\mathbb{E}\Bigl[\sum_{t=0}^{\infty}\gamma^{t}r_t\ \Big|\ s_0=s,a_0=a,\pi\Bigr]
+\]
+<span class="eqtag">(4.16)</span></div>
+<p><b>它是什么。</b>与 \(V\) 的唯一差别是条件里多了 \(a_0=a\)：先强制走这一步，之后才按策略走。</p>
+<p><b>关系。</b>\(V(s)=\sum_a\pi(a\mid s)Q(s,a)\)（对第一步动作求期望）。这条恒等式在 13.3 节推优势函数时要用。</p>
+<p>一条长度为 \(T\) 的轨迹（state-action 序列）的回报，在 \(\gamma=1\) 下就是各步奖励之和：</p>
+<div class="math" style="position:relative">
+\[
+R(\tau)=\sum_{t=1}^{T}r_t
+\]
+<span class="eqtag">(4.17)</span></div>
+<p><b>它是什么。</b>\(\tau=\{(s_1,a_1),\dots,(s_T,a_T)\}\)。原书从 \(t=1\) 起编号，是为了和 \(y_1\cdots y_n\) 对齐；文献里也有从 \(t=0\) 起的写法，不影响推导。</p>
+<div class="warn"><span class="tag">易错</span><p>\(\gamma=1\) 时 (4.15) 的求和是无穷的，只有在有限步后终止（如生成结束）时才收敛。语言生成是有限长，所以这里的「\(\infty\)」实际是「到 EOS 为止」。写代码时不要把 \(V\) 真按无限和展开。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-1">原文 §4.3.1</a></p>
+
+<hr>
+<h2 id="s-13-2"><span class="num">13.2</span> 策略梯度：从期望回报到 log 导数 (4.18)–(4.23)</h2>
+<p>训练目标是让期望回报最大：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+J(\theta)&=\mathop{\mathbb{E}}_{\tau\sim\mathcal{T}}\bigl[R(\tau)\mid\pi_{\theta}\bigr]\\
+&=\sum_{\tau\in\mathcal{T}}\mathrm{Pr}_{\theta}(\tau)R(\tau)\\
+&=\sum_{\tau\in\mathcal{T}}\mathrm{Pr}_{\theta}(\tau)\sum_{t=1}^{T}r_t
+\end{aligned}
+\]
+<span class="eqtag">(4.18)</span></div>
+<p><b>它是什么。</b>\(\mathcal{T}\) 是所有可能轨迹的集合，\(\mathrm{Pr}_\theta(\tau)\) 是策略生成该轨迹的概率。第三行只是把 \(R(\tau)\) 换成它的定义 (4.17)。</p>
+<p><b>怎么来的。</b>期望的定义：离散空间上「取值 × 概率」求和。</p>
+<p>于是优化问题就是</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\theta}J(\theta)
+\]
+<span class="eqtag">(4.19)</span></div>
+<p>要梯度下降就得求 \(\partial J/\partial\theta\)。关键一步是 <b>log-derivative trick</b>：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\frac{\partial J(\theta)}{\partial\theta}
+&=\sum_{\tau\in\mathcal{T}}\frac{\partial\mathrm{Pr}_{\theta}(\tau)}{\partial\theta}R(\tau)\\
+&=\sum_{\tau\in\mathcal{T}}\mathrm{Pr}_{\theta}(\tau)\frac{\partial\mathrm{Pr}_{\theta}(\tau)/\partial\theta}{\mathrm{Pr}_{\theta}(\tau)}R(\tau)\\
+&=\sum_{\tau\in\mathcal{T}}\mathrm{Pr}_{\theta}(\tau)\frac{\partial\log\mathrm{Pr}_{\theta}(\tau)}{\partial\theta}R(\tau)
+\end{aligned}
+\]
+<span class="eqtag">(4.20)</span></div>
+<p><b>它是什么。</b>把「对概率求导」换成「对 log 概率求导」，再乘回概率。这样整体变成「对 \(\mathrm{Pr}_\theta\) 的期望」，可以采样估计。</p>
+<p><b>怎么来的。</b>第二行是恒等变形：乘一个 \(\mathrm{Pr}_\theta(\tau)\) 再除一个同样的量（假设非零）。第三行用 \(\frac{\partial\log f}{\partial\theta}=\frac{1}{f}\frac{\partial f}{\partial\theta}\) 反过来：\(\frac{\partial f/f}{\partial\theta}=\frac{\partial\log f}{\partial\theta}\)。</p>
+<p><b>能用来算什么。</b>现在梯度是<b>期望</b>：\(\mathbb{E}_{\tau\sim\pi_\theta}[\nabla\log\Pr_\theta(\tau)R(\tau)]\)。可以用采样近似——这就是 Monte Carlo 策略梯度。注意 \(R(\tau)\) 不需要可微，这正合 RLHF 的意：奖励可以来自任意黑箱。</p>
+<p>实践中一批轨迹是均匀采的，\(\mathrm{Pr}_\theta(\tau)=1/|\mathcal{T}|\)，所以</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial J(\theta)}{\partial\theta}=\frac{1}{m}\sum_{\tau\in\mathcal{T}}\frac{\partial\log\mathrm{Pr}_{\theta}(\tau)}{\partial\theta}R(\tau)
+\]
+<span class="eqtag">(4.21)</span></div>
+<p><b>它是什么。</b>\(m\) 是这一批的轨迹数（原书正文用 \(m\)，下面的式子用 \(|\mathcal{T}|\)，两者是同一个量的两种写法）。</p>
+<p><b>注意。</b>\(\frac1m\) 是「批平均」，不是对 \(t\) 的平均。若把 sum 换成 mean、把 (4.18) 的 1/|T| 漏掉或重复，学习率的有效值会差一个因子——这在工程上就是「梯度尺度不同」，会直接影响 clip 与 β 的调参。</p>
+<h3>把轨迹概率拆成策略项与动力学项</h3>
+<p>轨迹概率按 MDP 展开：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\frac{\partial\log\mathrm{Pr}_{\theta}(\tau)}{\partial\theta}
+&=\frac{\partial}{\partial\theta}\log\prod_{t=1}^{T}\pi_{\theta}(a_t\mid s_t)\Pr(s_{t+1}\mid s_t,a_t)\\
+&=\frac{\partial}{\partial\theta}\sum_{t=1}^{T}\underbrace{\log\pi_{\theta}(a_t\mid s_t)}_{\text{策略}}
++\frac{\partial}{\partial\theta}\sum_{t=1}^{T}\underbrace{\log\Pr(s_{t+1}\mid s_t,a_t)}_{\text{动力学}}
+\end{aligned}
+\]
+<span class="eqtag">(4.22)</span></div>
+<p><b>它是什么。</b>轨迹概率 = 每一步「选这个动作」的概率 × 「环境转到这个下一状态」的概率，连乘。取 log 变连加，再按「依赖 \(\theta\)」与否分成两项。</p>
+<p><b>怎么来的。</b>链式法则 + log 连乘变连加。第二项不含 \(\theta\)（动力学由环境决定），所以：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial\log\mathrm{Pr}_{\theta}(\tau)}{\partial\theta}=\frac{\partial}{\partial\theta}\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)
+\]
+<span class="eqtag">(4.23)</span></div>
+<p><b>它是什么。</b>动力学项的导数为 0，只剩策略项。这一步把「模型无关」的 RL 与「模型已知」的语言生成统一起来：语言模型的「环境」就是拼接前缀，是确定的，没有可学动力学。</p>
+<div class="key"><span class="tag">结果</span><p>(4.20) 是策略梯度定理的骨架，(4.22) 说明为什么可以只对策略求导，(4.23) 是简化结果。三行合起来：<b>梯度 = 期望[对 log 策略求导 × 回报]</b>。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(4.22) 的第二项 $\Pr(s_{t+1}\mid s_t,a_t)$ 在语言模型里是「拼接下一个 token」的确定性转移，概率为 1，log 为 0，导数当然也是 0。若把它误当成可学参数，就会多出一项永远为零的梯度，白算。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-1">原文 §4.3.1</a></p>
+
+<hr>
+<h2 id="s-13-3"><span class="num">13.3</span> 基线、优势与 A2C：(4.24)–(4.32)</h2>
+<p>把 (4.23) 代回 (4.21)，再把 \(R(\tau)\) 展开成逐步奖励之和：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial J(\theta)}{\partial\theta}
+=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl(\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)\sum_{t=1}^{T}r_t\Bigr)
+\]
+<span class="eqtag">(4.24)</span></div>
+<p><b>它是什么。</b>这就是最朴素的 REINFORCE：每条轨迹的每个 token，梯度乘以「整条轨迹的总回报」。</p>
+<p><b>问题。</b>方差极大。同一条轨迹里，前面已经拿到的奖励与后面的动作无关，却都乘在同一个总回报上；不同轨迹的回报尺度也可能差很多（好的 +2、差的 −50），梯度被少数极端样本主导。</p>
+<h3>减去基线</h3>
+<p>引入一个基线 \(b\)，把总回报拆成「\(t\) 之前的」与「\(t\) 之后的」：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\frac{\partial J(\theta)}{\partial\theta}
+&=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl(\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)\Bigr)\Bigl(\sum_{t=1}^{T}r_t-b\Bigr)\\
+&=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl[\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)\Bigl(\sum_{k=1}^{T}r_k-b\Bigr)\Bigr]\\
+&=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl[\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)\Bigl(\sum_{k=1}^{t-1}r_k+\sum_{k=t}^{T}r_k-b\Bigr)\Bigr]
+\end{aligned}
+\]
+<span class="eqtag">(4.25)</span></div>
+<p><b>它是什么。</b>第一行把 \(\frac{\partial}{\partial\theta}(\sum\log\pi\cdot\sum r)\) 拆成「导数 × 标量」；第二行把 \(\sum r\) 换成 \(\sum r-b\)；第三行把总回报按 \(t\) 切成「之前的 + 之后的」。</p>
+<p><b>为什么减 \(b\) 不影响梯度。</b>对任意只依赖 \(s_t\) 的 \(b\)：</p>
+<div class="math" style="position:relative">
+\[
+\mathbb{E}_{a_t\sim\pi_\theta(\cdot\mid s_t)}\Bigl[\frac{\partial\log\pi_\theta(a_t\mid s_t)}{\partial\theta}b(s_t)\Bigr]
+=b(s_t)\sum_{a}\frac{\partial\pi_\theta(a\mid s_t)}{\partial\theta}
+=b(s_t)\frac{\partial}{\partial\theta}\sum_a\pi_\theta(a\mid s_t)=0
+\]
+</div>
+<p>最后一步因为概率和恒为 1，导数为 0。所以减去基线是<b>无偏的</b>，只是换了一个方差更小的估计量。</p>
+<h3>丢掉「之前」的奖励</h3>
+<p>\(\sum_{k=1}^{t-1}r_k\) 也不依赖 \(a_t\)，同理期望为 0，可以删去：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial J(\theta)}{\partial\theta}
+=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl[\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)\Bigl(\sum_{k=t}^{T}r_k-b\Bigr)\Bigr]
+\]
+<span class="eqtag">(4.26)</span></div>
+<p><b>它是什么。</b>每个动作只和「它之后」的奖励挂钩，这叫<b>因果性</b>（causality）。它比 (4.25) 的方差更小，而且计算量更少。</p>
+<p><b>能用来算什么。</b>实现上就是「回报从后往前累加」的 <code>return_to_go</code>，而不是把整条序列的总分复制给每个位置。所有 GAE 实现都以这一行为起点。</p>
+<h3>把基线取成价值函数</h3>
+<p>取 \(b=V(s_t)\)，就得到优势函数：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+A(s_t,a_t)&=\sum_{k=t}^{T}r_k-b\\
+&=\sum_{k=t}^{T}r_k-V(s_t)
+\end{aligned}
+\]
+<span class="eqtag">(4.27)</span></div>
+<p><b>它是什么。</b>实际拿到的回报减去「按当前策略的期望回报」。正数说明这个动作比平均好，负数说明比平均差。</p>
+<p>代入 (4.26)：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial J(\theta)}{\partial\theta}
+=\frac{1}{|\mathcal{T}|}\sum_{\tau\in\mathcal{T}}\frac{\partial}{\partial\theta}\Bigl(\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)A(s_t,a_t)\Bigr)
+\]
+<span class="eqtag">(4.28)</span></div>
+<p><b>能用来算什么。</b>这就是 <b>A2C</b>（advantage actor-critic）的策略梯度。actor 学策略，critic 学 \(V\) 用来算 \(A\)。</p>
+<p>优势还有两种等价写法。第一种回到 \(Q\) 与 \(V\)：</p>
+<div class="math" style="position:relative">
+\[
+A(s_t,a_t)=Q(s_t,a_t)-V(s_t)
+\]
+<span class="eqtag">(4.29)</span></div>
+<p><b>怎么来的。</b>\(V(s)=\sum_a\pi(a\mid s)Q(s,a)\)，所以 \(Q-V\) 就是「这个动作相对平均」；与 (4.27) 的定义一致。</p>
+<p>第二种把它写成一步的形式：</p>
+<div class="math" style="position:relative">
+\[
+A(s_t,a_t)=r_t+V(s_{t+1})-V(s_t)
+\]
+<span class="eqtag">(4.30)</span></div>
+<p><b>怎么来的。</b>\(Q(s_t,a_t)=\mathbb{E}[r_t+V(s_{t+1})]\)（只走一步，之后按策略走）。把 \(V(s_t)\) 减掉，就得到一步的「惊喜」：实际拿到的 \(r_t\) 加下一状态的价值，减去当前的预期。</p>
+<p>加回折扣因子：</p>
+<div class="math" style="position:relative">
+\[
+A(s_t,a_t)=r_t+\gamma V(s_{t+1})-V(s_t)
+\]
+<span class="eqtag">(4.31)</span></div>
+<p><b>它是什么。</b>这就是 TD 误差（temporal difference error）。它只需要 \(V\)，不需要 \(Q\)，于是 critic 只训练一个网络。</p>
+<p>critic 的损失是 TD 误差的平方：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_v(\omega)=\frac{1}{M}\sum\bigl(r_t+\gamma V_{\omega}(s_{t+1})-V_{\omega}(s_t)\bigr)^2
+\]
+<span class="eqtag">(4.32)</span></div>
+<p><b>它是什么。</b>\(\omega\) 是价值网络参数，\(M\) 是样本数（原书说「\(T\) 个 token 就取 \(M=T\)」）。括号里正是 (4.31)。</p>
+<p><b>怎么来的。</b>把 TD 误差当「预测误差」，做最小二乘。注意「目标」\(r_t+\gamma V_\omega(s_{t+1})\) 里也含 \(\omega\)，实现时通常<b>停梯度</b>（detach），把它当常数，否则会引出额外项。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.32) 的目标含 \(V_\omega(s_{t+1})\)，它是「下一状态的预测」，不是真值。若不 detach，梯度会通过目标回流，最小化的就不是 TD 误差而是另一个量。原文用 \(\frac1M\sum\) 表示「对样本平均」，别把它当成对 \(t\) 求和再除 \(T\) 之外的东西。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-1">原文 §4.3.1（含脚注）</a></p>
+
+<hr>
+<h2 id="s-13-4"><span class="num">13.4</span> 奖励模型：(4.33)–(4.38)</h2>
+<p>RLHF 里的奖励模型是一个「输入+输出 → 标量」的函数：</p>
+<div class="math" style="position:relative">
+\[
+r=\mathrm{Reward}(\mathbf{x},\mathbf{y})
+\]
+<span class="eqtag">(4.33)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}\) 是输入，\(\mathbf{y}\) 是<b>完整</b>的输出。奖励只在整条回答上给一次，不对中间步骤给。</p>
+<p>最简单的实现是拿一个预训练 LLM，取最后一个位置的表示，线性映射到标量：</p>
+<div class="math" style="position:relative">
+\[
+r(\mathbf{x},\mathbf{y})=\mathbf{h}_{\mathrm{last}}\mathbf{W}_{r}
+\]
+<span class="eqtag">(4.34)</span></div>
+<p><b>它是什么。</b>\(\mathbf{h}_{\mathrm{last}}\in\mathbb{R}^{d}\) 是序列 \([\mathbf{x},\mathbf{y}]\) 最后一位的隐状态，\(\mathbf{W}_r\in\mathbb{R}^{d\times1}\)。</p>
+<p><b>为什么取最后一位。</b>因果注意力下，最后一位能看到整条序列，所以它天然是「整条序列的摘要」；前面的位置看不到 \(\mathbf{y}\) 的后半段。</p>
+<p>训练数据是成对偏好 \((\mathbf{x},\mathbf{y}_a,\mathbf{y}_b)\)，标签是「\(a\) 比 \(b\) 好」。Bradley–Terry 模型把比较概率写成奖励差的 sigmoid：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\Pr(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})
+&=\frac{e^{r(\mathbf{x},\mathbf{y}_a)}}{e^{r(\mathbf{x},\mathbf{y}_a)}+e^{r(\mathbf{x},\mathbf{y}_b)}}\\
+&=\frac{e^{r(\mathbf{x},\mathbf{y}_a)-r(\mathbf{x},\mathbf{y}_b)}}{e^{r(\mathbf{x},\mathbf{y}_a)-r(\mathbf{x},\mathbf{y}_b)}+1}\\
+&=\mathrm{Sigmoid}\bigl(r(\mathbf{x},\mathbf{y}_a)-r(\mathbf{x},\mathbf{y}_b)\bigr)
+\end{aligned}
+\]
+<span class="eqtag">(4.35)</span></div>
+<p><b>它是什么。</b>把两个输出的「实力」当成 \(e^{r}\)，选 \(a\) 的概率就是 \(a\) 的实力占总实力的比例。</p>
+<p><b>怎么来的。</b>第二行是分子分母同除 \(e^{r_a}\)；第三行用 \(\mathrm{Sigmoid}(z)=e^{z}/(e^{z}+1)\)，其中 \(z=r_a-r_b\)。注意：<b>只有差值有意义</b>，给所有奖励加同一个常数不改变概率。</p>
+<p><b>与 m05 的关系。</b>m05 的 (2.19)–(2.21) 就是这一条，那里用的记号是 \(r_a-r_b\)；这里是 \(\mathbf{y}_a\succ\mathbf{y}_b\) 的偏好语言。同一个式子。</p>
+<p>损失是负对数似然：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_r(\phi)=-\mathbb{E}_{(\mathbf{x},\mathbf{y}_a,\mathbf{y}_b)\sim\mathcal{D}_r}\bigl[\log\mathrm{Pr}_{\phi}(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})\bigr]
+\]
+<span class="eqtag">(4.36)</span></div>
+<p><b>它是什么。</b>\(\phi\) 是奖励模型的全部参数（Transformer + \(\mathbf{W}_r\)），\(\mathcal{D}_r\) 是偏好数据集。</p>
+<p><b>怎么来的。</b>最大化正确标签的似然 = 最小化它的负 log。等价地，\(\log\mathrm{Sigmoid}(z)=-\log(1+e^{-z})\)，这就是 logistic loss，梯度是 \(\sigma(-z)\)，z 越大损失越小。</p>
+<p>用经验平均近似期望：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_r(\phi)=-\frac{1}{|\mathcal{D}_r|}\sum_{(\mathbf{x},\mathbf{y}_a,\mathbf{y}_b)\in\mathcal{D}_r}\log\mathrm{Pr}_{\phi}(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})
+\]
+<span class="eqtag">(4.37)</span></div>
+<p><b>它是什么。</b>把 (4.36) 的期望换成数据集上的平均。\(1/|\mathcal{D}_r|\) 只差一个常数，影响学习率。</p>
+<p>训练就是</p>
+<div class="math" style="position:relative">
+\[
+\hat{\phi}=\arg\min_{\phi}\mathcal{L}_r(\phi)
+\]
+<span class="eqtag">(4.38)</span></div>
+<div class="key"><span class="tag">结果</span><p>(4.33)–(4.38) 是一个完整的「打分 → 比较 → 训练」链条。要点有两个：奖励只看完整回答；训练目标只依赖奖励差。第二条保证了「奖励的零点」不可辨识——这恰好为 DPO 消掉配分函数埋下伏笔（m14）。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(4.35) 的分母是「两个输出都取指数再相加」，不是「softmax 对词表」。它只比较两个候选，不涉及生成过程。另外 \(\mathbf{y}_a,\mathbf{y}_b\) 的先后顺序在实现中常被随机打乱，标签要跟着换，否则模型学到位置偏差。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-2">原文 §4.3.2</a></p>
+
+<hr>
+<h2 id="s-13-5"><span class="num">13.5</span> 用优势训练策略：(4.39)–(4.44)</h2>
+<p>把 (4.28) 的被积式定义为效用函数：</p>
+<div class="math" style="position:relative">
+\[
+U(\tau;\theta)=\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)A(s_t,a_t)
+\]
+<span class="eqtag">(4.39)</span></div>
+<p><b>它是什么。</b>一条轨迹的「加权 log 概率」：每个动作的 log 概率乘以它的优势。最大化它就是把好动作的概率推高、坏动作压低。</p>
+<p>对应的损失取负期望：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(\theta)=-\mathbb{E}_{\tau\sim\mathcal{T}}\bigl[U(\tau;\theta)\bigr]=-\mathbb{E}_{\tau\sim\mathcal{T}}\Bigl[\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)A(s_t,a_t)\Bigr]
+\]
+<span class="eqtag">(4.40)</span></div>
+<p><b>它是什么。</b>把「最大化效用」写成「最小化负效用」，这是深度学习框架的惯例。</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\min_{\theta}\mathcal{L}(\theta)
+\]
+<span class="eqtag">(4.41)</span></div>
+<p>换回语言模型的记号，数据集是 \((\mathbf{x},\mathbf{y})\)：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(\theta)=-\mathbb{E}_{(\mathbf{x},\mathbf{y})\sim\mathcal{D}}\bigl[U(\mathbf{x},\mathbf{y};\theta)\bigr]
+\]
+<span class="eqtag">(4.42)</span></div>
+<div class="math" style="position:relative">
+\[
+U(\mathbf{x},\mathbf{y};\theta)=\sum_{t=1}^{T}\log\pi_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})A(\mathbf{x},\mathbf{y}_{\lt t},y_t)
+\]
+<span class="eqtag">(4.43)</span></div>
+<p><b>它是什么。</b>把 (4.39) 的 \(s_t\) 展开成 \((\mathbf{x},\mathbf{y}_{&lt;t})\)、\(a_t\) 换成 \(y_t\)。这里 \(\pi_\theta(y_t\mid\mathbf{x},\mathbf{y}_{&lt;t})=\mathrm{Pr}_\theta(y_t\mid\mathbf{x},\mathbf{y}_{&lt;t})\)。</p>
+<p><b>问题。</b>RLHF 里没有「人写的输出数据集」，只有输入。输出是模型自己采的。所以：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(\theta)=-\mathbb{E}_{\mathbf{x}\sim\mathcal{D}}\mathbb{E}_{\mathbf{y}\sim\pi_{\theta}(\cdot\mid\mathbf{x})}\bigl[U(\mathbf{x},\mathbf{y};\theta)\bigr]
+\]
+<span class="eqtag">(4.44)</span></div>
+<p><b>它是什么。</b>外层对输入采样，内层用<b>当前策略</b>采样输出。这就是 on-policy：数据由正在训练的模型生成。</p>
+<p><b>能用来算什么。</b>这是 PPO 的基本形态。工程上每次更新前先 rollout 一批 \(\mathbf{y}\)，然后用这批数据算梯度；更新几步后数据就「旧」了，必须重新采。off-policy 的修正见下一节。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.44) 的内层期望是对 \(\pi_\theta\) 取的，而 \(\theta\) 又是被优化的参数——「采样分布依赖参数」正是策略梯度需要 log-derivative trick 的原因。若把它当成固定分布直接求导，就会漏掉一项。另外 (4.42) 的 \(\mathcal{D}\) 是输入数据集，不是 (4.36) 的偏好数据集。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-3">原文 §4.3.3</a></p>
+
+<hr>
+<h2 id="s-13-6"><span class="num">13.6</span> 重要性采样与比率：(4.45)–(4.48)</h2>
+<p>为了复用旧策略采到的数据，把 log 概率换成「当前策略 / 参考策略」的比率：</p>
+<div class="math" style="position:relative">
+\[
+U(\tau;\theta)=\sum_{t=1}^{T}\frac{\pi_{\theta}(a_t\mid s_t)}{\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)}A(s_t,a_t)
+\]
+<span class="eqtag">(4.45)</span></div>
+<p><b>它是什么。</b>\(\theta_{\mathrm{ref}}\) 是采样时的策略（参考策略），比率 \(\rho_t=\pi_\theta/\pi_{\mathrm{ref}}\) 叫 importance ratio。\(\rho&gt;1\) 说明当前策略更偏好这个动作。</p>
+<p><b>怎么来的。</b>重要性采样：要估计 \(\mathbb{E}_{\pi_\theta}[f]\)，但样本来自 \(\pi_{\mathrm{ref}}\)，就乘上 \(\frac{\pi_\theta}{\pi_{\mathrm{ref}}}\)。在轨迹层面：</p>
+<div class="math" style="position:relative">
+\[
+J(\theta)=\mathbb{E}_{\tau\sim\pi_{\theta}}\bigl[R(\tau)\bigr]
+\]
+<span class="eqtag">(4.46)</span></div>
+<div class="math" style="position:relative">
+\[
+J(\theta)=\mathbb{E}_{\tau\sim\pi_{\theta_{\mathrm{ref}}}}\Bigl[\frac{\mathrm{Pr}_{\theta}(\tau)}{\mathrm{Pr}_{\theta_{\mathrm{ref}}}(\tau)}R(\tau)\Bigr]
+\]
+<span class="eqtag">(4.47)</span></div>
+<p><b>怎么证明相等。</b>把右边写成求和：</p>
+<div class="math" style="position:relative">
+\[
+\sum_{\tau}\mathrm{Pr}_{\theta_{\mathrm{ref}}}(\tau)\frac{\mathrm{Pr}_{\theta}(\tau)}{\mathrm{Pr}_{\theta_{\mathrm{ref}}}(\tau)}R(\tau)
+=\sum_{\tau}\mathrm{Pr}_{\theta}(\tau)R(\tau)
+\]
+</div>
+<p>中间那个因子约掉了。<b>注意这个等式只在「对整个轨迹空间求和」时成立</b>；实践中只采少量轨迹，于是采样分布的选择开始影响估计的方差。</p>
+<p>在 \(\theta=\theta_{\mathrm{ref}}\) 处对 (4.47) 求导：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\partial}{\partial\theta}\mathbb{E}_{\tau\sim\pi_{\theta_{\mathrm{ref}}}}\Bigl[\frac{\mathrm{Pr}_{\theta}(\tau)}{\mathrm{Pr}_{\theta_{\mathrm{ref}}}(\tau)}R(\tau)\Bigr]\Big|_{\theta=\theta_{\mathrm{ref}}}
+=\mathbb{E}_{\tau\sim\pi_{\theta_{\mathrm{ref}}}}\Bigl[\frac{\partial\mathrm{Pr}_{\theta}(\tau)\big|_{\theta=\theta_{\mathrm{ref}}}}{\partial\theta}R(\tau)\Bigr]
+\]
+<span class="eqtag">(4.48)</span></div>
+<p><b>它是什么。</b>结论：在参考点，这个「替代目标」的梯度与普通策略梯度 (4.20) 完全一致。</p>
+<p><b>怎么来的。</b>\(\mathrm{Pr}_{\theta_{\mathrm{ref}}}\) 与 \(\theta\) 无关，可以当常数提出；在 \(\theta_{\mathrm{ref}}\) 处 \(\frac{1}{\mathrm{Pr}_{\mathrm{ref}}}\frac{\partial\mathrm{Pr}_\theta}{\partial\theta}=\frac{\partial\log\mathrm{Pr}_\theta}{\partial\theta}\)，正是 (4.20) 的形式。</p>
+<div class="key"><span class="tag">结果</span><p>(4.45)–(4.48) 说明：<b>比率不是「改变目标」，而是「换采样分布」</b>。目标在参考点处的梯度不变，所以可以放心用旧数据；偏离越远，替代目标与实际目标差得越多——这正是 clip 要限制的。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(4.47) 的比率是<b>整条轨迹</b>的 \(\mathrm{Pr}_\theta(\tau)/\mathrm{Pr}_{\mathrm{ref}}(\tau)\)，展开后是每个 token 比率的连乘。(4.45) 用的是<b>逐 token 比率</b>，两者并不严格相等；PPO 采用后者（把每个 token 当独立的动作），这是它被称为「近似」的原因之一。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-3">原文 §4.3.3（含脚注）</a></p>
+
+<hr>
+<h2 id="s-13-7"><span class="num">13.7</span> PPO：clip 与 KL 惩罚 (4.49)–(4.56)</h2>
+<p>直接最大化 (4.45) 会让比率无界，一步更新可能把策略推得很远。PPO 的做法是给比率加一个「截断」：</p>
+<div class="math" style="position:relative">
+\[
+U_{\mathrm{clip}}(\tau;\theta)=\sum_{t=1}^{T}\mathrm{Clip}\left(\frac{\pi_{\theta}(a_t\mid s_t)}{\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)},A(s_t,a_t)\right)
+\]
+<span class="eqtag">(4.49)</span></div>
+<p>其中</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+&\mathrm{Clip}\left(\frac{\pi_{\theta}(a_t\mid s_t)}{\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)},A(s_t,a_t)\right)\\
+&=\min\left(\frac{\pi_{\theta}(a_t\mid s_t)}{\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)}A(s_t,a_t),
+\mathrm{bound}\left(\frac{\pi_{\theta}(a_t\mid s_t)}{\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)},1-\epsilon,1+\epsilon\right)A(s_t,a_t)\right)
+\end{aligned}
+\]
+<span class="eqtag">(4.50)</span></div>
+<p><b>它是什么。</b>\(\mathrm{bound}(\rho,1-\epsilon,1+\epsilon)\) 就是把比率夹到 \([1-\epsilon,1+\epsilon]\)。\(\min\) 取「不夹」与「夹」中较小的一个。</p>
+<p><b>怎么来的。</b>这是「悲观界」：在优势为正时，限制比率不能超过 \(1+\epsilon\)；在优势为负时，限制不能低于 \(1-\epsilon\)。两种情况合起来正好是 (4.50) 的 \(\min\)。</p>
+<p><b>为什么越界时梯度为零。</b>分两种情形看：</p>
+<ul>
+<li>\(A&gt;0\)：目标是 \(\min(\rho A,(1+\epsilon)A)\)。当 \(\rho&gt;1+\epsilon\)，第二项更小且与 \(\theta\) 无关，梯度为 0；当 \(\rho\le1+\epsilon\)，梯度是 \(A\nabla\rho\)。</li>
+<li>\(A&lt;0\)：\(\min(\rho A,(1-\epsilon)A)\)。当 \(\rho&lt;1-\epsilon\)，第二项更小且与 \(\theta\) 无关，梯度为 0；当 \(\rho\ge1-\epsilon\)，梯度是 \(A\nabla\rho\)。</li>
+</ul>
+<p>也就是说：<b>已经比参考策略好很多的正确动作、已经差很多的错误动作，都不再被推</b>。这正是「信任区域」的软实现。</p>
+<h3>KL 惩罚</h3>
+<p>clip 之外，PPO 通常再加一个把策略拉回参考模型的惩罚：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Penalty}=\log\pi_{\theta}(\tau)-\log\pi_{\theta_{\mathrm{ref}}}(\tau)
+\]
+<span class="eqtag">(4.51)</span></div>
+<p><b>它是什么。</b>整条轨迹的 log 概率差，也就是 \(\log\frac{\pi_\theta(\tau)}{\pi_{\mathrm{ref}}(\tau)}\)。</p>
+<p>忽略动力学项，逐 token 写开：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Penalty}=\sum_{t=1}^{T}\log\pi_{\theta}(a_t\mid s_t)-\sum_{t=1}^{T}\log\pi_{\theta_{\mathrm{ref}}}(a_t\mid s_t)
+\]
+<span class="eqtag">(4.52)</span></div>
+<p><b>怎么来的。</b>(4.22) 已经证明动力学项与 \(\theta\) 无关、导数为 0；\(\log\pi_\theta(\tau)\) 里只剩策略项。两式相减，动力学项相消。</p>
+<p><b>它是什么。</b>它是 \(\mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}})\) 的一个<b>单样本估计</b>：</p>
+<div class="math" style="position:relative">
+\[
+\mathbb{E}_{\tau\sim\pi_\theta}[\log\pi_\theta(\tau)-\log\pi_{\mathrm{ref}}(\tau)]
+=D_{\mathrm{KL}}(\pi_\theta\|\pi_{\mathrm{ref}})
+\]
+</div>
+<p>把惩罚并入目标：</p>
+<div class="math" style="position:relative">
+\[
+U_{\mathrm{ppo\text{-}clip}}(\tau;\theta)=U_{\mathrm{clip}}(\tau;\theta)-\beta\,\mathrm{Penalty}
+\]
+<span class="eqtag">(4.53)</span></div>
+<p><b>它是什么。</b>\(\beta\) 是惩罚权重。最大化它就相当于「在 clip 的基础上尽量别偏离参考模型」。</p>
+<p>换到语言模型的记号：</p>
+<div class="math" style="position:relative">
+\[
+U_{\mathrm{ppo\text{-}clip}}(\mathbf{x},\mathbf{y};\theta)=U_{\mathrm{clip}}(\mathbf{x},\mathbf{y};\theta)-\beta\,\mathrm{Penalty}
+\]
+<span class="eqtag">(4.54)</span></div>
+<div class="math" style="position:relative">
+\[
+U_{\mathrm{clip}}(\mathbf{x},\mathbf{y};\theta)=\sum_{t=1}^{T}\mathrm{Clip}\left(\frac{\pi_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})}{\pi_{\theta_{\mathrm{ref}}}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})},A(\mathbf{x},\mathbf{y}_{\lt t},y_t)\right)
+\]
+<span class="eqtag">(4.55)</span></div>
+<p>惩罚也写成逐 token：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Penalty}
+&=\log\mathrm{Pr}_{\theta}(\mathbf{y}\mid\mathbf{x})-\log\mathrm{Pr}_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\\
+&=\sum_{t=1}^{T}\log\mathrm{Pr}_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})-\sum_{t=1}^{T}\log\mathrm{Pr}_{\theta_{\mathrm{ref}}}(y_t\mid\mathbf{x},\mathbf{y}_{\lt t})
+\end{aligned}
+\]
+<span class="eqtag">(4.56)</span></div>
+<p><b>它是什么。</b>把 (4.52) 的 \(\pi\) 全部换成 \(\mathrm{Pr}\)，就得到 RLHF 实现里的最终形式。</p>
+<div class="key"><span class="tag">结果</span><p>PPO 的目标 = <b>截断的重要性加权优势</b> − <b>β × 采样式 KL</b>。第一项控制「往哪走」，第二项控制「别走太远」。工程上 \(\beta\) 常做成自适应：KL 超了就调大、低于目标就调小。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(1) 惩罚减的是 \(\log\pi_\theta-\log\pi_{\mathrm{ref}}\)，不是反过来的；方向错了会把策略往外推。(2) (4.51) 的 \(\mathrm{Penalty}\) 是整条轨迹的差，逐 token 展开后仍然是求和，不是平均；用平均会让 β 的有效值随长度漂移。(3) clip 用的是<b>逐 token</b> 比率，而 (4.48) 的理论保证建立在<b>整条轨迹</b>比率上，二者只是近似。(4) \(\pi_\theta(a_t|s_t)\) 与 \(\mathrm{Pr}_\theta(y_t|\mathbf{x},\mathbf{y}_{&lt;t})\) 是同一个东西，读到两种写法不要以为是两个模型。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-3-3">原文 §4.3.3</a></p>
+
+<hr>
+<h2 id="s-13-8"><span class="num">13.8</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(4.14)</td><td>策略 = 下一个 token 的分布</td></tr>
+<tr><td>(4.15)–(4.16)</td><td>V 与 Q：从状态 / 状态动作出发的期望折扣回报</td></tr>
+<tr><td>(4.17)</td><td>轨迹回报 = 奖励之和</td></tr>
+<tr><td>(4.18)–(4.19)</td><td>性能函数 J 与 argmax</td></tr>
+<tr><td>(4.20)–(4.21)</td><td>log-derivative trick；批平均形式</td></tr>
+<tr><td>(4.22)–(4.23)</td><td>轨迹概率拆成策略项与动力学项；只剩策略项</td></tr>
+<tr><td>(4.24)</td><td>REINFORCE：每个 token 乘整条回报</td></tr>
+<tr><td>(4.25)–(4.26)</td><td>减基线；丢掉 t 之前的奖励</td></tr>
+<tr><td>(4.27)</td><td>优势 = 实际回报 − V</td></tr>
+<tr><td>(4.28)</td><td>A2C 策略梯度</td></tr>
+<tr><td>(4.29)–(4.31)</td><td>A = Q − V；一步 TD 形式；加 γ</td></tr>
+<tr><td>(4.32)</td><td>critic 的 MSE 损失（原文脚注）</td></tr>
+<tr><td>(4.33)–(4.34)</td><td>奖励模型；最后隐状态线性打分</td></tr>
+<tr><td>(4.35)</td><td>Bradley–Terry：奖励差的 sigmoid</td></tr>
+<tr><td>(4.36)–(4.38)</td><td>偏好损失；经验平均；训练目标</td></tr>
+<tr><td>(4.39)–(4.44)</td><td>效用函数、负期望损失、语言模型记号、on-policy 期望</td></tr>
+<tr><td>(4.45)</td><td>逐 token 重要性比率</td></tr>
+<tr><td>(4.46)–(4.48)</td><td>重要性采样恒等式；参考点处梯度不变（原文脚注）</td></tr>
+<tr><td>(4.49)–(4.50)</td><td>PPO-clip：min(ρA, bound(ρ)A)</td></tr>
+<tr><td>(4.51)–(4.52)</td><td>KL 惩罚的轨迹形式与逐 token 形式</td></tr>
+<tr><td>(4.53)–(4.56)</td><td>PPO 目标；语言模型记号下的最终三式</td></tr>
+</tbody></table></div>
+<p>下一篇继续第 4 章：listwise 奖励模型 (4.57)–(4.63)、奖励整形 (4.64)–(4.66)、细粒度奖励 (4.67)–(4.72)、DPO (4.73)–(4.82)、逐步对齐与推理时对齐 (4.83)–(4.86)。</p>
+<div class="further"><span class="tag">延伸</span><p>同一套推导的另一种排布（含 GAE 与 GRPO）见 <a href="../rlhfmath/04-policy-gradient.html">RLHF 的数学 · 策略梯度</a>；PPO 的 clip 细节与实现陷阱见 <a href="../rlhfmath/06-rejection-kl.html">RLHF 的数学 · 拒绝采样与 KL</a>；优势估计的统计性质见 <a href="../barmmath/index.html">推理模型的数学</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

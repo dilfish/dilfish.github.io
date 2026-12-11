@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>下游适配与结构化解码 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m03.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-3"><span class="num">3</span> 下游适配与结构化解码</h1>
+<p>本篇覆盖 (1.21)–(1.25)，共 5 条编号公式。它们是第 1 章的收尾：预训练模型怎么接到具体任务上（(1.21)–(1.22)），两个典型任务的损失长什么样（(1.23)–(1.24)），以及<b>结构化解码</b>的第一课——把二维受限 argmax (1.25) 拆成两次一维扫描。书里这一步只是一行，实际推导是本章最值得写细的地方。</p>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-4">原文 §1.4</a></p>
+<hr>
+
+<h2 id="s-3-1"><span class="num">3.1</span> 任务头：(1.21) 与 (1.22)</h2>
+<p>预训练好的 BERT 记作 \(\mathrm{BERT}_{\hat\theta}\)，再挂一个参数为 \(\omega\) 的预测网络：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{y}=\mathrm{Predict}_{\omega}\bigl(\mathrm{BERT}_{\hat\theta}(\mathbf{x})\bigr)
+\]
+<span class="eqtag">(1.21)</span></div>
+<p><b>它是什么。</b>\(\mathbf{x}\) 是输入序列，\(\mathbf{y}\) 是任务输出——分类任务里是标签分布，序列标注里是逐位置的分布序列，阅读理解里是一对起止位置。\(\mathrm{Predict}_\omega\) 可以是单层线性层，也可以是几层 MLP；它决定「怎么读编码器的输出」。</p>
+<p><b>怎么来的。</b>这就是 m01 的 (1.3)，只是把 \(\mathrm{Classify}\) 换成更通用的 \(\mathrm{Predict}\)、把 \(\mathbf{H}\) 直接写进复合。没有新推导，但要注意它和 (1.2) 的分工：(1.2) 只算表示，(1.21) 才算任务。</p>
+<p>有了带标签的数据集 \(\mathcal{D}=\{(\mathbf{x},\mathbf{y}_{\mathrm{gold}})\}\)，就可以微调：</p>
+<div class="math" style="position:relative">
+\[
+(\tilde\omega,\tilde\theta)=\arg\min_{\omega,\hat\theta^{+}}\sum_{(\mathbf{x},\mathbf{y}_{\mathrm{gold}})\in\mathcal{D}}\mathrm{Loss}\bigl(\mathbf{y}_{\omega,\hat\theta^{+}},\mathbf{y}_{\mathrm{gold}}\bigr)
+\]
+<span class="eqtag">(1.22)</span></div>
+<p><b>它是什么。</b>三个参数记号要分清：</p>
+<ul>
+<li>\(\omega\)：任务头参数，随机初始化，一定要训；</li>
+<li>\(\hat\theta^{+}\)：从预训练参数 \(\hat\theta\) 出发、被<b>解冻</b>的那部分编码器参数（上标 \(+\) 表示「可更新的子集」）；</li>
+<li>\(\tilde\omega,\tilde\theta\)：微调后的结果。</li>
+</ul>
+<p>\(\mathrm{Loss}(\mathbf{y}_{\omega,\hat\theta^{+}},\mathbf{y}_{\mathrm{gold}})\) 的第一个参数是模型输出，第二个是金标准。argmin 的范围里<b>没有</b>整个 \(\hat\theta\)，只有解冻的子集——这是它和 m01 (1.16) 的区别（那里 \(\theta,\omega\) 一起训）。</p>
+<p><b>三种冻结策略。</b>(1.22) 的记号允许三种特例：</p>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>策略</th><th>解冻范围</th><th class="num">训练量</th></tr></thead>
+<tbody>
+<tr><td>只训头</td><td>\(\hat\theta^{+}=\varnothing\)</td><td class="num">最小</td></tr>
+<tr><td>部分微调</td><td>顶部几层 / 若干矩阵</td><td class="num">中等</td></tr>
+<tr><td>全量微调</td><td>\(\hat\theta^{+}=\hat\theta\)</td><td class="num">最大</td></tr>
+</tbody></table></div>
+<p><b>能用来算什么。</b>(1.22) 是最小可用的适配目标。工程上真正影响结果的是三件事：学习率（通常比预训练小 1–2 个数量级）、训练轮数（多了会过拟合、且忘掉预训练能力）、以及是否对解冻层用更小的学习率（分层学习率）。</p>
+<div class="warn"><span class="tag">易错</span><p>不要把它读成「\(\theta\) 与 \(\omega\) 一起从头训」。\(\hat\theta^{+}\) 的起点是预训练参数，\(\omega\) 的起点是随机；两者的初始化不同，梯度尺度也不同。这也是为什么微调的学习率通常要单独给头设一个更大的值。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-4">原文 §1.4</a></p>
+
+<hr>
+<h2 id="s-3-2"><span class="num">3.2</span> 序列标注：(1.23) 的逐位置平均</h2>
+<p>NER 这类任务给每个位置 \(i\) 一个标签（如 B-ORG、I-ORG、O）。模型在每个位置输出标签集上的分布 \(p_i\)，训练损失是</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}=-\frac{1}{m}\sum_{i=1}^{m}\log p_i(\mathrm{tag}_i)
+\]
+<span class="eqtag">(1.23)</span></div>
+<p><b>它是什么。</b>\(p_i(\mathrm{tag}_i)\) 是位置 \(i\) 对正确标签的预测概率（注意：不是 \(p_i(\cdot)\)，是它在正确标签上的取值），\(\mathrm{tag}_i\) 是金标准标签。求和从 1 到 \(m\)，除以 \(m\) 得每位置平均。</p>
+<p><b>怎么来的。</b>第 \(i\) 个位置的损失是单点交叉熵 \(-\log p_i(\mathrm{tag}_i)\)（m01 结论）。\(m\) 个位置独立加和，再除以 \(m\) 归一化，即 (1.23)。</p>
+<p><b>为什么除以 \(m\)。</b>三个理由：</p>
+<ul>
+<li>不同样本长度不同，按位置平均后量级一致，batch 内可以直接相加；</li>
+<li>学习率不随句长漂移；</li>
+<li>与「每 token 平均负对数似然」的定义一致，日志可以直接读成 bits/token。</li>
+</ul>
+<p><b>能用来算什么。</b>这是所有逐位置分类任务的模板：词性标注、分块、槽填充都是它。要落到具体实现，把 \(p_i\) 换成 softmax 后的第 \(\mathrm{tag}_i\) 项、取 log 再取负即可。</p>
+<div class="warn"><span class="tag">易错</span><p>书里 (1.23) 的下标从 1 开始、到 \(m\) 结束（共 \(m\) 个位置），因为这一段是「给定 query \(x_1\cdots x_m\)、上下文 \(y_1\cdots y_n\)」的记号，\(x_0\) 是起始符、不计损失。别和 m01 的 (1.5)（从 0 到 \(m-1\)）搞混：两个 \(m\) 的含义不同。</p></div>
+
+<hr>
+<h2 id="s-3-3"><span class="num">3.3</span> Span 抽取的损失：(1.24)</h2>
+<p>阅读理解要从上下文 \(y_1\cdots y_n\) 里挑出一个连续片段回答 query。做法是在 BERT 输出上挂两个头：一个给每个位置「是起点」的概率 \(p^{\mathrm{beg}}_j\)，一个给「是终点」的概率 \(p^{\mathrm{end}}_j\)。损失是两头的负对数似然之和、按上下文长度平均：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}=-\frac{1}{n}\sum_{j=1}^{n}\Bigl(\log p^{\mathrm{beg}}_j+\log p^{\mathrm{end}}_j\Bigr)
+\]
+<span class="eqtag">(1.24)</span></div>
+<p><b>它是什么。</b>起点头、终点头是<b>两个独立的逐位置二分类器</b>：在上下文位置 \(j\) 上，起点头回答「\(j\) 是不是片段的起点」，终点头回答「\(j\) 是不是终点」，输出用 sigmoid 压到 \([0,1]\)。\(p^{\mathrm{beg}}_j\) 是该位置上<b>正确标签</b>的概率：金标准起点处它是「是」的概率，其余位置是「不是」的概率。因此求和号遍历全部 \(n\) 个位置，每个位置都贡献一项。</p>
+<p><b>怎么来的。</b>单个位置的二分类交叉熵是 \(-\log p\)（正确标签的概率取对数再取负）；两头、\(n\) 个位置加在一起再除以 \(n\) 得每位置平均，即 (1.24)。两项能拆开相加，是因为两个头不共享参数、被当成独立的两个任务。</p>
+<p><b>与常见实现的差别。</b>很多开源实现把它写成两个「\(n\) 选 1」的 softmax：起点头在 \(n\) 个位置上归一化，终点头同样。这时 \(-\log p^{\mathrm{beg}}_{j^{\mathrm{beg}}}\) 只在一项上非零，损失形式看上去与 (1.24) 不同，但 (1.25) 的联合 argmax 在两种写法下都成立。书里用的是逐位置二分类，因为它和 (1.25) 的「取对数再相加」最自然地对齐。</p>
+<div class="key"><span class="tag">结果</span><p>(1.23) 与 (1.24) 的区别只在「谁是分类对象」：前者给<b>每个位置</b>分标签，后者给<b>整个序列</b>分两个「位置标签」。这也解释了分母 \(m\) 与 \(n\) 的来源——前者是 token 数，后者是候选位置数。</p></div>
+<p><b>能用来算什么。</b>训练时两端独立，所以 (1.24) 完全可并行；测试时才需要联合约束 \(j_1\le j_2\)，这就是下一节的 (1.25)。这种「训练解耦、推理耦合」是结构化解码的常见形态。</p>
+<div class="warn"><span class="tag">易错</span><p>起止头<b>共享编码器</b>但不共享参数（各有一组 \(\mathbf{W}\)）。如果让它们共享，模型就学不出「同一位置既可能是起点也可能是终点」这种不对称性。另外 \(\log p\le0\)，所以 (1.24) 的值非负；若换成 softmax 版本，每个位置的分母包含全部位置，改动一处会牵动其余，不能把两种写法的各项逐一对应。</p></div>
+
+<hr>
+<h2 id="s-3-4"><span class="num">3.4</span> 二维 argmax：(1.25) 与其分解</h2>
+<p>测试时要在所有合法片段里找得分最高的：</p>
+<div class="math" style="position:relative">
+\[
+(\hat j_1,\hat j_2)=\arg\max_{1\le j_1\le j_2\le n}\bigl(\log p^{\mathrm{beg}}_{j_1}+\log p^{\mathrm{end}}_{j_2}\bigr)
+\]
+<span class="eqtag">(1.25)</span></div>
+<p><b>它是什么。</b>在三角区域 \(\{(j_1,j_2):1\le j_1\le j_2\le n\}\) 上最大化两项之和。\(j_1=j_2\) 允许，表示单 token 片段。记 \(b_j=\log p^{\mathrm{beg}}_j\)、\(e_j=\log p^{\mathrm{end}}_j\)，目标就是 \(b_{j_1}+e_{j_2}\)。</p>
+<p><b>朴素解。</b>枚举所有合法对：\(\frac{n(n+1)}{2}\) 次比较，\(O(n^2)\)。\(n=4096\) 时约 840 万次，还能接受；\(n=128\text{K}\) 时是 \(8\times10^9\)，不可行。</p>
+<p><b>怎么来的：两次一维 argmax。</b>关键是把 max 拆开。对任意函数 \(f(j_1,j_2)\)，</p>
+<div class="math" style="position:relative">
+\[
+\max_{1\le j_1\le j_2\le n}f(j_1,j_2)
+=\max_{1\le j_2\le n}\ \max_{1\le j_1\le j_2}f(j_1,j_2)
+\]</div>
+<p>这一步永远成立（最大化可以逐个变量做）。代入 \(f=b_{j_1}+e_{j_2}\)，内层对 \(j_1\) 最大化时 \(e_{j_2}\) 是常数，可以提出来：</p>
+<div class="math" style="position:relative">
+\[
+\max_{j_1\le j_2}(b_{j_1}+e_{j_2})
+=e_{j_2}+\max_{j_1\le j_2}b_{j_1}
+\]</div>
+<p>定义<b>前缀最大值</b></p>
+<div class="math" style="position:relative">
+\[
+B_j=\max_{1\le i\le j}b_i,\qquad \hat i_j=\arg\max_{1\le i\le j}b_i
+\]</div>
+<p>则最优终点与起点为</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\hat j_2&=\arg\max_{1\le j\le n}\bigl(B_j+e_j\bigr)\\
+\hat j_1&=\hat i_{\hat j_2}
+\end{aligned}
+\]</div>
+<p>每个 \(B_j\) 可以在一次左到右扫描里递推：\(B_j=\max(B_{j-1},b_j)\)，记录取到最大值的下标即得 \(\hat i_j\)。总代价 \(O(n)\) 时间、\(O(1)\) 额外空间。</p>
+<div class="key"><span class="tag">结果</span><p>(1.25) 能拆成两步，靠的是两条性质：<b>目标对 \(j_1,j_2\) 可加分离</b>（没有交叉项），且<b>约束是单向的</b>（\(j_1\le j_2\)，使内层可行域是前缀）。只要有一条不成立，就不能拆。</p></div>
+<p><b>什么时候不能拆。</b>举三个反例：</p>
+<ul>
+<li><b>有交叉项</b>：得分若写成 \(b_{j_1}\,e_{j_2}\) 或 \(w(j_2-j_1)\)，内层最大化依赖 \(j_2\)，提不出常数；</li>
+<li><b>有长度约束</b>：要求 \(2\le j_2-j_1+1\le L\)，内层可行域是滑动窗口而非前缀，得用单调队列，仍是 \(O(n)\) 但不再是简单前缀；</li>
+<li><b>联合打分</b>：若起止由一个联合网络 \(s(j_1,j_2)\) 给出（如双线性层），一般没有分解。</li>
+</ul>
+<p><b>能用来算什么。</b>这是「结构化解码」的最小例子：把「输出必须满足结构约束」的搜索问题，化成一次动态规划。<a href="m15.html">m15</a> 的 beam search 是同一思想在序列上的版本，<a href="m16.html">m16</a> 的 best-of-N 与验证器重排则是「先采再选」。工程上 (1.25) 对应「span 抽取后处理」的那几行：先算前缀 argmax，再取全局最大。</p>
+<div class="warn"><span class="tag">易错</span><p>书里直接写 (1.25) 后说可以高效求解，没有给分解式。最常见的错法是<b>先取 \(\arg\max_j e_j\) 作为终点，再在它左边取最大 \(b\)</b>。这一步错在：终点得分要与「它左边最好的起点」相加才能比，而 \(B_j\) 随 \(j\) 单调不减，晚一点的位置可能起点更好、总分更高。反例：\(b=[50,100]\)、\(e=[10,0]\)。先取最大 \(e\) 得 \(j_2=1\)，最好起点也是 1，得分 \(60\)；但 \((2,2)\) 的得分是 \(100\)，才是最优。正确顺序是<b>先算每个终点的 \(B_j+e_j\)，再在终点上取全局最大</b>，最后回查起点。对称地，「先定起点再找右边最大终点」也会错（\(b=[0,10]\)、\(e=[100,0]\)：先定起点 2 只剩 \((2,2)\) 得 10，而 \((1,1)\) 得 100）。</p></div>
+<p><a class="src" href="../fllm/01-pre-training.html#sec-1-4">原文 §1.4</a></p>
+
+<hr>
+<h2 id="s-3-5"><span class="num">3.5</span> 小结：第 1 章的推导骨架</h2>
+<p>到这里第 1 章的 25 条编号公式讲完。整章其实只有三块积木：</p>
+<ol class="steps">
+<li><b>一个函数 + 一个损失</b>（(1.1)、(1.5)、(1.6)）：任何预训练任务都是它；</li>
+<li><b>两种监督信号</b>（(1.9)、(1.18) 的遮词，(1.15)、(1.16) 的重构）：决定模型能学到什么；</li>
+<li><b>接任务</b>（(1.21)–(1.25)）：换头、换损失、必要时加结构约束。</li>
+</ol>
+<p>后面所有章节都在细化这三块：第 2 章把「函数」具体成 Transformer，第 3 章把「接任务」推广成提示，第 4 章把「损失」换成人类偏好。</p>
+<div class="further"><span class="tag">延伸</span><p>span 抽取的原始模型见原文引用的 Seo et al. [2017]；序列标注的联合解码（CRF / Viterbi）在 <a href="../bllmmath/index.html">bllmmath</a> 没有展开，可先读 <a href="m15.html">m15</a> 的 beam search 建立直觉；指令微调版的「接任务」见 <a href="m12.html">m12</a>。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

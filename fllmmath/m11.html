@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>提示：集成、软提示、压缩 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m11.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-11"><span class="num">11</span> 提示：集成、软提示、压缩</h1>
+<p>本篇覆盖 (3.1)–(3.27)，共 27 条编号公式，是 18 篇里条数最多的一篇。三块：<b>提示的用法</b>（(3.1)–(3.10)：分类、分解、集成）、<b>学会写提示</b>（(3.11)–(3.19)：搜索、微调、上下文蒸馏）、<b>把提示变成向量</b>（(3.20)–(3.27)：前缀、prompt tuning、压缩准则）。核心推导是 (3.8) 的「对数概率相加」与 (3.17) 的 KL 与 (3.15) 的等价。</p>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-1">原文 §3.1–3.3</a></p>
+<hr>
+
+<h2 id="s-11-1"><span class="num">11.1</span> 分类、分解：(3.1)–(3.6)</h2>
+<p>最朴素的提示是一个模板，里面留一个由用户填的槽：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{premise}=\text{the weather is nice this weekend}
+\]
+<span class="eqtag">(3.1)</span></div>
+<p><b>它是什么。</b>这不是数学式，而是原书举的一个<b>提示槽</b>的例子：模板要求用户给出前提，比如「这周末天气不错」，模型据此继续（给建议）。书里把这类赋值也编了号，读的时候跳过符号、看意图即可。</p>
+<p>分类任务可以写成「把输出空间限制到标签词，取概率最大者」：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{label}=\arg\max_{y\in Y}\Pr(y\mid\mathbf{x})
+\]
+<span class="eqtag">(3.2)</span></div>
+<p><b>它是什么。</b>\(Y\) 是允许的标签词集合（如 <i>positive</i>、<i>negative</i>），\(\mathbf{x}\) 是整个提示。与 m03 的 (1.21) 不同：这里没有分类头，概率直接从语言模型的词表分布里取，<b>只是候选集从 \(V\) 缩到了 \(Y\)</b>。</p>
+<p><b>怎么来的。</b>把 \(\Pr(\cdot\mid\mathbf{x})\) 限制在 \(Y\) 上再取 argmax。严格说应当标签归一化 \(\Pr(y\mid\mathbf{x})/\sum_{y'\in Y}\Pr(y'\mid\mathbf{x})\)，但 argmax 对正数归一化不变，所以 (3.2) 不用显式归一化。</p>
+<h3>问题分解</h3>
+<p>复杂问题先拆成子问题：</p>
+<div class="math" style="position:relative">
+\[
+\{p_1,\cdots,p_n\}=G(p_0)
+\]
+<span class="eqtag">(3.3)</span></div>
+<p><b>它是什么。</b>\(p_0\) 是原问题，\(G\) 是分解函数（通常就是一次 LLM 调用），输出 \(n\) 个子问题。</p>
+<p>然后逐个求解，每个子问题可以看到原问题、之前的子问题与它们的答案：</p>
+<div class="math" style="position:relative">
+\[
+a_i=S_i\bigl(p_i,\{p_0,p_{\lt i},a_{\lt i}\}\bigr)
+\]
+<span class="eqtag">(3.4)</span></div>
+<p><b>它是什么。</b>\(S_i\) 是第 \(i\) 步的求解器，条件集合里有 \(p_0\)（原问题，防止跑题）、\(p_{\lt i}\)（之前的子问题）、\(a_{\lt i}\)（之前的答案）。</p>
+<p>最后回答原问题：</p>
+<div class="math" style="position:relative">
+\[
+a_0=S_0\bigl(p_0,\{p_{\le n},a_{\le n}\}\bigr)
+\]
+<span class="eqtag">(3.5)</span></div>
+<p><b>它是什么。</b>\(a_0\) 是最终答案。注意条件是 \(p_{\le n}\) 与 \(a_{\le n}\)——<b>全部</b>子问题与答案（\(\le n\) 含 \(p_0\) 与 \(a_n\)），不是「前 \(n-1\) 个」。这一步才把各子结论汇总成最终结论。</p>
+<p>也可以边解边拆，下一步子问题由前面的答案决定：</p>
+<div class="math" style="position:relative">
+\[
+p_i=G_i\bigl(p_0,\{p_{\lt i},a_{\lt i}\}\bigr)
+\]
+<span class="eqtag">(3.6)</span></div>
+<p><b>它是什么。</b>动态分解：\(G_i\) 生成第 \(i\) 个子问题，依赖已生成的子问题与答案。与 (3.3) 的一次性分解相比，它能根据中间结果调整方向。</p>
+<div class="key"><span class="tag">结果</span><p>(3.3)–(3.6) 描述的是一个<b>有向无环的依赖图</b>：\(G\) 生成节点，\(S\) 消费「本节点 + 祖先」。实现上就是把这四类调用拼成一个 prompt 序列；每步的上下文长度随 \(i\) 增长，是这类方法的主要成本。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(3.5) 的 \(a_{\le n}\) 含 \(a_n\)，但 (3.4) 的 \(a_{\lt i}\) 不含 \(a_i\)——否则就是「用答案生成答案」。另外 \(p_0\) 在 (3.4) 里单独列出，是因为它已经包含在 \(p_{\lt i}\) 之外（\(p_0\) 不是「前 \(i\) 个子问题」之一），漏掉它会丢掉原问题。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-2">原文 §3.2</a></p>
+
+<hr>
+<h2 id="s-11-2"><span class="num">11.2</span> 集成：(3.7)–(3.10)</h2>
+<p>同一个模型、多个提示，各自出结果，再合并：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}=\mathrm{Combine}(\hat{\mathbf{y}}_1,\cdots,\hat{\mathbf{y}}_K)
+\]
+<span class="eqtag">(3.7)</span></div>
+<p><b>它是什么。</b>\(K\) 个提示 \(x_1,\dots,x_K\) 各生成一个预测（可能整句不同），\(\mathrm{Combine}\) 可以投票、取重叠最多、或按概率合并。</p>
+<p>最常用的是<b>逐 token 合并</b>：</p>
+<div class="math" style="position:relative">
+\[
+\hat{y}_j=\arg\max_{y_j}\sum_{k=1}^{K}\log\Pr\bigl(y_j\mid x_k,\hat{y}_1,\cdots,\hat{y}_{j-1}\bigr)
+\]
+<span class="eqtag">(3.8)</span></div>
+<p><b>它是什么。</b>第 \(j\) 步的 token 由 \(K\) 个提示的对数概率<b>相加</b>后取最大。条件里用的是已经合并出来的前缀 \(\hat y_{\lt j}\)，所以这是一个自回归的合并过程。</p>
+<p><b>怎么来的。</b>假设给定答案时，各提示的条件分布独立（乘积专家 / product of experts）：</p>
+<div class="math" style="position:relative">
+\[
+\Pr(y\mid x_1,\dots,x_K)\ \propto\ \prod_{k=1}^{K}\Pr(y\mid x_k)
+\]</div>
+<p>取 log 变连加，再逐位置取 argmax，即 (3.8)。这里的 \(\propto\) 需要归一化常数，但 argmax 不受影响。</p>
+<p><b>为什么在 log 概率上合并。</b>若在概率上取平均，一个自信的提示会被其他几个「稀释」；在对数上相加等于把每个提示当独立证据相乘，置信度高的证据权重自然更大。代价是任何一个提示给出 0 概率都会把整体压成 0——实际会用平滑或裁剪。</p>
+<h3>贝叶斯视角</h3>
+<div class="math" style="position:relative">
+\[
+\Pr(\mathbf{y}\mid p)=\int\Pr(\mathbf{y}\mid\mathbf{x})\,\Pr(\mathbf{x}\mid p)\,d\mathbf{x}
+\]
+<span class="eqtag">(3.9)</span></div>
+<p><b>它是什么。</b>\(p\) 是「问题」，\(\mathbf{x}\) 是具体提示（潜在变量），\(\Pr(\mathbf{x}\mid p)\) 是给定问题时某提示出现的先验。整个式子是对提示的<b>边际化</b>。</p>
+<p><b>怎么来的。</b>全概率公式：把 \(\Pr(\mathbf{y}\mid p)\) 按 \(\mathbf{x}\) 的所有取值展开。计算上不可行（\(\mathbf{x}\) 空间无限），所以用蒙特卡洛：抽 \(K\) 个提示，\(\Pr(\mathbf{y}\mid p)\approx\frac{1}{K}\sum_k\Pr(\mathbf{y}\mid\mathbf{x}_k)\)。注意这与 (3.8) 的「对数和」不同：一个是概率平均，一个是对数相加；前者是边际化，后者是专家乘积。</p>
+<p>候选重排时用风险：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Risk}(y)&=\mathbb{E}_{y_r\sim\Pr(\cdot\mid\mathbf{x})}R(y,y_r)\\
+&=\sum_{y_r\in\varOmega}R(y,y_r)\cdot\Pr(y_r\mid\mathbf{x})
+\end{aligned}
+\]
+<span class="eqtag">(3.10)</span></div>
+<p><b>它是什么。</b>对候选 \(y\)，把它与「模型自己会生成的参考」比较，取期望损失。\(R\) 是任意成对评分，比如「是否完全一致」。</p>
+<p><b>怎么来的。</b>期望的定义展开成对 \(\varOmega\)（输出空间）的求和。若取 \(R(y,y_r)=\mathbb{1}(y=y_r)\)，风险就是 \(-1\) 倍的出现频率——<b>自一致性投票是它的特例</b>。若取 \(R\) 为编辑距离，就得到「与其他候选最接近」的评分。</p>
+<div class="warn"><span class="tag">易错</span><p>(3.9) 的积分在实践中是蒙特卡洛，方差很大：\(K\) 太小则结果严重依赖抽到的提示；而 (3.8) 的对数相加对「一个坏提示」非常敏感。两处都不能当成「多跑几次就稳」。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-2-4">原文 §3.2.4</a></p>
+
+<hr>
+<h2 id="s-11-3"><span class="num">11.3</span> 学会写提示：(3.11)–(3.13)</h2>
+<p>提示本身可以搜索。候选池用「展开」操作更新：</p>
+<div class="math" style="position:relative">
+\[
+C'=\mathrm{Expand}(C,f)
+\]
+<span class="eqtag">(3.11)</span></div>
+<p><b>它是什么。</b>\(C\) 是当前候选提示集合，\(f\) 是生成模型（常是 LLM），\(C'\) 是新候选集。完整流程是「初始化 → 评估 → 剪枝 → 展开」循环。</p>
+<p><b>能用来算什么。</b>(3.11) 只是接口；真正决定效果的是 \(\mathrm{Expand}\) 的设计：同义改写、按 token 增删、按反馈修订。搜索的每一步都要跑一遍验证集，所以成本随轮数线性增长。</p>
+<h3>把指令学进参数</h3>
+<p>把提示拆成「指令」与「用户输入」：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{x}=(c,z)
+\]
+<span class="eqtag">(3.12)</span></div>
+<p><b>它是什么。</b>\(c\) 是 instruction，\(z\) 是用户输入。这样拆开之后，指令可以简化、可以学习、可以压缩。</p>
+<p>微调目标就是条件似然：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\hat\theta&=\arg\max_{\theta}\sum_{(\mathbf{x},y)\in\mathcal{D}}\log\Pr_{\theta}(y\mid\mathbf{x})\\
+&=\arg\max_{\theta}\sum_{(\mathbf{x},y)\in\mathcal{D}}\log\Pr_{\theta}(y\mid c,z)
+\end{aligned}
+\]
+<span class="eqtag">(3.13)</span></div>
+<p><b>怎么来的。</b>把 (3.12) 代入第一行。这就是 m05 的 (2.16)–(2.18) 在「指令 + 输入」记号下的写法：只对 \(y\) 算损失，\(c,z\) 是条件。</p>
+<p><b>能用来算什么。</b>微调之后，指令可以写得极短（例如只写 <code>Translate!</code>），因为任务信息已经进了参数。但指令过于简化会损失泛化：模型可能只认这一种说法。</p>
+<div class="warn"><span class="tag">易错</span><p>(3.13) 的求和是对样本，不是对 token；具体实现的损失仍是逐 token 的交叉熵。另外 \(\Pr_\theta(y\mid c,z)\) 里的 \(c,z\) 都<b>不计损失</b>——与 m12 的 (4.3) 同一条原则。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-3-1">原文 §3.3.1–3.3.2</a></p>
+
+<hr>
+<h2 id="s-11-4"><span class="num">11.4</span> 上下文蒸馏：(3.14)–(3.19)</h2>
+<p>教师看完整指令 \(c\)，学生只看简化指令 \(c'\)，用教师的输出去教学生：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\theta}=\arg\min_{\theta}\sum_{x'\in\mathcal{D}'}\mathrm{Loss}\bigl(\mathrm{Pr}^{t}(\cdot\mid\cdot),\mathrm{Pr}^{s}_{\theta}(\cdot\mid\cdot),x'\bigr)
+\]
+<span class="eqtag">(3.14)</span></div>
+<p><b>它是什么。</b>\(\mathrm{Pr}^t\) 是教师（固定的），\(\mathrm{Pr}^s_\theta\) 是学生；\(x'=(c,c',z)\) 是「完整指令 + 简化指令 + 输入」的三元组。\(\mathcal{D}'\) 是新造的数据集。</p>
+<p>序列级损失是</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}=-\sum_{\mathbf{y}}\mathrm{Pr}^{t}(\mathbf{y}\mid c,z)\log\mathrm{Pr}^{s}_{\theta}(\mathbf{y}\mid c',z)
+\]
+<span class="eqtag">(3.15)</span></div>
+<p><b>它是什么。</b>对<b>所有可能的输出序列</b>加权求和，权重是教师的概率。这正是交叉熵 \(H(P^t,P^s)\) 的定义。</p>
+<p><b>为什么不可行。</b>\(\mathbf{y}\) 的空间是 \(\bigcup_n V^n\)，指数大，求和无法枚举。所以有两种替代：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}=-\log\mathrm{Pr}^{s}_{\theta}(\hat{\mathbf{y}}\mid c',z)
+\]
+<span class="eqtag">(3.16)</span></div>
+<p><b>它是什么。</b>教师先生成一个答案 \(\hat{\mathbf{y}}\)，学生去拟合这个<b>硬目标</b>。这就是普通的 SFT（数据由教师生成）。</p>
+<p>或者用 KL：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}=\mathrm{D}_{\mathrm{KL}}\bigl(\mathrm{P}^{t}\,\|\,\mathrm{P}^{s}_{\theta}\bigr)
+\]
+<span class="eqtag">(3.17)</span></div>
+<div class="math" style="position:relative">
+\[
+\mathrm{P}^{t}=\mathrm{Pr}^{t}(\cdot\mid c,z),\qquad
+\mathrm{P}^{s}_{\theta}=\mathrm{Pr}^{s}_{\theta}(\cdot\mid c',z)
+\]
+<span class="eqtag">(3.18)–(3.19)</span></div>
+<p><b>怎么来的。</b>把 KL 写开：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{D}_{\mathrm{KL}}(P^t\|P^s)
+&=\sum_y P^t(y)\log P^t(y)\\
+&\quad-\sum_y P^t(y)\log P^s(y)
+\end{aligned}
+\]</div>
+<p>第一项与 \(\theta\) 无关，是常数；最小化 KL 等价于最小化第二项的负值，也就是 (3.15)。所以 (3.17) 与 (3.15) <b>优化同一个目标</b>，只是 KL 形式更清楚地说明了「教师分布是目标」。实际操作中仍要对 \(y\) 采样或用教师的前 \(k\) 个候选来近似求和。</p>
+<div class="key"><span class="tag">结果</span><p>三种蒸馏损失是同一件事的三个精度档：全分布 (3.15) 最准但不可算；KL (3.17) 同目标、便于写成通用形式；硬目标 (3.16) 最省，只要教师给一个样本。工程上几乎都用 (3.16)，偶尔用 top-\(k\) 近似 (3.15)。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-3-2">原文 §3.3.2</a></p>
+
+<hr>
+<h2 id="s-11-5"><span class="num">11.5</span> 软提示：前缀与输入 (3.20)–(3.24)</h2>
+<p>把提示从「token 序列」换成「可训练的向量」，就得到软提示。两种放法：<b>每层前缀</b>（prefix tuning）与<b>输入 embedding</b>（prompt tuning）。</p>
+<p>先看一层：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}^{l+1}=\mathrm{Layer}(\mathbf{H}^{l})
+\]
+<span class="eqtag">(3.20)</span></div>
+<p><b>它是什么。</b>第 \(l\) 层的输入 \(\mathbf{H}^l\)，输出 \(\mathbf{H}^{l+1}\)。\(\mathrm{Layer}\) 是整层（注意力 + FFN + 残差）。</p>
+<p>前缀版本在每层输入前拼上 \(n+1\) 个可训练向量：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}^{l}
+=\underbrace{\mathbf{p}^{l}_0\cdots\mathbf{p}^{l}_n}_{\text{可训练}}\ 
+\underbrace{\mathbf{h}^{l}_0\cdots\mathbf{h}^{l}_m}_{\text{上一层输出}}
+\]
+<span class="eqtag">(3.21)</span></div>
+<p><b>它是什么。</b>左边是「第 \(l\) 层的实际输入」：\(n+1\) 个前缀向量 \(\mathbf{p}^l_i\) 拼在真正的隐藏状态 \(\mathbf{h}^l_i\)（\(m+1\) 个）前面。每个前缀是 \(d\) 维、每层各有一套。</p>
+<p>算完之后只保留后面那 \(m+1\) 个：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}^{l+1}=\mathrm{Layer}(\mathbf{H}^{l})[-m-1:]
+\]
+<span class="eqtag">(3.22)</span></div>
+<p><b>它是什么。</b>\([-m-1:]\) 是切片：取最后 \(m+1\) 个元素。<b>前缀位置自己的输出被丢掉</b>——它们只是「用来影响别人」的，不需要传给下一层（下一层会拼新的前缀）。</p>
+<p>于是下一层的输入又是「新前缀 + 本层输出」：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{H}^{l+1}
+=\underbrace{\mathbf{p}^{l+1}_0\cdots\mathbf{p}^{l+1}_n}_{\text{可训练}}\ 
+\underbrace{\mathbf{h}^{l+1}_0\cdots\mathbf{h}^{l+1}_m}_{\text{本层输出}}
+\]
+<span class="eqtag">(3.23)</span></div>
+<p><b>能用来算什么。</b>参数量是 \(L\times(n+1)\times d\)（层数 × 前缀数 × 宽度），与模型总参数相比极小。训练时只更新前缀，原模型冻结。</p>
+<p>prompt tuning 更省：只在<b>输入 embedding</b> 前面拼可训练向量，不动任何一层内部：</p>
+<div class="math" style="position:relative">
+\[
+\underbrace{\mathbf{p}_0\cdots\mathbf{p}_n}_{\text{可训练}}\ 
+\underbrace{\mathbf{e}_0\cdots\mathbf{e}_m}_{\text{token embedding}}
+\]
+<span class="eqtag">(3.24)</span></div>
+<p><b>它是什么。</b>只有一套前缀（不是每层一套），参数量 \(n\times d\)。它们与真实 token 的 embedding 一起送进第一层，之后完全按标准 Transformer 走。</p>
+<div class="key"><span class="tag">结果</span><p>两种做法只差「前缀放在哪」：<b>每层放</b>（(3.21)–(3.23)）表达力强、参数 \(L\) 倍；<b>只在输入放</b>（(3.24)）参数最少、可移植性最好（不改模型结构）。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(3.22) 的切片必须去掉前缀位置，否则下一层会把「前缀的输出」当成真实 token 的隐藏状态，长度越滚越长。另外 (3.24) 的前缀是<b>一套</b>，而 (3.21) 是<b>每层一套</b>；把两者混用会让参数量算错 \(L\) 倍。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-3-2-2">原文 §3.3.2.2</a></p>
+
+<hr>
+<h2 id="s-11-6"><span class="num">11.6</span> 压缩的三种准则：(3.25)–(3.27)</h2>
+<p>把长上下文 \(c\) 压成 \(k\) 个向量 \(\sigma\)，怎么判断压得好？直接比「用压缩上下文得到的预测」与「用完整上下文得到的预测」：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\sigma}=\arg\min_{\sigma}s(\hat{\mathbf{y}},\hat{\mathbf{y}}_{\sigma})
+\]
+<span class="eqtag">(3.25)</span></div>
+<p><b>它是什么。</b>\(\hat{\mathbf{y}}=\arg\max_y\Pr(y\mid c,z)\) 是完整上下文的预测，\(\hat{\mathbf{y}}_\sigma=\arg\max_y\Pr(y\mid\sigma,z)\) 是压缩后的预测，\(s\) 是差异度量。</p>
+<p><b>问题。</b>argmax 不可微，且只比较最终答案会丢掉「几乎答对」的信息。所以实际用下面两种可微替代。</p>
+<p>硬目标版：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\sigma}=\arg\max_{\sigma}\log\Pr(\hat{\mathbf{y}}\mid\sigma,z)
+\]
+<span class="eqtag">(3.26)</span></div>
+<p><b>它是什么。</b>让压缩上下文的模型去复现完整上下文的答案——与 (3.16) 同一个套路，只是目标从「教师的 token」变成「教师的答案」，可训练参数从 \(\theta\) 变成 \(\sigma\)。</p>
+<p>分布版：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\sigma}=\arg\min_{\sigma}\mathrm{D}_{\mathrm{KL}}\bigl(\Pr(\cdot\mid c,z)\,\|\,\Pr(\cdot\mid\sigma,z)\bigr)
+\]
+<span class="eqtag">(3.27)</span></div>
+<p><b>它是什么。</b>让两个输出分布尽量接近。与 (3.17) 同形，区别是这里压缩的是<b>上下文</b>（变成向量），不是指令（变成参数）。</p>
+<p><b>怎么来的。</b>三者是递进关系：(3.25) 是最直接的定义（比预测），(3.26) 把它换成可微的似然（用硬目标），(3.27) 再换成分布匹配（用全部分布）。</p>
+<div class="warn"><span class="tag">易错</span><p>(3.27) 的 KL 方向是 \(D_{\mathrm{KL}}(\text{完整}\|\text{压缩})\)，不是反过来。方向决定「压缩分布覆盖不到的地方」罚不罚：前者要求压缩分布覆盖完整分布的所有模式（mode-covering），后者相反（mode-seeking）。两种都会用，但含义不同，不要混。</p></div>
+<p><a class="src" href="../fllm/03-prompting.html#sec-3-3-3">原文 §3.3.3</a></p>
+
+<hr>
+<h2 id="s-11-7"><span class="num">11.7</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(3.1)–(3.2)</td><td>提示槽 + 在标签词上取 argmax</td></tr>
+<tr><td>(3.3)–(3.6)</td><td>分解、逐步求解、动态分解</td></tr>
+<tr><td>(3.7)–(3.10)</td><td>集成：投票 / 对数相加 / 贝叶斯边际化 / 风险重排</td></tr>
+<tr><td>(3.11)–(3.13)</td><td>提示搜索与「指令学进参数」</td></tr>
+<tr><td>(3.14)–(3.19)</td><td>上下文蒸馏：全分布 / 硬目标 / KL</td></tr>
+<tr><td>(3.20)–(3.24)</td><td>前缀每层一套；prompt tuning 只加 embed</td></tr>
+<tr><td>(3.25)–(3.27)</td><td>压缩准则：比预测 / 比似然 / 比分布</td></tr>
+</tbody></table></div>
+<p>下一篇进入第 4 章：SFT 的正式写法 (4.1)–(4.7)、指令泛化 (4.8)–(4.9) 与弱到强 (4.10)–(4.13)。</p>
+<div class="further"><span class="tag">延伸</span><p>蒸馏与 KL 的更多变形见 <a href="../bllmmath/kl-divergence.html">bllmmath · KL 散度</a>；prefix/prompt tuning 的显存账见 <a href="../kvcache/12-distributed.html">KV Cache · 分布式</a>；集成与自一致性见 m16。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

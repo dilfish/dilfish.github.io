@@ -26,6 +26,8 @@
 - [ISLP 的数学](https://dilfish.github.io/islmath/)：《An Introduction to Statistical Learning》的数学伴读：14 篇覆盖线性代数与概率基础，到偏差–方差、正则化、树与 SVM 的逐条推导，公式编号与原书一致。
 - [Large Language Models](https://dilfish.github.io/thellm/)：赵鑫 / 周昆 / 李军毅 / 唐天一 / 文继荣《Large Language Models》站内副本：英文原文与公式图、表格图保留，从背景、预训练、对齐到解码、推理与评测。23 篇。
 - [《Large Language Models》公式推导手册](https://dilfish.github.io/thellmmath/)：按章拆成 17 页，每个编号公式给出原书截图、LaTeX 重写、符号表与逐步推导，并与原书小节互链。
+- [大语言模型基础](https://dilfish.github.io/fllm/)：Tong Xiao / Jingbo Zhu《Foundations of Large Language Models》(arXiv:2501.09223v4) 站内转换版：预训练、生成式模型、提示工程、对齐、推理加速与推理模型，公式用 KaTeX 现算、图与表按原书编号。8 篇。
+- [大语言模型的数学（FLLM）](https://dilfish.github.io/fllmmath/)：《大语言模型基础》的数学伴读：原书 313 条编号公式逐条讲清「是什么 / 怎么来的 / 能用来算什么」，编号与原书一致。18 篇。
 
 ## 章节
 
@@ -423,6 +425,42 @@
 - [第 10 章 · 提示工程](https://dilfish.github.io/thellmmath/14-ch10-prompt.html)
 - [第 12 章 · 评测（1/2）](https://dilfish.github.io/thellmmath/15-ch12-eval-a.html)
 - [第 12 章 · 评测（2/2）](https://dilfish.github.io/thellmmath/16-ch12-eval-b.html)
+
+### 大语言模型基础
+
+系列目录：<https://dilfish.github.io/fllm/> · 原书 PDF 转 HTML，英文正文 + 全图 + 表，公式 KaTeX 现算
+
+- [第 0 章 · 版权、序与记号](https://dilfish.github.io/fllm/00-front.html)
+- [第 1 章 · 预训练](https://dilfish.github.io/fllm/01-pre-training.html)
+- [第 2 章 · 生成式模型](https://dilfish.github.io/fllm/02-generative-models.html)
+- [第 3 章 · 提示工程](https://dilfish.github.io/fllm/03-prompting.html)
+- [第 4 章 · 对齐](https://dilfish.github.io/fllm/04-alignment.html)
+- [第 5 章 · 推理：解码与加速](https://dilfish.github.io/fllm/05-inference.html)
+- [第 6 章 · 推理模型](https://dilfish.github.io/fllm/06-reasoning.html)
+- [参考文献](https://dilfish.github.io/fllm/07-bibliography.html)
+
+### 大语言模型的数学（FLLM）
+
+系列目录：<https://dilfish.github.io/fllmmath/> · 与原书公式编号一一对应的逐式推导，18 篇
+
+- [记号与阅读路径](https://dilfish.github.io/fllmmath/m00.html)
+- [第 1 章 · 预训练的目标函数](https://dilfish.github.io/fllmmath/m01.html)
+- [第 2 章 · BERT 的三个损失](https://dilfish.github.io/fllmmath/m02.html)
+- [第 3 章 · 下游适配与结构化解码](https://dilfish.github.io/fllmmath/m03.html)
+- [第 4 章 · 语言模型与 Transformer 的代数](https://dilfish.github.io/fllmmath/m04.html)
+- [第 5 章 · 三套训练目标](https://dilfish.github.io/fllmmath/m05.html)
+- [第 6 章 · 现代组件、分布式与缩放律](https://dilfish.github.io/fllmmath/m06.html)
+- [第 7 章 · 注意力的重写：稀疏、线性](https://dilfish.github.io/fllmmath/m07.html)
+- [第 8 章 · 记忆：压缩、FIFO、kNN](https://dilfish.github.io/fllmmath/m08.html)
+- [第 9 章 · 头共享与 ALiBi](https://dilfish.github.io/fllmmath/m09.html)
+- [第 10 章 · RoPE 与 YaRN](https://dilfish.github.io/fllmmath/m10.html)
+- [第 11 章 · 提示：集成、软提示、压缩](https://dilfish.github.io/fllmmath/m11.html)
+- [第 12 章 · SFT 与弱到强](https://dilfish.github.io/fllmmath/m12.html)
+- [第 13 章 · 策略梯度与 PPO](https://dilfish.github.io/fllmmath/m13.html)
+- [第 14 章 · Listwise、势函数整形与 DPO](https://dilfish.github.io/fllmmath/m14.html)
+- [第 15 章 · 解码：beam / 采样 / 投机](https://dilfish.github.io/fllmmath/m15.html)
+- [第 16 章 · 推理时扩展、验证与学习推理](https://dilfish.github.io/fllmmath/m16.html)
+- [第 17 章 · 评估指标](https://dilfish.github.io/fllmmath/m17.html)
 
 ## 可选
 

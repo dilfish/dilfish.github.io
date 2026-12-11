@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>现代组件、分布式与缩放律 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m06.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-6"><span class="num">6</span> 现代组件、分布式与缩放律</h1>
+<p>本篇覆盖 (2.23)–(2.39)，共 17 条编号公式。三块内容：<b>换零件</b>（归一化 (2.23)–(2.24)、FFN 与激活 (2.25)–(2.30)、去 bias (2.31)），<b>铺开算</b>（数据并行 (2.32)–(2.33)、张量并行 (2.34)–(2.35)），<b>算多少</b>（缩放律 (2.36)–(2.39)）。最有价值的两处推导是 RMSNorm 与 LayerNorm 的关系、以及用拉格朗日乘子求最优的 \(N\) 与 \(D\)。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-2">原文 §2.2.2–2.2.3</a></p>
+<hr>
+
+<h2 id="s-6-1"><span class="num">6.1</span> 两种归一化：(2.23)–(2.24)</h2>
+<p>对一个 \(d\) 维向量 \(\mathbf{h}\)，LayerNorm 是</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{LNorm}(\mathbf{h})
+=\boldsymbol{\alpha}\odot\frac{\mathbf{h}-\mu}{\sigma+\epsilon}+\boldsymbol{\beta}
+\]
+<span class="eqtag">(2.23)</span></div>
+<p><b>它是什么。</b>\(\mu=\frac{1}{d}\sum_k h_k\) 是均值，\(\sigma=\sqrt{\frac{1}{d}\sum_k(h_k-\mu)^2}\) 是标准差，\(\epsilon\) 是数值稳定项，\(\boldsymbol{\alpha},\boldsymbol{\beta}\in\mathbb{R}^d\) 是逐维的增益与偏置（可学习），\(\odot\) 是逐元素乘。</p>
+<p><b>怎么来的。</b>三步：减均值（去中心）、除标准差（统一尺度）、再做一次可学习的仿射（把尺度还回去）。第三步是必要的：归一化把所有向量的范数强行固定，表达能力被限制；\(\boldsymbol{\alpha}\) 让网络自己决定每一维要放多大。</p>
+<div class="key"><span class="tag">结果</span><p>归一化之后的向量满足「均值 0、标准差 1」（在乘以 \(\boldsymbol\alpha\)、加上 \(\boldsymbol\beta\) 之前）。由此得到一个常被忽略的性质：<b>\(\mathrm{LNorm}(\mathbf{h})\) 对 \(\mathbf{h}\) 的仿射变换不变</b>——把 \(\mathbf{h}\) 换成 \(c\mathbf{h}+\mathbf{b}\)（\(c\gt0\)），均值与标准差同步变化，分数不变。所以前一层学到的整体缩放与平移会被这一层完全抹掉。</p></div>
+<p><b>逐 token 做。</b>在 Transformer 里 \(\mathbf{h}\) 是一行（一个位置），不是整句。因此 (2.23) 沿<b>特征维</b>归一化：每个 token 各自算 \(\mu,\sigma\)，共 \(d\) 个数。同一句里不同位置互不影响。</p>
+<p><b>RMSNorm 只做一半：</b></p>
+<div class="math" style="position:relative">
+\[
+\mathrm{RMSNorm}(\mathbf{h})
+=\boldsymbol{\alpha}\odot\frac{\mathbf{h}}{\sigma_{\mathrm{rms}}+\epsilon}
+\]
+<span class="eqtag">(2.24)</span></div>
+<p>其中 \(\sigma_{\mathrm{rms}}=\bigl(\frac{1}{d}\sum_{k=1}^{d}h_k^2\bigr)^{1/2}\) 是均方根。</p>
+<p><b>它和 (2.23) 的关系。</b>把 \(\mathbf{h}\) 中心化后再做 RMSNorm：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{RMSNorm}(\mathbf{h}-\mu)
+&=\boldsymbol{\alpha}\odot\frac{\mathbf{h}-\mu}{\sigma+\epsilon}\\
+&=\mathrm{LNorm}(\mathbf{h})-\boldsymbol{\beta}
+\end{aligned}
+\]</div>
+<p>原因是中心化后 \(\sigma_{\mathrm{rms}}=\sqrt{\frac1d\sum(h_k-\mu)^2}=\sigma\)。所以<b>RMSNorm = 不中心化的 LayerNorm</b>：少减一个均值、少一个偏置 \(\boldsymbol\beta\)。</p>
+<p><b>为什么可以省掉中心化。</b>两条：</p>
+<ul>
+<li>\(\boldsymbol\beta\) 本来就是逐维平移，中心化带来的整体平移可以在下一层的 bias 里补偿（去 bias 的模型则靠 \(\boldsymbol\alpha\) 与后续权重吸收）；</li>
+<li>省掉一次求均值与减法：每层每 token 少 \(d\) 次加法与一次归约，显存带宽压力小一点。在千层、万 token 的规模上这是实打实的。</li>
+</ul>
+<div class="warn"><span class="tag">易错</span><p>(2.23) 的分母是 \(\sigma+\epsilon\)，不是 \(\sqrt{\sigma^2+\epsilon}\)。两种写法都常见，差别只在 \(\sigma\to0\) 时的数值行为：前者在 \(\sigma\) 很小时把 \(\epsilon\) 当主导，后者近似 \(\sqrt{\epsilon}=\sigma_0\)。混用两套实现时，\(\epsilon\) 的默认值（1e-5 还是 1e-6）不能照搬。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-2-1">原文 §2.2.2.1</a>；RMSNorm 的数值实验见 <a href="../bllmmath/08-normalization.html">bllmmath · 归一化</a>。</p>
+
+<hr>
+<h2 id="s-6-2"><span class="num">6.2</span> FFN 与激活函数：(2.25)–(2.30)</h2>
+<p>标准前馈层是「先升维、过激活、再降维」：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{FFN}(\mathbf{h})
+=\sigma(\mathbf{h}\mathbf{W}_h+\mathbf{b}_h)\mathbf{W}_f+\mathbf{b}_f
+\]
+<span class="eqtag">(2.25)</span></div>
+<p><b>它是什么。</b>\(\mathbf{h}\in\mathbb{R}^{d}\)，\(\mathbf{W}_h\in\mathbb{R}^{d\times d_h}\) 升维，\(\mathbf{W}_f\in\mathbb{R}^{d_h\times d}\) 降维。第一层后的宽度 \(d_h\) 通常远大于 \(d\)（典型 \(4d\)），中间那层是整层参数的大头：\(2dd_h\)。</p>
+<p><b>为什么需要它。</b>注意力是「按权重求和」，本质是线性混合；没有逐位置的非线性，多层堆叠会退化成一个大的线性映射。FFN 提供逐位置的非线性，让表示能被「重新编码」。</p>
+<h3>三种激活</h3>
+<p><b>ReLU</b>（(2.26)）：</p>
+<div class="math" style="position:relative">
+\[
+\sigma_{\mathrm{relu}}(\mathbf{h})=\max(\mathbf{0},\mathbf{h})
+\]
+<span class="eqtag">(2.26)</span></div>
+<p>逐元素截断。优点便宜、稀疏；缺点是在负半轴梯度恒 0，一旦某个单元长期为负就「死掉」。</p>
+<p><b>GeLU</b>（(2.27)）：</p>
+<div class="math" style="position:relative">
+\[
+\sigma_{\mathrm{gelu}}(\mathbf{h})=\mathbf{h}\odot\Phi(\mathbf{h})
+\]
+<span class="eqtag">(2.27)</span></div>
+<p><b>它是什么。</b>\(\Phi\) 是标准正态分布的累积分布函数 \(\Phi(z)=\frac{1}{\sqrt{2\pi}}\int_{-\infty}^{z}e^{-t^2/2}dt\)。</p>
+<p><b>怎么理解。</b>把 \(\Phi(h)\) 读成「一个标准正态随机变量不超过 \(h\) 的概率」。于是 GeLU 不是硬阈值，而是<b>按「这个值有多大概率是正的」来缩放它</b>：\(h\) 很大时 \(\Phi(h)\to1\)，几乎原样通过；\(h\) 很负时 \(\Phi(h)\to0\)，被压掉；中间是平滑过渡。它也写成</p>
+<div class="math" style="position:relative">
+\[
+\sigma_{\mathrm{gelu}}(h)=\frac{h}{2}\Bigl(1+\mathrm{erf}\bigl(\tfrac{h}{\sqrt2}\bigr)\Bigr)
+\]</div>
+<p>两者完全等价（\(\Phi(z)=\frac12(1+\mathrm{erf}(z/\sqrt2))\)）。GeLU 不是单调的：在 \(h\approx-0.75\) 附近有一个浅负值（约 \(-0.17\)），然后趋 0。这一点让它比 ReLU 多出一点「负向抑制」的表达力。</p>
+<p><b>GLU 家族</b>（(2.28)）：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\sigma_{\mathrm{glu}}(\mathbf{h})
+&=\sigma(\mathbf{h}\mathbf{W}_1+\mathbf{b}_1)\\
+&\quad\odot(\mathbf{h}\mathbf{W}_2+\mathbf{b}_2)
+\end{aligned}
+\]
+<span class="eqtag">(2.28)</span></div>
+<p>两路投影，一路过激活当「门」，另一路原样，逐元素相乘。注意它是<b>激活函数</b>，不是整个 FFN：在 GLU 版的 FFN 里还要再接一个 \(\mathbf{W}_f\) 降维。</p>
+<p>把门里的 \(\sigma\) 换成 GeLU 得 GeGLU（(2.29)）：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\sigma_{\mathrm{geglu}}(\mathbf{h})
+&=\sigma_{\mathrm{gelu}}(\mathbf{h}\mathbf{W}_1+\mathbf{b}_1)\\
+&\quad\odot(\mathbf{h}\mathbf{W}_2+\mathbf{b}_2)
+\end{aligned}
+\]
+<span class="eqtag">(2.29)</span></div>
+<p>换成 Swish 得 SwiGLU（(2.30)）。Swish 的定义是 \(\sigma_{\mathrm{swish}}(h)=h\odot\mathrm{Sigmoid}(ch)\)，常数 \(c\) 通常取 1：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\sigma_{\mathrm{swiglu}}(\mathbf{h})
+&=\sigma_{\mathrm{swish}}(\mathbf{h}\mathbf{W}_1+\mathbf{b}_1)\\
+&\quad\odot(\mathbf{h}\mathbf{W}_2+\mathbf{b}_2)
+\end{aligned}
+\]
+<span class="eqtag">(2.30)</span></div>
+<p><b>为什么要配 2/3 的隐藏维。</b>算参数：GLU 版 FFN 是 \(\sigma_{\mathrm{glu}}(\mathbf{h})\mathbf{W}_f\)，共三块 \(d\times d_h\) 矩阵，参数 \(3dd_h\)。标准 FFN 是两块，参数 \(2d\cdot(4d)=8d^2\)。令两者相等：</p>
+<div class="math" style="position:relative">
+\[
+3dd_h=8d^2\;\Longrightarrow\;d_h=\tfrac{8}{3}d\approx2.67d
+\]</div>
+<p>所以 SwiGLU 的隐藏维常取 \(\frac{8}{3}d\) 再向上取整到 128 的倍数，而不是 \(4d\)。这样<b>参数量与 \(4d\) 的标准 FFN 持平</b>，比较才公平。若照搬 \(4d\)，SwiGLU 的参数会多出 50%。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.28)–(2.30) 的 \(\odot\) 是逐元素乘，两个因子必须同宽（都是 \(d_h\)）。另外 Swish 与 SiLU 是同一个函数（\(h\cdot\mathrm{sigmoid}(h)\)），文献里两个名字混用。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-2-2">原文 §2.2.2.2</a></p>
+
+<hr>
+<h2 id="s-6-3"><span class="num">6.3</span> 去掉 bias：(2.31)</h2>
+<div class="math" style="position:relative">
+\[
+\mathrm{FFN}(\mathbf{h})=\sigma(\mathbf{h}\mathbf{W}_h)\mathbf{W}_f
+\]
+<span class="eqtag">(2.31)</span></div>
+<p><b>它是什么。</b>(2.25) 去掉 \(\mathbf{b}_h,\mathbf{b}_f\)。同样的做法可以用于 QKV 投影与 LayerNorm 的偏置。</p>
+<p><b>为什么能去。</b>紧跟在线性层后面的归一化会把整体平移抹掉（6.1 的仿射不变性），所以线性层里的 bias 在「归一化 → 线性」链路上是冗余的；去掉它减少参数、减少一次逐元素加法，也减少了一类数值漂移的来源。原书引用 PaLM 的报告：去 bias 有助于大规模训练的稳定性。</p>
+<p><b>代价。</b>表达能力上少了一个自由度，但归一化与激活都能补回来。实践中 Llama、Gemma 系列都去掉了 bias。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-2-3">原文 §2.2.2.3</a></p>
+
+<hr>
+<h2 id="s-6-4"><span class="num">6.4</span> 数据并行：(2.32)–(2.33)</h2>
+<p>最基本的更新规则（delta rule / SGD）：</p>
+<div class="math" style="position:relative">
+\[
+\theta_{t+1}=\theta_{t}-\eta\cdot\frac{\partial L_{\theta_t}(\mathcal{D}_{\mathrm{mini}})}{\partial\theta_t}
+\]
+<span class="eqtag">(2.32)</span></div>
+<p><b>它是什么。</b>\(\eta\) 是学习率，\(\mathcal{D}_{\mathrm{mini}}\) 是一个 mini-batch，梯度是在这个 batch 上算的。</p>
+<p>数据并行把 \(\mathcal{D}_{\mathrm{mini}}\) 切成 \(N\) 份，每个 worker 算一份：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\frac{\partial L_{\theta_t}(\mathcal{D}_{\mathrm{mini}})}{\partial\theta_t}
+&=\underbrace{\frac{\partial L_{\theta_t}(\mathcal{D}^{1})}{\partial\theta_t}}_{\text{worker 1}}\\
+&\quad+\cdots+\underbrace{\frac{\partial L_{\theta_t}(\mathcal{D}^{N})}{\partial\theta_t}}_{\text{worker }N}
+\end{aligned}
+\]
+<span class="eqtag">(2.33)</span></div>
+<p><b>怎么来的。</b>损失对样本是可加的：\(L(\mathcal{D}_{\mathrm{mini}})=\sum_{n}L(\mathcal{D}^{n})\)（若原来是平均，则每份要带 \(1/|\mathcal{D}_{\mathrm{mini}}|\) 的权重）。求导的线性性把和的导数变成导数的和。每个 worker 各自算一项，再用 all-reduce 求和，结果与单机算整个 batch 完全相同。</p>
+<div class="key"><span class="tag">结果</span><p>(2.33) 是<b>精确</b>等价，不是近似：只要各 worker 的 \(L\) 按同一方式定义（求和还是平均），拼起来就是原梯度。所以数据并行不改变优化轨迹。</p></div>
+<p><b>与学习率的关系。</b>若每份 batch 大小不变、worker 数 ×N，则等效 batch 变成 \(N\) 倍，梯度是 \(N\) 个独立估计的和——方差降到 \(1/N\)，尺度放大 \(N\) 倍。要让新配置近似原来的轨迹，需要把学习率也放大（线性缩放规则），或者把 (2.33) 再除以 \(N\)（等价于把 \(\eta\) 缩小 \(N\) 倍）。<b>关键是梯度与学习率的相对尺度一致</b>。</p>
+<p><b>能用来算什么。</b>通信量：每步要同步全部参数的一份梯度，ring all-reduce 的总流量约 \(2\times\) 参数量（稀疏优化器另有开销）。这就是为什么大模型训练里「算力不是瓶颈，带宽才是」。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.33) 写的是<b>求和</b>，而多数框架对 loss 取 <b>mean</b> 后再反传，得到的梯度是平均值的梯度。两者差一个 \(N\)。照抄 (2.33) 时若同时沿用旧的 \(\eta\)，等效学习率会大 \(N\) 倍，训练立刻发散。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-3">原文 §2.2.3</a></p>
+
+<hr>
+<h2 id="s-6-5"><span class="num">6.5</span> 张量并行：(2.34)–(2.35)</h2>
+<p>把一个大的权重矩阵按列切开：</p>
+<div class="math" style="position:relative">
+\[
+\mathbf{W}_h=\begin{bmatrix}\mathbf{W}_h^{1}&\mathbf{W}_h^{2}&\cdots&\mathbf{W}_h^{M}\end{bmatrix}
+\]
+<span class="eqtag">(2.34)</span></div>
+<p>每块形状是 \(d\times(d_h/M)\)。于是</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathbf{h}\mathbf{W}_h
+&=\mathbf{h}\begin{bmatrix}\mathbf{W}_h^{1}&\cdots&\mathbf{W}_h^{M}\end{bmatrix}\\
+&=\begin{bmatrix}\mathbf{h}\mathbf{W}_h^{1}&\cdots&\mathbf{h}\mathbf{W}_h^{M}\end{bmatrix}
+\end{aligned}
+\]
+<span class="eqtag">(2.35)</span></div>
+<p><b>它是什么。</b>右边的每个块可以独立计算，放在不同设备上；结果沿特征维拼接就回到原输出。</p>
+<p><b>怎么来的。</b>分块矩阵乘法：把 \(\mathbf{h}\) 看成 \(1\times d\) 的行向量，\(\mathbf{h}\mathbf{W}_h\) 的第 \(k\) 段只依赖 \(\mathbf{W}_h\) 的第 \(k\) 列块。写成公式即 (2.35)，逐元素验证：\((\mathbf{h}\mathbf{W}_h)_j=\sum_l h_l(\mathbf{W}_h)_{lj}\)，而第 \(k\) 块负责的列区间里的元素只用到该块。</p>
+<p><b>省了什么。</b>每台设备只存 \(1/M\) 的 \(\mathbf{W}_h\)，也只算 \(1/M\) 的乘加。但<b>激活 \(\mathbf{h}\) 是复制的</b>——所以张量并行不省激活显存，要配合序列并行或数据并行。</p>
+<p><b>能用来算什么。</b>实际系统把 (2.35) 与「行切」配对：第一层按列切（每卡出一段输出），第二层按行切（每卡吃一段输入，各自算部分和），最后 all-reduce 求和。这样中间不需要拼接，只在层间做一次规约。这就是 Megatron-LM 的列并行 + 行并行组合；通信量约 \(2\times\) 激活。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.35) 只是「按列切」，本身不减少输出宽度：拼回来仍是 \(d_h\) 维。若下游直接接一个需要完整 \(d_h\) 的算子，就得先拼接（通信）。真正的收益来自「下游也按同样的切法切」，让每卡只处理自己那一段。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-3">原文 §2.2.3</a></p>
+
+<hr>
+<h2 id="s-6-6"><span class="num">6.6</span> 缩放律：(2.36)–(2.39)</h2>
+<p>最简单的缩放律是幂律：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(x)=ax^{b}
+\]
+<span class="eqtag">(2.36)</span></div>
+<p>取对数得 \(\log\mathcal{L}=\log a+b\log x\)：在双对数坐标下是直线，斜率 \(b\lt0\)。\(x\) 可以是参数量 \(N\)、数据量 \(D\) 或算力 \(C\)。</p>
+<p>纯幂律在 \(x\to\infty\) 时趋于 0，不符合实际（语言本身有熵）。加一个不可约项：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(x)=ax^{b}+\epsilon_{\infty}
+\]
+<span class="eqtag">(2.37)</span></div>
+<p>\(\epsilon_{\infty}\) 是「再怎么加资源也降不下去」的那部分。同时考虑模型与数据：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}(N,D)=aN^{b}+cD^{d}+\epsilon_{\infty}
+\]
+<span class="eqtag">(2.38)</span></div>
+<p>Chinchilla 给出的一组拟合值是</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathcal{L}(N,D)&=\underbrace{\frac{406.4}{N^{0.34}}}_{\text{model scaling}}
++\underbrace{\frac{410.7}{D^{0.28}}}_{\text{dataset scaling}}\\
+&\quad+\underbrace{1.69}_{\text{irreducible error}}
+\end{aligned}
+\]
+<span class="eqtag">(2.39)</span></div>
+<p><b>它是什么。</b>与 (2.38) 对照：\(a=406.4\)、\(b=-0.34\)、\(c=410.7\)、\(d=-0.28\)、\(\epsilon_\infty=1.69\)。损失单位是每 token 的交叉熵（nats）。</p>
+<h3>推导练习：给定算力，最优的 \(N\) 与 \(D\)</h3>
+<p>训练算力近似 \(C\approx6ND\)（每个参数每个 token 前向 2 次乘加、反向 4 次）。把它当约束，最小化 (2.38)：</p>
+<div class="math" style="position:relative">
+\[
+\min_{N,D}\ aN^{-\alpha}+cD^{-\beta}\quad\text{s.t.}\quad 6ND=C
+\]</div>
+<p>这里把指数写成正数：\(b=-\alpha\)、\(d=-\beta\)，取 \(\alpha=0.34,\ \beta=0.28\)。</p>
+<ol class="steps">
+<li><b>拉格朗日函数。</b>\(\mathcal{L}=aN^{-\alpha}+cD^{-\beta}+\lambda(6ND-C)\)。</li>
+<li><b>两个一阶条件。</b>
+\[
+-\alpha aN^{-\alpha-1}+6\lambda D=0
+\]
+\[
+-\beta cD^{-\beta-1}+6\lambda N=0
+\]</li>
+<li><b>消去 \(\lambda\)。</b>两式相除：
+\[
+\frac{\alpha aN^{-\alpha-1}}{\beta cD^{-\beta-1}}=\frac{D}{N}
+\;\Longrightarrow\;
+\alpha aN^{-\alpha}=\beta cD^{-\beta}
+\]
+即「模型项与数据项的边际贡献相等」。</li>
+<li><b>代回约束。</b>令 \(S=C/6\)、\(D=S/N\)，代入上式解出
+\[
+N^{*}=\Bigl(\frac{\alpha a}{\beta c}\Bigr)^{\frac{1}{\alpha+\beta}}
+S^{\frac{\beta}{\alpha+\beta}},\qquad
+D^{*}=\frac{S}{N^{*}}
+\]</li>
+</ol>
+<p><b>结论。</b>指数是 \(\frac{\beta}{\alpha+\beta}=0.452\) 与 \(\frac{\alpha}{\alpha+\beta}=0.548\)：<b>数据随算力增长得比参数略快</b>。代入书里的常数，\(\bigl(\frac{\alpha a}{\beta c}\bigr)^{1/(\alpha+\beta)}\approx1.35\)；取 \(C=10^{23}\)（\(S\approx1.7\times10^{22}\)）得 \(N^*\approx1.5\times10^{10}\)、\(D^*\approx1.1\times10^{12}\)，约 75 token/参数。</p>
+<div class="warn"><span class="tag">易错</span><p>「20 token/参数」是常被引用的经验比例，来源是这组拟合在不同算力点上的取值与不同的拟合方式；用书里这组常数在 \(C=10^{23}\) 算出的是 ~75。结论的方向（数据项与模型项按指数分配、且数据略多）是一致的，具体数字不要跨论文硬套。另一个坑：(2.39) 的 \(N\) 是<b>非 embedding 参数</b>，\(D\) 是训练 token 数，统计口径不同会让比例差一倍。</p></div>
+<p><b>局限。</b>上面全是单调函数，拟合不了 double descent 那种有拐点的曲线；而且预训练损失低不等于下游任务好——这也是原书在 2.2.4 末尾的提醒。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-2-4">原文 §2.2.4</a></p>
+
+<hr>
+<h2 id="s-6-7"><span class="num">6.7</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(2.23)–(2.24)</td><td>LN 去中心再缩放；RMSNorm 只缩放</td></tr>
+<tr><td>(2.25)–(2.30)</td><td>FFN 是升维-激活-降维；GLU 用门控，SwiGLU 配 \(8d/3\)</td></tr>
+<tr><td>(2.31)</td><td>去 bias：归一化会抹掉平移</td></tr>
+<tr><td>(2.32)–(2.33)</td><td>数据并行 = 梯度求和，注意与学习率的尺度</td></tr>
+<tr><td>(2.34)–(2.35)</td><td>张量并行 = 分块矩阵乘，列切后要配对行切</td></tr>
+<tr><td>(2.36)–(2.39)</td><td>缩放律；拉格朗日给出 \(N^*\propto S^{0.45}\)、\(D^*\propto S^{0.55}\)</td></tr>
+</tbody></table></div>
+<p>下一篇进入长序列的第一块：把注意力 (2.6) 摊开成求和，再用「分子/分母」的写法引出线性注意力 (2.40)–(2.51)。</p>
+<div class="further"><span class="tag">延伸</span><p>归一化与激活的直觉见 <a href="../bllmmath/08-normalization.html">bllmmath · 归一化</a> 与 <a href="../bllmmath/09-activation.html">bllmmath · 激活</a>；并行与显存账见 <a href="../kvcache/12-distributed.html">KV Cache · 分布式</a>；缩放律的原始论文是 Kaplan et al. [2020] 与 Hoffmann et al. [2022]。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

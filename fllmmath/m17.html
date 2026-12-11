@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>评估指标 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m17.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-17"><span class="num">17</span> 评估指标</h1>
+<p>本篇覆盖 (6.30)–(6.33)，共 4 条编号公式，是全书的最后一篇。四个指标都很短，但 (6.31) 的组合数写法值得完整推一遍：它为什么是无偏估计、为什么不能直接采 \(k\) 次去数，都在这一个式子里。</p>
+<p><a class="src" href="../fllm/06-reasoning.html#sec-6-6">原文 §6.6</a></p>
+<hr>
+
+<h2 id="s-17-1"><span class="num">17.1</span> Accuracy：(6.30)</h2>
+<p>最直白的指标：答案对不对。</p>
+<div class="math" style="position:relative">
+\[
+\text{Accuracy}=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}(\hat{a}_i=a_i^{*})
+\]
+<span class="eqtag">(6.30)</span></div>
+<p><b>它是什么。</b>数据集有 \(N\) 题；\(\hat{a}_i\) 是从第 \(i\) 题的输出里抽出的最终答案，\(a_i^*\) 是标准答案；\(\mathbf{1}\) 是指示函数。</p>
+<p><b>怎么来的。</b>就是「答对题数 / 总题数」。等价于对每个样本取 0/1 损失再平均。</p>
+<p><b>三个实现细节。</b></p>
+<ul>
+<li><b>抽取（Extract）。</b>模型输出是一整段推理，要先把答案抽出来（找「答案：」、找最后一行、用正则）。抽取规则本身就是评估的一部分，换规则会换分数。</li>
+<li><b>规范化。</b>「\(0.5\)」与「\(1/2\)」、「\(1,000\)」与「\(1000\)」应当视为相同。通常是规则脚本把答案转成规范形式再比。</li>
+<li><b>精确匹配 vs 语义判等。</b>(6.30) 是精确匹配；开放题要用 LLM-as-a-judge（不在本篇公式范围内）。</li>
+</ul>
+<p><b>它测不到什么。</b>只看最终答案，会漏掉「答案对、过程错」。这正是 m16 里 PRM 与过程评估要解决的问题。</p>
+<p><a class="src" href="../fllm/06-reasoning.html#sec-6-6-2">原文 §6.6.2</a></p>
+
+<hr>
+<h2 id="s-17-2"><span class="num">17.2</span> Pass@\(k\)：(6.31)</h2>
+<p>单次采样可能因为一个手误就失败。Pass@\(k\) 问的是：允许采 \(k\) 条，至少有一条对的概率是多少？</p>
+<div class="math" style="position:relative">
+\[
+\text{Pass}@k=\frac{1}{N}\sum_{i=1}^{N}\left(1-\frac{\binom{N_s-C_i}{k}}{\binom{N_s}{k}}\right)
+\]
+<span class="eqtag">(6.31)</span></div>
+<p><b>它是什么。</b>对第 \(i\) 题，先采 \(N_s\) 条路径（\(N_s\ge k\)），其中 \(C_i\) 条答对。方括号里是「这 \(k\) 条里至少一条对」的估计；外面是对题目的平均。</p>
+<h3>第一步：方括号里的组合数是什么</h3>
+<p>从 \(N_s\) 条里<b>不放回</b>地抽 \(k\) 条。全部抽到「错的」的抽法是 \(\binom{N_s-C_i}{k}\)（只在 \(N_s-C_i\) 条错解里挑）；总抽法是 \(\binom{N_s}{k}\)。所以</p>
+<div class="math" style="position:relative">
+\[
+\Pr(\text{全部抽到错解})=\frac{\binom{N_s-C_i}{k}}{\binom{N_s}{k}}
+\]
+</div>
+<p>用 1 减，就是「至少一条对」。</p>
+<h3>第二步：为什么它是无偏估计</h3>
+<p>设模型单条答对的真实概率为 \(p\)。采到的 \(C_i\) 服从二项分布 \(\Pr(C=c)=\binom{N_s}{c}p^{c}(1-p)^{N_s-c}\)。对 \(C\) 取期望：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathbb{E}\left[\frac{\binom{N_s-C}{k}}{\binom{N_s}{k}}\right]
+&=\frac{1}{\binom{N_s}{k}}\sum_{c=0}^{N_s-k}\binom{N_s}{c}p^{c}(1-p)^{N_s-c}\binom{N_s-c}{k}\\
+&=\sum_{c=0}^{N_s-k}\binom{N_s-k}{c}p^{c}(1-p)^{N_s-c}\\
+&=(1-p)^{k}\sum_{c=0}^{N_s-k}\binom{N_s-k}{c}p^{c}(1-p)^{N_s-k-c}\\
+&=(1-p)^{k}
+\end{aligned}
+\]
+</div>
+<p><b>关键恒等式。</b>第二行用了 \(\binom{N_s}{c}\binom{N_s-c}{k}=\binom{N_s}{k}\binom{N_s-k}{c}\)：两边都在数「先从 \(N_s\) 里选 \(c\) 个，再从剩下的选 \(k\) 个」，也等于「先选 \(k\) 个，再从剩下的选 \(c\) 个」。</p>
+<p>第三步把 \((1-p)^{N_s-c}\) 拆成 \((1-p)^{k}\cdot(1-p)^{N_s-k-c}\)，剩下的求和是二项式展开 \(\sum_c\binom{N_s-k}{c}p^c(1-p)^{N_s-k-c}=(p+1-p)^{N_s-k}=1\)。</p>
+<p><b>结论。</b>\(\mathbb{E}[1-\frac{\binom{N_s-C}{k}}{\binom{N_s}{k}}]=1-(1-p)^k\)。而右边正是「独立采 \(k\) 条、至少一条对」的真实概率（每条错的概率 \(1-p\)，全错的概率 \((1-p)^k\)）。所以 (6.31) 是 \(1-(1-p)^k\) 的<b>无偏估计</b>。</p>
+<h3>第三步：为什么不直接采 \(k\) 次去数</h3>
+<p>直接采 \(k\) 次只能得到一个 0/1 结果，方差极大：一道题要么「对」要么「错」，估计出的通过率只有 0 或 1。要降方差就得对同一题重复很多组 \(k\) 次，成本是 \(k\) 倍。</p>
+<p>(6.31) 的做法是<b>一次采 \(N_s\) 条，然后从里面「不放回」地抽 \(k\) 条</b>，用组合数解析地算「至少一条对」的分数。这样同一批 \(N_s\) 条数据可以被 \(k=1,2,\dots\) 复用，方差小得多。代价是 \(N_s\) 必须明显大于 \(k\)（否则组合数为 0 或数值不稳）。</p>
+<p><b>怎么算才稳。</b>大 \(N_s\) 时组合数会溢出，通常用对数伽马或连乘比值：</p>
+<div class="math" style="position:relative">
+\[
+\frac{\binom{N_s-C}{k}}{\binom{N_s}{k}}=\prod_{j=0}^{k-1}\frac{N_s-C-j}{N_s-j}
+\]
+</div>
+<p>只要 \(k\) 不太大，这个连乘既精确又稳定；若 \(N_s-C&lt;k\)，某一步分子为 0，结果自然是 1（全对）。</p>
+<div class="warn"><span class="tag">易错</span><p>(1) 分母是 \(\binom{N_s}{k}\)，不是 \(\binom{N_s-C}{k}\) 或 \(N_s^k\)；写成 \(N_s^k\) 就变成了「放回」，与公式不符。(2) \(N_s\) 是<b>每题</b>采的条数，不是总条数；不同题可以不同，但要分别算。(3) Pass@\(k\) 随 \(k\) 单调不减，但不代表模型「更强」——它只是给了更多次机会；比较不同模型时要固定 \(k\) 与 \(N_s\)。(4) 代码任务的「对」由单元测试决定，数学任务的「对」由答案匹配决定，两者的 \(p\) 不可直接比较。</p></div>
+<p><a class="src" href="../fllm/06-reasoning.html#sec-6-6-2">原文 §6.6.2</a></p>
+
+<hr>
+<h2 id="s-17-3"><span class="num">17.3</span> Cons@\(k\)：(6.32)–(6.33)</h2>
+<p>Pass@\(k\) 需要一个「裁判」告诉你每条对不对。Cons@\(k\) 不需要：它让 \(k\) 条路径自己投票。第 \(i\) 题的多数答案：</p>
+<div class="math" style="position:relative">
+\[
+\hat{a}_i^{\text{maj}}=\arg\max_{a_i}\sum_{j=1}^{k}\mathbf{1}(\hat{a}_i^{j}=a_i)
+\]
+<span class="eqtag">(6.32)</span></div>
+<p><b>它是什么。</b>\(\hat{a}_i^j\) 是第 \(j\) 条路径抽出的答案。取出现次数最多的那个。</p>
+<p>然后拿多数答案去对标准答案：</p>
+<div class="math" style="position:relative">
+\[
+\text{Cons}@k=\frac{1}{N}\sum_{i=1}^{N}\mathbf{1}(\hat{a}_i^{\text{maj}}=a_i^{*})
+\]
+<span class="eqtag">(6.33)</span></div>
+<p><b>它是什么。</b>「投票后的准确率」。它是 self-consistency (6.6) 的离线评估版。</p>
+<h3>偏差从哪来</h3>
+<p>(6.33) 不是任何「真实概率」的无偏估计，它只是「这套投票流程的得分」。偏差有三个来源：</p>
+<ul>
+<li><b>平票。</b>\(k\) 为偶数时可能两个答案一样多。argmax 的 tie-break 决定结果，指标会随实现细节跳动。取 \(k\) 为奇数能减少但消除不了（多答案并列）。</li>
+<li><b>相关错误。</b>投票有效的假设是「错误彼此独立」。同一模型采出的 \(k\) 条路径高度相关（同一个错误模式会重复），于是多数票可能系统地偏向同一个错误答案。这正是 m16 (6.7) 要加多样性项的原因。</li>
+<li><b>\(k\) 小。</b>\(k=2,3\) 时投票几乎没有统计意义；Cons@\(k\) 的方差大，排序不稳定。经验上要 \(k\) 到两位数，收益才开始稳定。</li>
+</ul>
+<p><b>Cons@k 与 Pass@k 的对比。</b>Pass@\(k\) 是「上限」：只要有一条对就算过，需要 oracle；Cons@\(k\) 是「实际可用」：不需要知道哪条对，投完票给一个答案。所以前者衡量「潜力」，后者衡量「可靠性」。两者都随 \(k\) 增长，但 Cons@\(k\) 会饱和甚至下降（错误共识），Pass@\(k\) 单调上升。</p>
+<div class="key"><span class="tag">结果</span><p>(6.30) 是单次准确率，(6.31) 是「\(k\) 次里至少一次对」的无偏估计，(6.32)(6.33) 是「\(k\) 次投票后的准确率」。前两个衡量模型本身，后两个衡量「多采几次」带来的收益；四个指标的分母都是题目数 \(N\)。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(6.32) 的 \(\arg\max_{a_i}\) 是在「所有出现过的答案」上取；若把候选集限定成标准答案集合，就变成了「从已知选项里挑」，不再是真正的投票。另外 (6.33) 与 (6.30) 形式一样，唯一的区别是 \(\hat a_i\) 换成了 \(\hat a_i^{\text{maj}}\)——不要把 Cons@\(k\) 当成「\(k\) 次 Accuracy 的平均」。</p></div>
+<p><a class="src" href="../fllm/06-reasoning.html#sec-6-6-2">原文 §6.6.2</a></p>
+
+<hr>
+<h2 id="s-17-4"><span class="num">17.4</span> 全书速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(6.30)</td><td>Accuracy：答对题数 / 总题数</td></tr>
+<tr><td>(6.31)</td><td>Pass@k：\(1-\binom{N_s-C}{k}/\binom{N_s}{k}\)，无偏估计 \(1-(1-p)^k\)</td></tr>
+<tr><td>(6.32)</td><td>Cons@k 的分子：答案多数票</td></tr>
+<tr><td>(6.33)</td><td>Cons@k：多数票答案的准确率</td></tr>
+</tbody></table></div>
+<p>到这里，18 篇、313 条编号公式就覆盖完了。回看全书的结构：m01–m03 是预训练与 BERT，m04–m10 是生成模型与结构（注意力、记忆、位置），m11 是提示，m12–m14 是对齐（SFT、RLHF、DPO），m15 是推理，m16–m17 是推理模型与评估。公式编号与原书一致，任何一条都可以回 <code>../fllm/</code> 对照。</p>
+<div class="further"><span class="tag">延伸</span><p>评估的工程细节（数据污染、鲁棒性、benchmark 饱和）见 <a href="../fllm/06-reasoning.html#sec-6-6-3">原文 §6.6.3</a>；LLM-as-a-judge 的偏差分析见 <a href="../barmmath/index.html">推理模型的数学</a>；Pass@\(k\) 的原始推导见 Chen et al. (2021)。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

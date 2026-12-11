@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>三套训练目标 · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m05.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-5"><span class="num">5</span> 三套训练目标</h1>
+<p>本篇覆盖 (2.13)–(2.22)，共 10 条编号公式。它们是同一个骨架（最大化对数似然）的三次换皮：<b>预训练</b> (2.13)–(2.14) 在整句上算；<b>指令微调</b> (2.16)–(2.18) 只在回答上算；<b>奖励模型</b> (2.19)–(2.21) 把「似然」换成「人类偏好的似然」；最后 (2.22) 把奖励当成目标，进入强化学习。核心是 (2.18)：为什么只对 \(y\) 算损失、不对 \(x\) 算。</p>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-2">原文 §2.1.2–2.1.4</a></p>
+<hr>
+
+<h2 id="s-5-1"><span class="num">5.1</span> 预训练：整句对数似然 (2.13)–(2.14)</h2>
+<p>给定序列 \(\mathbf{x}=x_0x_1\cdots x_m\)（\(x_0\) 是起始符），它的对数似然是</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{J}_{\theta}(\mathbf{x})=\sum_{i=1}^{m}\log\mathrm{Pr}_{\theta}(x_i\mid x_0,\cdots,x_{i-1})
+\]
+<span class="eqtag">(2.13)</span></div>
+<p><b>它是什么。</b>\(\mathcal{J}\) 是「整句分数」，越大越好。求和从 \(i=1\) 开始：\(x_0\) 是固定起始符、没有「前一个」，它的概率约定为 1，\(\log 1=0\)，直接省掉。</p>
+<p><b>怎么来的。</b>把 (2.2) 的 \(\sum_{i=0}^{m}\) 拆出 \(i=0\) 项：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\log\mathrm{Pr}(\mathbf{x})
+&=\sum_{i=0}^{m}\log\mathrm{Pr}(x_i\mid x_{\lt i})\\
+&=\log\mathrm{Pr}(x_0)+\sum_{i=1}^{m}\log\mathrm{Pr}(x_i\mid x_{\lt i})
+\end{aligned}
+\]</div>
+<p>这里记 \(x_{\lt i}=(x_0,\dots,x_{i-1})\)。第一项为 0，即 (2.13)。这就是它和 m01 的 (1.7) 的差别：那边用 \(\sum_{i=0}^{|\mathbf{x}|-2}\)（用 \(i\) 预测 \(i+1\)），这边用 \(\sum_{i=1}^{m}\)（直接对 \(i\) 求概率）。项数都是 \(m\)。</p>
+<p>在数据集 \(\mathcal{D}\) 上最大化它，就是最大似然训练：</p>
+<div class="math" style="position:relative">
+\[
+\hat\theta=\arg\max_{\theta}\sum_{\mathbf{x}\in\mathcal{D}}\mathcal{J}_{\theta}(\mathbf{x})
+\]
+<span class="eqtag">(2.14)</span></div>
+<p><b>怎么来的。</b>\(\hat\theta\) 是使训练集总似然最大的参数；这就是 (1.6)–(1.7) 的 argmax 形式，只是把 \(\log\mathrm{Pr}(\mathbf{x})\) 记成了 \(\mathcal{J}_\theta(\mathbf{x})\)。若 \(\mathcal{D}\) 有 \(K\) 条序列，乘上 \(1/K\) 得到「每序列平均对数似然」，argmax 不变。</p>
+<div class="warn"><span class="tag">易错</span><p>(2.13) 是<b>求和</b>，不是平均。损失通常取 \(-\mathcal{J}_\theta(\mathbf{x})/m\)（每 token 平均）。训练时 batch 内序列长短不一，若直接对 \(\mathcal{J}\) 求和，一条长序列会主导梯度；按 token 平均才可比。这个选择等价于缩放学习率，见 m01 的 1.4 节。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-2">原文 §2.1.2</a></p>
+
+<hr>
+<h2 id="s-5-2"><span class="num">5.2</span> 推理：在序列空间里取 argmax (2.15)</h2>
+<p>给定上下文 \(\mathbf{x}=x_0\cdots x_m\)，生成回答就是找最可能的续写 \(\mathbf{y}=y_1\cdots y_n\)：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\hat{\mathbf{y}}&=\arg\max_{\mathbf{y}}\log\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})\\
+&=\arg\max_{\mathbf{y}}\sum_{i=1}^{n}\log\mathrm{Pr}(y_i\mid\mathbf{x},\mathbf{y}_{\lt i})
+\end{aligned}
+\]
+<span class="eqtag">(2.15)</span></div>
+<p><b>它是什么。</b>第一个 argmax 在<b>所有长度、所有内容的序列</b>上取；第二个用链式法则把 \(\log\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})\) 展开成逐 token 的条件和。条件是「上下文加上已经生成的前缀」，记 \(\mathbf{y}_{\lt i}=(y_1,\dots,y_{i-1})\)。书里把 \(\mathbf{x}\) 与 \(\mathbf{y}_{\lt i}\) 完整展开成 \(x_0,\cdots,x_m\) 与 \(y_1,\cdots,y_{i-1}\)，与上式逐项对应。</p>
+<p><b>怎么来的。</b>对固定的 \(\mathbf{x}\)，条件概率的链式法则：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})=\prod_{i=1}^{n}\mathrm{Pr}(y_i\mid\mathbf{x},y_{\lt i})
+\]</div>
+<p>取 log 即得 (2.15)。它和 (2.13) 是同一个模型：把 \([\mathbf{x},\mathbf{y}]\) 当成一条连续序列，从位置 \(m+1\) 开始算对数似然。</p>
+<p><b>能用来算什么。</b>它定义了「理想输出」，也说明为什么推理难：搜索空间是 \(\bigcup_{n}V^n\)，指数大。m04 的 (2.3) 贪心只在每一步取 argmax，是它的近似；m15 的 beam search 保留若干候选，是更紧的近似。<b>(2.15) 的 argmax 不等于贪心</b>，两者的差距在「一步高概率、后面全崩」的序列上最明显。</p>
+<div class="warn"><span class="tag">易错</span><p>\(n\) 是生成长度，不是上下文长度。书里用 \(x\) 与 \(y\) 两个字母区分输入与输出，但它们在模型眼里是<b>同一条序列</b>的两段；位置编码、因果掩码都不区分谁是「用户」谁是「模型」。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-3">原文 §2.1.3</a></p>
+
+<hr>
+<h2 id="s-5-3"><span class="num">5.3</span> 指令微调：只在回答上算损失 (2.16)–(2.18)</h2>
+<p>把 (2.14) 的数据集换成指令数据、参数换成「从预训练出发的可训练子集」，就得到微调目标：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\hat{\theta}^{+}}\sum_{\mathrm{sample}\in\mathcal{D}_{\mathrm{tune}}}\mathcal{J}_{\hat{\theta}^{+}}(\mathrm{sample})
+\]
+<span class="eqtag">(2.16)</span></div>
+<p>每条样本拼成「输入段 + 输出段」：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{sample}=[\mathbf{x}_{\mathrm{sample}},\mathbf{y}_{\mathrm{sample}}]
+\]
+<span class="eqtag">(2.17)</span></div>
+<p>但分数只算输出段：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{J}_{\hat{\theta}^{+}}(\mathrm{sample})=\log\mathrm{Pr}_{\hat{\theta}^{+}}(\mathbf{y}_{\mathrm{sample}}\mid\mathbf{x}_{\mathrm{sample}})
+\]
+<span class="eqtag">(2.18)</span></div>
+<p><b>它们是什么。</b>\(\hat\theta^{+}\) 与 m03 的 (1.22) 同一个意思：从预训练参数出发、允许更新的那部分。(2.17) 的方括号表示拼接：一条序列，前段是提示，后段是回答。(2.18) 用<b>条件似然</b>而不是联合似然。</p>
+<p><b>怎么来的（关键一步）。</b>记 \((\mathbf{x},\mathbf{y})=(\mathbf{x}_{\mathrm{sample}},\mathbf{y}_{\mathrm{sample}})\)，联合似然按链式法则分成两段：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\log\mathrm{Pr}(\mathbf{x},\mathbf{y})
+&=\log\mathrm{Pr}(\mathbf{x})+\log\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})
+\end{aligned}
+\]</div>
+<p>预训练阶段已经最大化了左式；(2.18) 只保留第二项。注意第二项<b>不是</b>「把一个常数丢掉」：第一项也含 \(\hat\theta\)。真正的理由是目标变了——微调要学的是「<b>给定提示</b>怎么回答」，不是「提示本身出现的概率」。提示来自用户，分布不受我们控制，把它写进损失只会让模型去拟合提示的写法。</p>
+<div class="key"><span class="tag">结果</span><p>「只对回答算损失」等价于「最大化条件似然 \(\mathrm{Pr}(\mathbf{y}\mid\mathbf{x})\)」。实现上就是 (2.17) 整句前向、反向时把 \(\mathbf{x}_{\mathrm{sample}}\) 各位置的梯度置零（或把标签设成 <code>-100</code> 忽略）。这与 m12 的 (4.3) 是同一条，只是那边用「置 0」的写法讲。</p></div>
+<p><b>能用来算什么。</b>三个直接后果：</p>
+<ul>
+<li><b>梯度更准。</b>同样的算力下，全部梯度都用在「回答」上，而不是浪费在复述提示上。</li>
+<li><b>可以复用提示。</b>同一个提示配不同回答，只有回答段变化，损失各算各的。</li>
+<li><b>省计算。</b>有些实现只对回答段前向（把提示的 KV 缓存直接复用），但要注意因果掩码——回答的每个位置仍然要能看到提示，所以通常是整段前向、反向掩码。</li>
+</ul>
+<div class="warn"><span class="tag">易错</span><p>拼接处的边界：\(\mathbf{y}\) 的第一个 token 的条件是「整个 \(\mathbf{x}\) 加上起始符」，不是「\(\mathbf{x}\) 的最后一个 token」。若实现里把回答段的标签左移一位时错位到提示末尾，模型会学着去预测提示的下一个词，现象是 loss 很低但回答质量差。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-3">原文 §2.1.3</a></p>
+
+<hr>
+<h2 id="s-5-4"><span class="num">5.4</span> 奖励模型：Bradley–Terry (2.19)–(2.21)</h2>
+<p>人类偏好数据是「对同一个输入 \(x\)，\(y_{k_1}\) 比 \(y_{k_2}\) 好」。奖励模型 \(R_\omega(x,y)\) 给每个回答打分，训练目标是让打分与偏好一致。成对排序损失：</p>
+<div class="math" style="position:relative">
+\[
+\mathrm{Loss}_{\omega}(\mathcal{D}_r)
+=-\mathbb{E}_{(x,y_{k_1},y_{k_2})\sim\mathcal{D}_r}
+\ell(R_1-R_2)
+\]
+<span class="eqtag">(2.19)</span></div>
+<p><b>它是什么。</b>\((x,y_{k_1},y_{k_2})\sim\mathcal{D}_r\) 表示从偏好数据里抽一个三元组，且约定 \(y_{k_1}\) 是更受偏好的那个。为少写括号，记 \(R_1=R_{\omega}(x,y_{k_1})\)、\(R_2=R_{\omega}(x,y_{k_2})\)，其中 \(\ell(\Delta)=\log\mathrm{Sigmoid}(\Delta)\)。书里把 \(\ell\) 展开写全，即 \(-\mathbb{E}\log\mathrm{Sigmoid}(R_1-R_2)\)；期望里的负对数就是成对交叉熵。</p>
+<p><b>怎么来的。</b>Bradley–Terry 模型假设「\(y_1\) 胜过 \(y_2\) 的概率」由两者的分数差决定：</p>
+<div class="math" style="position:relative">
+\[
+\Pr(y_{k_1}\succ y_{k_2}\mid x)=\sigma\bigl(R(x,y_{k_1})-R(x,y_{k_2})\bigr)
+\]
+\[
+\sigma(z)=\frac{1}{1+e^{-z}}
+\]</div>
+<p>这是把「两个选手的胜率」建模成 logistic 函数（与 Elo 同一套）。对观测到的偏好做最大似然：\(-\log\Pr(y_{k_1}\succ y_{k_2}\mid x)\)，再对数据取期望，即 (2.19)。</p>
+<p><b>梯度长什么样。</b>记 \(\Delta=R(x,y_{k_1})-R(x,y_{k_2})\)，则</p>
+<div class="math" style="position:relative">
+\[
+-\log\sigma(\Delta)=\log\bigl(1+e^{-\Delta}\bigr)
+\]</div>
+<div class="math" style="position:relative">
+\[
+\frac{\partial}{\partial R_{k_1}}=-\sigma(-\Delta),\qquad
+\frac{\partial}{\partial R_{k_2}}=+\sigma(-\Delta)
+\]</div>
+<p>排序正确（\(\Delta\gg0\)）时 \(\sigma(-\Delta)\approx0\)，梯度消失；排序错误（\(\Delta\ll0\)）时梯度接近 \(\pm1\)。所以损失自动把力气花在「分错的样本」上，不需要额外加权。</p>
+<p>把抽样过程写开，就得到 (2.20)：先抽输入 \(x\)（书里取均匀，概率 \(1/K\)），再按人类偏好概率抽一对输出。</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Loss}_{\omega}(\mathcal{D}_r)
+=-\frac{1}{K}\sum_{x}\ \sum_{\text{pairs}}&
+\Pr(y_{k_1}\succ y_{k_2}\mid x)\\
+&\cdot\log\sigma(R_1-R_2)
+\end{aligned}
+\]
+<span class="eqtag">(2.20)</span></div>
+<p><b>它是什么。</b>\(K\) 是<b>不同输入 \(x\) 的个数</b>，不是批次大小，也不是比较的对数。外层是对输入的均匀平均，内层是对「该输入下的偏好对」按人类偏好分布加权。</p>
+<p><b>怎么来的。</b>把期望的定义写开：\(\mathbb{E}_{(x,p)\sim\mathcal{D}_r}=\sum_x\Pr(x)\sum_p\Pr(p\mid x)\)。\(\Pr(x)=1/K\) 提出求和号即得。书里在 (2.20) 的第一行保留了 \(\sum\Pr(x)\Pr(y_{k_1}\succ y_{k_2}\mid x)\)，第二行用 \(1/K\) 吸收 \(\Pr(x)\)。</p>
+<p><b>能用来算什么。</b>实际数据里每条样本只有一对已标注的输赢，\(\Pr(y_{k_1}\succ y_{k_2}\mid x)\) 是硬 0/1，内层求和塌缩成一项，(2.20) 退化成「对所有三元组取平均」。但如果同一输入下有多个对、或做了难负例采样，<b>权重就不再均匀</b>，直接取平均会偏。</p>
+<p>最后用梯度下降最小化：</p>
+<div class="math" style="position:relative">
+\[
+\hat{\omega}=\arg\min_{\omega}\mathrm{Loss}_{\omega}(\mathcal{D}_r)
+\]
+<span class="eqtag">(2.21)</span></div>
+<p><b>能用来算什么。</b>训练完的 \(R_{\hat\omega}\) 是<b>打分器</b>，不是排序器：它给任意 \((x,y)\) 一个实数，这个实数后面既做 RL 的奖励，也做 DPO 里的隐含奖励（m14）。</p>
+<div class="warn"><span class="tag">易错</span><p>符号约定。若写成 \(\sigma(R_{k_2}-R_{k_1})\)，就等于假设 \(y_{k_2}\) 更好，训练会反过来。另一个坑：\(\mathrm{Sigmoid}\) 与 \(\mathrm{Softmax}\) 不是一回事——两两比较只需 logistic；三选一才用 softmax（m14 的 listwise）。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-4">原文 §2.1.4</a>；另一种记号见 <a href="../rlhfmath/03-reward-modeling.html">RLHF 的数学 · 3</a>。</p>
+
+<hr>
+<h2 id="s-5-5"><span class="num">5.5</span> 强化学习目标：(2.22)</h2>
+<p>有了奖励模型，就可以直接优化语言模型去拿高分：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\max_{\hat{\theta}^{+}}
+\mathbb{E}_{(x,y_{\hat{\theta}^{+}})\sim\mathcal{D}_{\mathrm{rlft}}}
+R_{\hat{\omega}}(x,y_{\hat{\theta}^{+}})
+\]
+<span class="eqtag">(2.22)</span></div>
+<p><b>它是什么。</b>\((x,y_{\hat\theta^+})\sim\mathcal{D}_{\mathrm{rlft}}\) 表示「从提示集抽 \(x\)，再让当前模型生成 \(y\)」，即<b>在线（on-policy）采样</b>。目标是让采样出来的回答平均奖励最大。</p>
+<p><b>怎么来的。</b>与 (2.16) 逐项对照：数据从固定的 \(\mathcal{D}_{\mathrm{tune}}\) 变成「模型自己生成的分布」，目标从 \(\log\mathrm{Pr}\) 变成奖励 \(R_{\hat\omega}\)。两者都是「最大化期望分数」，只是分数换成了学出来的奖励模型。</p>
+<p><b>为什么不能直接对 (2.22) 求导。</b>奖励 \(R(x,y)\) 只在完整序列上给一个数，而 \(y\) 是逐个 token 采样出来的离散选择。\(R\) 对 \(\hat\theta\) 没有直接可导的路径，所以要用策略梯度（log-derivative trick），这就是 m13 的 (4.18) 起。这里只把目标摆出来，作为第 4 章的入口。</p>
+<div class="key"><span class="tag">结果</span><p>(2.22) 与 (2.16) 是同一个「最大似然」框架的两个极端：前者最大化<b>数据</b>的似然，后者最大化<b>自己采样</b>的期望奖励。前者有明确标签，后者只有标量反馈——这就是监督学习与强化学习的分界。</p></div>
+<p><b>能用来算什么。</b>三个工程要点：</p>
+<ul>
+<li><b>缺 KL 约束。</b>只用 (2.22) 会让模型钻奖励模型的空子（reward hacking）：只要能骗过 \(R_{\hat\omega}\)，输出多离谱都行。实际目标要加 \(\beta\,\mathrm{KL}(\pi_\theta\|\pi_{\mathrm{ref}})\)，见 m13 的 (4.42) 一带。</li>
+<li><b>on-policy 很贵。</b>每步更新都要重新生成，GPU 利用率远低于预训练。</li>
+<li><b>奖励的尺度。</b>\(R\) 只定义到「差一个常数不影响偏好」，所以实际会做归一化（m16 的组内归一化）。</li>
+</ul>
+<div class="warn"><span class="tag">易错</span><p>(2.22) 中 \(<\) 采样用的是<b>当前</b>参数 \(\hat\theta^{+}\)，不是固定的旧模型。如果在实现里用旧模型采样、却以为在优化当前模型，就是 off-policy，需要重要性采样修正（m13 的 (4.45) 起）。</p></div>
+<p><a class="src" href="../fllm/02-generative-models.html#sec-2-1-4">原文 §2.1.4</a>；展开推导见 <a href="../rlhfmath/04-policy-gradient.html">RLHF 的数学 · 4</a>。</p>
+
+<hr>
+<h2 id="s-5-6"><span class="num">5.6</span> 三套目标对照</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>目标</th><th>在什么上算</th><th>信号来自</th></tr></thead>
+<tbody>
+<tr><td>(2.14) 预训练</td><td>整句每个位置</td><td>下一个 token（自监督）</td></tr>
+<tr><td>(2.16) 微调</td><td>仅回答段</td><td>人工写的回答</td></tr>
+<tr><td>(2.19) 奖励模型</td><td>成对比较</td><td>人类偏好</td></tr>
+<tr><td>(2.22) RL</td><td>模型自己生成的整句</td><td>奖励模型的标量分</td></tr>
+</tbody></table></div>
+<p>四行共用同一个「最大化期望对数分数」的骨架，差别只在<b>数据分布</b>与<b>分数函数</b>。下一篇回到架构，处理 (2.23)–(2.39)：归一化、激活函数、并行与缩放律。</p>
+<div class="further"><span class="tag">延伸</span><p>奖励模型与 DPO 的关系见 <a href="../rlhfmath/05-dpo.html">RLHF 的数学 · 5</a> 与本书 <a href="m14.html">m14</a>；「只对回答算损失」的正式写法见 <a href="m12.html">m12</a>；偏好数据的构造见原文 §4.3。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

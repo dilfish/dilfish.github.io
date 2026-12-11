@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Listwise、势函数整形与 DPO · 大语言模型的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%B8%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m14.html" data-series="fllmmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">大语言模型的数学（FLLM）</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-14"><span class="num">14</span> Listwise、势函数整形与 DPO</h1>
+<p>本篇覆盖 (4.57)–(4.86)，共 30 条编号公式，是第 4 章的后半段。四块：更好的奖励模型（(4.57)–(4.72)，含 listwise、pointwise、势函数整形、细粒度奖励）、<b>DPO 的全推导</b>（(4.73)–(4.82)，本篇重点）、逐步对齐（(4.83)–(4.84)）、推理时对齐（(4.85)–(4.86)）。</p>
+<p>核心结论只有一句：<b>把「奖励模型 + 策略」的联合问题重新参数化，就能把 RL 变成一个有闭式解的监督学习问题</b>。DPO 的全部技巧在于配分函数 \(Z(\mathbf{x})\) 恰好会在两个候选相减时消掉。</p>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4">原文 §4.4</a></p>
+<hr>
+
+<h2 id="s-14-1"><span class="num">14.1</span> 更好的奖励模型：listwise 与 pointwise (4.57)–(4.63)</h2>
+<p>成对比较只用了「两个里选一个」的信息。<b>listwise</b> 直接利用整张排序表：把 \(N\) 个输出两两比较，取平均：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{list}}=-\mathbb{E}_{(\mathbf{x},Y)\sim\mathcal{D}_r}\Bigl[\frac{2}{N(N-1)}\sum_{\mathbf{y}_a\in Y,\ \mathbf{y}_b\in Y,\ \mathbf{y}_a\succ\mathbf{y}_b}\log\Pr(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})\Bigr]
+\]
+<span class="eqtag">(4.57)</span></div>
+<p><b>它是什么。</b>\(Y\) 是同一输入下的一组输出，\(N=|Y|\)。求和跑遍所有「\(a\) 排在 \(b\) 前面」的有序对。</p>
+<p><b>为什么系数是 \(2/(N(N-1))\)。</b>\(N\) 个元素的无序对数是 \(\binom{N}{2}=N(N-1)/2\)，每个有序对只算一次，所以总共 \(N(N-1)/2\) 项。乘 \(2/(N(N-1))\) 正好把它变成平均，使不同 \(N\) 的损失可比。</p>
+<p>另一条路是直接建模整个排序。<b>Plackett–Luce</b> 模型先给每个输出一个「实力」：</p>
+<div class="math" style="position:relative">
+\[
+\alpha(\mathbf{y})=\exp\bigl(r(\mathbf{x},\mathbf{y})\bigr)
+\]
+<span class="eqtag">(4.58)</span></div>
+<p>被选为第一名（从整个列表里）的概率是</p>
+<div class="math" style="position:relative">
+\[
+\Pr(\mathbf{y}\text{ 被选中}\mid\mathbf{x},Y)=\frac{\alpha(\mathbf{y})}{\sum_{\mathbf{y}'\in Y}\alpha(\mathbf{y}')}=\frac{\exp(r(\mathbf{x},\mathbf{y}))}{\sum_{\mathbf{y}'\in Y}\exp(r(\mathbf{x},\mathbf{y}'))}
+\]
+<span class="eqtag">(4.59)</span></div>
+<p><b>它是什么。</b>这就是在集合 \(Y\) 上做 softmax。与 (4.35) 的差别：BT 只比较两个，PL 在整组里归一化。</p>
+<p>对有序表 \(\mathring{Y}=\mathbf{y}_{j_1}\succ\cdots\succ\mathbf{y}_{j_N}\)，逐次「从剩余集合里选第一名」，概率连乘：</p>
+<div class="math" style="position:relative">
+\[
+\log\Pr(\mathring{Y}\mid\mathbf{x})=\sum_{k=1}^{N}\log\Pr(\mathbf{y}_{j_k}\mid\mathbf{x},\mathring{Y}_{\ge k})
+\]
+<span class="eqtag">(4.60)</span></div>
+<p><b>它是什么。</b>\(\mathring{Y}_{\ge k}=\{\mathbf{y}_{j_k},\dots,\mathbf{y}_{j_N}\}\) 是第 \(k\) 步还没被选走的那些。每一步的分母只在这一步的剩余集合上归一化。</p>
+<p><b>怎么来的。</b>链式法则：\(\Pr(\text{整个排序})=\prod_k\Pr(\text{第 }k\text{ 名}\mid\text{前 }k-1\text{ 名已定})\)。每个条件概率都由 (4.59) 给出，只是 \(Y\) 换成剩余集合。</p>
+<p>损失取负对数似然：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{pl}}=-\mathbb{E}_{(\mathbf{x},\mathring{Y})\sim\mathcal{D}_r}\bigl[\log\Pr(\mathring{Y}\mid\mathbf{x})\bigr]
+\]
+<span class="eqtag">(4.61)</span></div>
+<p><b>它是什么。</b>把 (4.60) 代入交叉熵。与 (4.57) 相比，PL 不把排序拆成独立对，而是保留「选走一个就少一个」的依赖。</p>
+<h3>pointwise 与正则</h3>
+<p>如果标注是「给单个输出打分」，就做回归：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{point}}=\mathbb{E}_{(\mathbf{x},\mathbf{y})\sim\mathcal{D}_r}\bigl[(\varphi(\mathbf{x},\mathbf{y})-r(\mathbf{x},\mathbf{y}))^2\bigr]
+\]
+<span class="eqtag">(4.62)</span></div>
+<p><b>它是什么。</b>\(\varphi\) 是人类给的分，\(r\) 是模型给的分。平方误差。</p>
+<p><b>问题。</b>标注者的绝对尺度不一致（同一个回答，甲给 4 分、乙给 2 分），而绝对分数本身也没有规范——BT 只要求差值。逐点回归会把这种噪声当成信号学进去。</p>
+<p>在成对损失上加一个「奖励平方和」的正则，用来消除奖励的平移自由度：</p>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathcal{L}_{\mathrm{reg}}&=\mathcal{L}_{\mathrm{pair}}-\lambda\mathbb{E}_{(\mathbf{x},\mathbf{y}_a,\mathbf{y}_b)\sim\mathcal{D}_r}\bigl[(r(\mathbf{x},\mathbf{y}_a)+r(\mathbf{x},\mathbf{y}_b))^2\bigr]\\
+&=-\mathbb{E}\bigl[\log\mathrm{Pr}_{\phi}(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})\bigr]-\lambda\mathbb{E}\bigl[(r(\mathbf{x},\mathbf{y}_a)+r(\mathbf{x},\mathbf{y}_b))^2\bigr]
+\end{aligned}
+\]
+<span class="eqtag">(4.63)</span></div>
+<p><b>它是什么。</b>第一项是普通的 BT 损失（对应 (4.36)），第二项惩罚「两个奖励的和」不为零。\(\lambda\) 是权重。</p>
+<p><b>为什么这样设计。</b>BT 只依赖 \(r_a-r_b\)，所以给所有奖励加常数 \(c\) 不改变第一项。加常数后 \(r_a+r_b\) 变成 \(r_a+r_b+2c\)，第二项就会变，于是把 \(c\) 钉在 0 附近。这就是「消除不可辨识方向」的标准做法。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.57) 的求和条件是 \(\mathbf{y}_a\succ\mathbf{y}_b\)，一个有序对只出现一次；若写成无序对再乘 2，系数要改成 \(1/\binom{N}{2}\)。(4.59) 的 softmax 是<b>在列表 \(Y\) 上</b>，不是在全词表上——PL 归一化的对象是候选输出，不是 token。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4-1">原文 §4.4.1</a></p>
+
+<hr>
+<h2 id="s-14-2"><span class="num">14.2</span> 势函数整形为什么不改变最优策略：(4.64)–(4.66)</h2>
+<p>稀疏奖励难训，一个办法是加「整形项」：</p>
+<div class="math" style="position:relative">
+\[
+r'(s_t,a_t,s_{t+1})=r(s_t,a_t,s_{t+1})+f(s_t,a_t,s_{t+1})
+\]
+<span class="eqtag">(4.64)</span></div>
+<p><b>它是什么。</b>\(r'\) 是整形后的奖励，\(f\) 是额外加的那一项。</p>
+<p>不是任意 \(f\) 都安全。要让最优策略不变，取「势函数差分」：</p>
+<div class="math" style="position:relative">
+\[
+f(s_t,a_t,s_{t+1})=\gamma\Phi(s_{t+1})-\Phi(s_t)
+\]
+<span class="eqtag">(4.65)</span></div>
+<p><b>怎么证明最优策略不变。</b>对任意轨迹，整形项的总和是望远镜求和：</p>
+<div class="math" style="position:relative">
+\[
+\sum_{t=1}^{T}\gamma^{t-1}\bigl(\gamma\Phi(s_{t+1})-\Phi(s_t)\bigr)
+=\gamma^{T}\Phi(s_{T+1})-\Phi(s_1)
+\]
+</div>
+<p>右边只依赖起点与终点，与中间的 \((a_1,\dots,a_T)\) 无关（\(\Phi(s_1)\) 是常数，\(\gamma^T\Phi(s_{T+1})\) 只在终止状态取值）。所以对任何两个策略，它们的「整形后总回报」之差等于「原总回报」之差，argmax 不变。</p>
+<p>取 \(\Phi=V\)，就得到</p>
+<div class="math" style="position:relative">
+\[
+r'(s_t,a_t,s_{t+1})=r(s_t,a_t,s_{t+1})+\gamma V(s_{t+1})-V(s_t)
+\]
+<span class="eqtag">(4.66)</span></div>
+<p><b>它是什么。</b>整形项正好是 TD 误差 (4.31)。于是「优势」可以看成「整形后的即时奖励」：光秃秃的稀疏奖励 \(r\) 加上「价值的变化」就变成密集信号。</p>
+<p><b>能用来算什么。</b>这解释了 RLHF 里稀疏奖励为什么还能训：虽然只有末尾一个分，但用 \(V\) 一整形，每一步都有了「相对预期」的信号。也解释了为什么 PPO 不用额外做 reward shaping——优势函数本身就是整形。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.65) 的 \(\Phi\) 必须<b>只依赖状态</b>。若让它依赖动作（比如 \(\Phi(s,a)\)），望远镜求和不再成立，最优策略会被改变。这是「potential-based shaping」的硬条件，不是实现细节。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4-1-2">原文 §4.4.1.2</a></p>
+
+<hr>
+<h2 id="s-14-3"><span class="num">14.3</span> 细粒度奖励：(4.67)–(4.72)</h2>
+<p>整段打一个分太粗。把输出切成 \(n_s\) 段 \(\bar{\mathbf{y}}_1,\dots,\bar{\mathbf{y}}_{n_s}\)，每段单独打分：</p>
+<div class="math" style="position:relative">
+\[
+r^{k}=r(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k)
+\]
+<span class="eqtag">(4.67)</span></div>
+<p><b>它是什么。</b>第 \(k\) 段的分数同时看输入、整段输出与该段本身。</p>
+<p>总奖励取和：</p>
+<div class="math" style="position:relative">
+\[
+r(\mathbf{x},\mathbf{y})=\sum_{k=1}^{n_s}r(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k)
+\]
+<span class="eqtag">(4.68)</span></div>
+<p><b>它是什么。</b>段级分数相加成整段分数。</p>
+<p><b>怎么标注。</b>段级偏好数据很难拿。一种办法是让强模型给「前缀」打分，再用差分得到单段的分：</p>
+<div class="math" style="position:relative">
+\[
+s(\bar{\mathbf{y}}_k)=s(\bar{\mathbf{y}}_1\cdots\bar{\mathbf{y}}_k)-s(\bar{\mathbf{y}}_1\cdots\bar{\mathbf{y}}_{k-1})
+\]
+<span class="eqtag">(4.69)</span></div>
+<p><b>它是什么。</b>「前 \(k\) 段的分」减「前 \(k-1\) 段的分」，就是第 \(k\) 段的边际贡献。</p>
+<p><b>怎么来的。</b>与 (4.65) 同一个思想：用差分代替直接标注。它对 \(s\) 的平移也不敏感（两个前缀都平移同样的量，差值不变）。</p>
+<p>有了段级目标分，做回归：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{rating}}=\mathbb{E}_{(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k)\sim\mathcal{D}_r}\bigl[(s(\bar{\mathbf{y}}_k)-r(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k))^2\bigr]
+\]
+<span class="eqtag">(4.70)</span></div>
+<p>如果是「这段合规 / 不合规」的二分类，用 hinge：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{hinge}}=\mathbb{E}_{(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k)\sim\mathcal{D}_r}\bigl[\max\bigl(0,\ 1-r(\mathbf{x},\mathbf{y},\bar{\mathbf{y}}_k)\cdot\hat{r}\bigr)\bigr]
+\]
+<span class="eqtag">(4.71)</span></div>
+<p><b>它是什么。</b>\(\hat{r}\in\{1,-1\}\) 是真标签。<b>怎么来的。</b>要求「正确类的分数 ≥ 1、错误类的分数 ≤ −1」，即 \(r\hat r\ge1\)；违反多少罚多少，就是 hinge。</p>
+<p>多个奖励模型可以加权合并：</p>
+<div class="math" style="position:relative">
+\[
+r_{\mathrm{combine}}=\sum_{k=1}^{K}w_k\cdot r_k(\mathbf{x},\mathbf{y})
+\]
+<span class="eqtag">(4.72)</span></div>
+<p><b>它是什么。</b>\(K\) 个奖励模型（事实性、完整性、风格……）按权重 \(w_k\) 相加。</p>
+<p><b>为什么合并。</b>单个奖励模型是对真实目标的「代理」，过度优化它会出现 reward hacking。多个代理的平均能部分抵消各自的偏差，但这只是缓解，不是根治。</p>
+<div class="key"><span class="tag">结果</span><p>(4.67)–(4.72) 的主线是「把奖励拆细」：段级、分类、多模型。细粒度带来更密的监督，代价是标注成本与「段怎么切」的额外自由度。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4-1-3">原文 §4.4.1.3–4.4.1.4</a></p>
+
+<hr>
+<h2 id="s-14-4"><span class="num">14.4</span> DPO 的全推导：(4.73)–(4.82)</h2>
+<p>先说结论：DPO 不需要奖励模型。它直接拿偏好数据优化策略，损失与 BT 长得几乎一样，只是把「奖励差」替换成「策略与参考策略的 log 比率差」。</p>
+<h3>第一步：把 KL 正则的 RL 目标写出来</h3>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}\sim\mathcal{D}}\mathbb{E}_{\mathbf{y}\sim\pi_{\theta}(\cdot\mid\mathbf{x})}\bigl[\underbrace{-r(\mathbf{x},\mathbf{y})}_{\text{损失}}+\beta\underbrace{\bigl(\log\pi_{\theta}(\mathbf{y}\mid\mathbf{x})-\log\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\bigr)}_{\text{惩罚}}\bigr]
+\]
+<span class="eqtag">(4.73)</span></div>
+<p><b>它是什么。</b>这相当于 PPO 的 (4.54)(4.56)，但把 clip 去掉、把 KL 惩罚直接写进目标。\(\beta\) 控制「离参考模型多远」。</p>
+<p><b>关键假设。</b>\(r\) 与 \(\pi_{\mathrm{ref}}\) 都固定；只有 \(\pi_\theta\) 随 \(\theta\) 变。这比 PPO 的假设强（PPO 里 \(r\) 也不学，但策略每步都在变），却让问题有了闭式解。</p>
+<h3>第二步：把 \(\theta\) 提到显式位置</h3>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\tilde{\theta}&=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\mathbb{E}_{\mathbf{y}\sim\pi_\theta}\bigl[\beta\log\pi_{\theta}(\mathbf{y}\mid\mathbf{x})-\beta\log\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})-r(\mathbf{x},\mathbf{y})\bigr]\\
+&=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\mathbb{E}_{\mathbf{y}\sim\pi_\theta}\Bigl[\log\pi_{\theta}(\mathbf{y}\mid\mathbf{x})-\Bigl(\log\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})+\frac{1}{\beta}r(\mathbf{x},\mathbf{y})\Bigr)\Bigr]\\
+&=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\mathbb{E}_{\mathbf{y}\sim\pi_\theta}\Bigl[\underbrace{\log\pi_{\theta}(\mathbf{y}\mid\mathbf{x})}_{\text{依赖 }\theta}-\underbrace{\log\Bigl(\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\exp\bigl(\frac{1}{\beta}r(\mathbf{x},\mathbf{y})\bigr)\Bigr)}_{\text{不依赖 }\theta}\Bigr]
+\end{aligned}
+\]
+<span class="eqtag">(4.74)</span></div>
+<p><b>它是什么。</b>把 (4.73) 的括号整理成「\(\log\pi_\theta\) 减去一个与 \(\theta\) 无关的量」。第二行是除以 \(\beta\)；第三行把 \(\log\pi_{\mathrm{ref}}+\frac1\beta r\) 合成一个 log。</p>
+<p><b>为什么要这样整理。</b>我们希望目标是「两个分布之间的 KL」。KL 的形状是「\(\mathbb{E}_{\pi_\theta}[\log\pi_\theta-\log(\text{某个分布})]\)」。现在第二项还不是一个归一化的分布，所以下一步补一个配分函数。</p>
+<h3>第三步：归一化，把第二项变成分布</h3>
+<div class="math" style="position:relative">
+\[
+Z(\mathbf{x})=\sum_{\mathbf{y}}\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\exp\Bigl(\frac{1}{\beta}r(\mathbf{x},\mathbf{y})\Bigr)
+\]
+<span class="eqtag">(4.75)</span></div>
+<p><b>它是什么。</b>对所有可能输出 \(\mathbf{y}\) 求和，把 \(\pi_{\mathrm{ref}}\exp(r/\beta)\) 归一化成一个分布。</p>
+<p><b>代价。</b>\(\mathbf{y}\) 的空间是指数大的，\(Z(\mathbf{x})\) 根本算不出来。但先别急——后面它会消掉。</p>
+<div class="math" style="position:relative">
+\[
+\pi^{*}(\mathbf{y}\mid\mathbf{x})=\frac{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\exp\bigl(\frac{1}{\beta}r(\mathbf{x},\mathbf{y})\bigr)}{Z(\mathbf{x})}
+\]
+<span class="eqtag">(4.76)</span></div>
+<p><b>它是什么。</b>这是「最优策略」的候选形式：参考策略乘上奖励的指数加权，再归一化。它把「奖励高」与「不离参考太远」两件事合在一起。</p>
+<h3>第四步：目标变成 KL</h3>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\tilde{\theta}&=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\mathbb{E}_{\mathbf{y}\sim\pi_\theta}\Bigl[\log\pi_{\theta}(\mathbf{y}\mid\mathbf{x})-\log\frac{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\exp(\frac{1}{\beta}r)}{\,Z(\mathbf{x})}-\log Z(\mathbf{x})\Bigr]\\
+&=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\Bigl[\underbrace{D_{\mathrm{KL}}\bigl(\pi_{\theta}(\cdot\mid\mathbf{x})\,\|\,\pi^{*}(\cdot\mid\mathbf{x})\bigr)}_{\text{KL}}-\underbrace{\log Z(\mathbf{x})}_{\text{与 }\theta\text{ 无关}}\Bigr]
+\end{aligned}
+\]
+<span class="eqtag">(4.77)</span></div>
+<p><b>怎么来的。</b>因为 \(\log\frac{A}{Z}=\log A-\log Z\)，而 (4.74) 里只有 \(\log A\)。补上一个 \(-\log Z\) 再减回来，就把 \(\log A\) 变成了 \(\log\pi^*\)。然后 \(\mathbb{E}_{\pi_\theta}[\log\pi_\theta-\log\pi^*]\) 正是 \(\mathrm{KL}(\pi_\theta\|\pi^*)\)。</p>
+<p>丢掉与 \(\theta\) 无关的 \(\log Z(\mathbf{x})\)：</p>
+<div class="math" style="position:relative">
+\[
+\tilde{\theta}=\arg\min_{\theta}\mathbb{E}_{\mathbf{x}}\Bigl[D_{\mathrm{KL}}\bigl(\pi_{\theta}(\cdot\mid\mathbf{x})\,\|\,\pi^{*}(\cdot\mid\mathbf{x})\bigr)\Bigr]
+\]
+<span class="eqtag">(4.78)</span></div>
+<p><b>它是什么。</b>这就是 DPO 的「隐式目标」：让策略逼近 \(\pi^*\)。</p>
+<h3>第五步：KL 的最小值在 \(\pi_\theta=\pi^*\)</h3>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\pi_{\theta}(\mathbf{y}\mid\mathbf{x})&=\pi^{*}(\mathbf{y}\mid\mathbf{x})\\
+&=\frac{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})\exp\bigl(\frac{1}{\beta}r(\mathbf{x},\mathbf{y})\bigr)}{Z(\mathbf{x})}
+\end{aligned}
+\]
+<span class="eqtag">(4.79)</span></div>
+<p><b>怎么来的。</b>KL 非负，且只在两个分布相等时为 0。所以 (4.78) 的最优解就是逐点相等。</p>
+<h3>第六步：反解奖励</h3>
+<div class="math" style="position:relative">
+\[
+r(\mathbf{x},\mathbf{y})=\beta\Bigl(\log\frac{\pi_{\theta}(\mathbf{y}\mid\mathbf{x})}{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}\mid\mathbf{x})}+\log Z(\mathbf{x})\Bigr)
+\]
+<span class="eqtag">(4.80)</span></div>
+<p><b>怎么来的。</b>由 (4.79) 两边取 log：\(\log\pi_\theta=\log\pi_{\mathrm{ref}}+\frac1\beta r-\log Z\)。移项、乘 \(\beta\)，得到 (4.80)。</p>
+<p><b>意义。</b>原本我们想在「奖励」给定的情况下学策略；现在反过来，用策略表示奖励。<b>奖励模型不再是独立的网络，而是「策略相对于参考策略的 log 比率」。</b></p>
+<h3>第七步：代回 Bradley–Terry</h3>
+<div class="math" style="position:relative">
+\[
+\begin{aligned}
+\mathrm{Pr}_{\theta}(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})
+&=\mathrm{Sigmoid}\bigl(r(\mathbf{x},\mathbf{y}_a)-r(\mathbf{x},\mathbf{y}_b)\bigr)\\
+&=\mathrm{Sigmoid}\Bigl(\beta\log\frac{\pi_{\theta}(\mathbf{y}_a\mid\mathbf{x})}{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}_a\mid\mathbf{x})}-\beta\log\frac{\pi_{\theta}(\mathbf{y}_b\mid\mathbf{x})}{\pi_{\theta_{\mathrm{ref}}}(\mathbf{y}_b\mid\mathbf{x})}\Bigr)
+\end{aligned}
+\]
+<span class="eqtag">(4.81)</span></div>
+<p><b>关键一步。</b>代入 (4.80) 后，两项各带一个 \(\log Z(\mathbf{x})\)，相减时<b>正好消掉</b>。这就是 DPO 不需要算配分函数的原因——不是近似，是精确抵消。</p>
+<p>损失就是负 log 似然：</p>
+<div class="math" style="position:relative">
+\[
+\mathcal{L}_{\mathrm{dpo}}(\theta)=-\mathbb{E}_{(\mathbf{x},\mathbf{y}_a,\mathbf{y}_b)\sim\mathcal{D}_r}\bigl[\log\mathrm{Pr}_{\theta}(\mathbf{y}_a\succ\mathbf{y}_b\mid\mathbf{x})\bigr]
+\]
+<span class="eqtag">(4.82)</span></div>
+<p><b>它是什么。</b>形式上与奖励模型的 (4.36) 一模一样，但参数是策略的 \(\theta\)，不是奖励模型的 \(\phi\)。没有强化学习、没有采样、没有价值网络。</p>
+<h3>DPO 的梯度 = 加权回归</h3>
+<p>把 (4.82) 对 \(\theta\) 求导，设 \(\Delta=\beta\log\frac{\pi_\theta(\mathbf{y}_a)}{\pi_{\mathrm{ref}}(\mathbf{y}_a)}-\beta\log\frac{\pi_\theta(\mathbf{y}_b)}{\pi_{\mathrm{ref}}(\mathbf{y}_b)}\)，则</p>
+<div class="math" style="position:relative">
+\[
+\nabla_{\theta}\mathcal{L}_{\mathrm{dpo}}=-\beta\,\sigma(-\Delta)\Bigl(\nabla_{\theta}\log\pi_{\theta}(\mathbf{y}_a\mid\mathbf{x})-\nabla_{\theta}\log\pi_{\theta}(\mathbf{y}_b\mid\mathbf{x})\Bigr)
+\]
+</div>
+<p>（\(\sigma\) 是 sigmoid，\(\mathrm{Pr}=\sigma(\Delta)\) 已代入。）</p>
+<p><b>怎么读这个梯度。</b>方向是「提高 \(\mathbf{y}_a\) 的 log 概率、降低 \(\mathbf{y}_b\) 的」，权重是 \(\sigma(-\Delta)\)。如果模型已经把 \(a\) 排得比 \(b\) 高很多，\(\Delta\) 很大，\(\sigma(-\Delta)\to0\)，这个样本几乎不再产生梯度——和 PPO 的 clip 是同一个直觉。</p>
+<div class="key"><span class="tag">结果</span><p>DPO 的五步：(4.73) 写出 KL 正则目标 → (4.75) 定义配分函数 → (4.76) 猜出最优策略 → (4.77)(4.78) 证明目标就是 KL → (4.80) 反解奖励 → (4.81) 代回 BT，\(Z\) 消掉。整条链<b>没有一步是近似</b>；唯一的代价是「只在最优解处成立」——也就是说 (4.80) 描述的奖励只在训练到最优时才是那个 \(r\)。</p></div>
+<div class="warn"><span class="tag">易错</span><p>(1) (4.73) 的期望是对 \(\pi_\theta\) 取的，不是对参考策略；如果把 \(\mathbb{E}_{\mathbf{y}\sim\pi_\theta}\) 换成 \(\pi_{\mathrm{ref}}\)，(4.77) 就不成立。(2) (4.80) 里的 \(Z(\mathbf{x})\) 依赖于 \(\mathbf{x}\) 但与 \(\mathbf{y}\) 无关，所以成对相减会消掉；<b>单独</b>用 (4.80) 当奖励模型是不行的。(3) DPO 的 β 与 PPO 的 β 不是同一个东西：前者是「KL 正则强度」，后者是「惩罚项权重」，两者的倒数关系不要混。(4) \(\pi_{\mathrm{ref}}\) 必须冻结；若它跟着更新，(4.79) 的推导基础就没了。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4-2">原文 §4.4.2</a></p>
+
+<hr>
+<h2 id="s-14-5"><span class="num">14.5</span> 逐步对齐与推理时对齐：(4.83)–(4.86)</h2>
+<p>整段打分对「推理过程」太粗。把推理链 \(\mathbf{y}=\{\bar{\mathbf{y}}_1,\dots,\bar{\mathbf{y}}_{n_s}\}\) 的每一步都判对错，奖励可以是「判对的步数」：</p>
+<div class="math" style="position:relative">
+\[
+r(\mathbf{x},\mathbf{y})=\sum_{k=1}^{n_s}\delta\bigl(\text{\textit{correct}},C(\mathbf{x},\bar{\mathbf{y}}_{\le k})\bigr)
+\]
+<span class="eqtag">(4.83)</span></div>
+<p><b>它是什么。</b>\(C(\cdot)\) 输出概率最大的标签（correct / incorrect / neutral），\(\delta\) 是「是否等于 correct」的指示函数。奖励 = 判对步数。</p>
+<p><b>问题。</b>步数不可微，且「判对」是硬阈值，梯度传不回去。所以换成对数概率：</p>
+<div class="math" style="position:relative">
+\[
+r(\mathbf{x},\mathbf{y})=\sum_{k=1}^{n_s}\log\Pr(\text{\textit{correct}}\mid\mathbf{x},\bar{\mathbf{y}}_{\le k})
+\]
+<span class="eqtag">(4.84)</span></div>
+<p><b>它是什么。</b>把每一步「判对」的概率取 log 再求和。它是 (4.83) 的软化版本：把指示函数换成它的期望（在标签分布下）。</p>
+<p><b>能用来算什么。</b>这个 \(r\) 可以接 RLHF 的任意算法。它比整段奖励更密：错误发生在第 3 步，第 3 步的分数就会低，而不是整条轨迹一起受罚。</p>
+<h3>推理时对齐：Best-of-N</h3>
+<p>不训练模型，只在推理时多采几个候选再挑：</p>
+<div class="math" style="position:relative">
+\[
+\{\hat{\mathbf{y}}_1,\dots,\hat{\mathbf{y}}_N\}=\mathop{\mathrm{argTopN}}_{\mathbf{y}}\bigl[\Pr(\mathbf{y}\mid\mathbf{x})\bigr]
+\]
+<span class="eqtag">(4.85)</span></div>
+<p><b>它是什么。</b>\(\mathrm{argTopN}\) 返回概率最高的 \(N\) 个输出。实现上常用采样（温度、top-\(p\)）而不是真的枚举 top-\(N\)；此时它更像「采 \(N\) 个候选」。</p>
+<div class="math" style="position:relative">
+\[
+\hat{\mathbf{y}}_{\mathrm{best}}=\arg\max_{\hat{\mathbf{y}}\in\{\hat{\mathbf{y}}_1,\dots,\hat{\mathbf{y}}_N\}}r(\mathbf{x},\hat{\mathbf{y}})
+\]
+<span class="eqtag">(4.86)</span></div>
+<p><b>它是什么。</b>用奖励模型从 \(N\) 个候选里挑最好的。</p>
+<p><b>代价与坑。</b>计算量随 \(N\) 线性增长；效果取决于候选的<b>多样性</b>——如果 \(N\) 个回答只差一两个词，重排几乎没有收益。这也是后来 m16 里 best-of-\(N\) 要提高温度、并配合验证器的原因。另一个坑是 reward hacking：奖励模型挑出来的不一定是真好的，只是「它觉得好」的。</p>
+<div class="warn"><span class="tag">易错</span><p>(4.85) 的 \(\mathrm{argTopN}\) 不是「采样 \(N\) 次」（采样会重复、也不会按概率排序）。若实现用采样近似，就要在文中说清是「\(N\) 个样本」而不是「top-\(N\)」。另外 (4.86) 的 \(r\) 与 (4.83)(4.84) 的 \(r\) 是同一个奖励模型吗？原文是「用奖励模型挑」；逐步奖励也能用，但需要先对整条路径聚合（求和或取最小），不能直接比较段级分数。</p></div>
+<p><a class="src" href="../fllm/04-alignment.html#sec-4-4-3">原文 §4.4.3–4.4.4</a></p>
+
+<hr>
+<h2 id="s-14-6"><span class="num">14.6</span> 本篇速查</h2>
+<div class="tablewrap" style="position:relative"><table>
+<thead><tr><th>公式</th><th>一句话</th></tr></thead>
+<tbody>
+<tr><td>(4.57)</td><td>listwise：所有有序对 BT 损失的平均</td></tr>
+<tr><td>(4.58)–(4.59)</td><td>Plackett–Luce：实力 = exp(r)，在列表上 softmax</td></tr>
+<tr><td>(4.60)–(4.61)</td><td>整张排序表的链式分解与负对数损失</td></tr>
+<tr><td>(4.62)</td><td>pointwise：对绝对分做回归</td></tr>
+<tr><td>(4.63)</td><td>加奖励平方和正则，钉住平移自由度</td></tr>
+<tr><td>(4.64)–(4.65)</td><td>奖励整形；势函数差分</td></tr>
+<tr><td>(4.66)</td><td>取 Φ = V 得到 TD 误差</td></tr>
+<tr><td>(4.67)–(4.68)</td><td>段级奖励；求和成整段奖励</td></tr>
+<tr><td>(4.69)</td><td>用前缀分差分出段分</td></tr>
+<tr><td>(4.70)–(4.71)</td><td>rating 回归；hinge 分类</td></tr>
+<tr><td>(4.72)</td><td>多奖励加权合并</td></tr>
+<tr><td>(4.73)–(4.74)</td><td>KL 正则目标；整理成 log 比</td></tr>
+<tr><td>(4.75)–(4.76)</td><td>配分函数；最优策略形式</td></tr>
+<tr><td>(4.77)–(4.78)</td><td>目标就是 KL；丢掉常数</td></tr>
+<tr><td>(4.79)</td><td>KL 的最小解：πθ = π*</td></tr>
+<tr><td>(4.80)</td><td>反解奖励 = β(log 比率 + log Z)</td></tr>
+<tr><td>(4.81)</td><td>代回 BT，Z 相消</td></tr>
+<tr><td>(4.82)</td><td>DPO 损失（形式同奖励模型训练）</td></tr>
+<tr><td>(4.83)–(4.84)</td><td>逐步奖励：判对步数 / correct 的 log 概率</td></tr>
+<tr><td>(4.85)–(4.86)</td><td>Best-of-N：取候选，再按奖励挑</td></tr>
+</tbody></table></div>
+<p>下一篇进入第 5 章：prefill / decode (5.1)–(5.13)、解码算法 (5.14)–(5.33)。</p>
+<div class="further"><span class="tag">延伸</span><p>DPO 的另一种讲法与 IPO/KTO 等变体见 <a href="../rlhfmath/05-dpo.html">RLHF 的数学 · DPO</a>；Plackett–Luce 与排序学习见原文引用的 Liu (2009)；势函数整形的不变性证明见 Ng et al. (1999)。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读 · 18 篇，313 条编号公式。</p><p>原文：Tong Xiao, Jingbo Zhu, <i>Foundations of Large Language Models</i>, arXiv:2501.09223v4（DOI 10.48550/arXiv.2501.09223），© 2021–2026 作者，按 <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a> 授权。</p><p>改动说明：本站是原书的数学注解（非译文），重写了推导过程并补充符号解释与工程注记；公式编号沿用原书，符号基本沿用原书。非商业用途。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>
