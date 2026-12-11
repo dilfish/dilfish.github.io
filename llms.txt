@@ -19,6 +19,9 @@
 - [大语言模型的数学](https://dilfish.github.io/bllmmath/)：《Build a Large Language Model》的数学伴读：从导数、积分、概率起步，推到向量矩阵、相似度、softmax、注意力、归一化、激活、损失、采样、梯度下降，附 KL 散度互动附录。14 篇。
 - [推理模型的数学](https://dilfish.github.io/barmmath/)：《Build a Reasoning Model》的数学伴读：概率进阶、信息论、微积分与优化、采样、序列概率、策略梯度、advantage、PPO / GRPO、KL 正则、Bradley-Terry 与 Elo、RoPE、RMSNorm。13 篇。
 - [RLHF 的数学](https://dilfish.github.io/rlhfmath/)：《The RLHF Book》公式逐条推导：数学速查、RL 与 RLHF 的目标函数、奖励模型与 Bradley-Terry、REINFORCE / RLOO / PPO / GRPO、DPO、拒绝采样与 KL 正则。6 篇。
+- [The RLHF Book](https://dilfish.github.io/rlhf/)：Nathan Lambert《The RLHF Book》（MEAP V02）中文站内副本：英文正文与全图保留，章名给中文译名；涵盖 SFT、奖励模型、PPO / GRPO / GSPO、DPO、推理模型、偏好数据、合成数据、工具使用、正则化、过度优化与评估。21 篇。
+- [统计学习基础（ESL）](https://dilfish.github.io/esl/)：Hastie / Tibshirani / Friedman《The Elements of Statistical Learning》(2nd ed.) 站内副本：从最小二乘、线性分类一路到树、提升、神经网络、SVM、无监督与高维问题。22 篇。
+- [ESL 的数学](https://dilfish.github.io/eslmath/)：《统计学习基础》的数学伴读：17 章约 880 个编号公式逐条推导，每式给出基础知识、中间步骤与几何 / 概率解释，编号与原书一致。18 篇。
 
 ## 章节
 
@@ -245,6 +248,82 @@
 - [第 4 章 · 策略梯度：REINFORCE / RLOO / PPO / GRPO](https://dilfish.github.io/rlhfmath/04-policy-gradient.html)
 - [第 5 章 · DPO：从最优策略到梯度](https://dilfish.github.io/rlhfmath/05-dpo.html)
 - [第 6 章 · 拒绝采样与正则化 KL](https://dilfish.github.io/rlhfmath/06-rejection-kl.html)
+
+### The RLHF Book
+
+系列目录：<https://dilfish.github.io/rlhf/> · 原书英文正文 + 中文译名；公式保留原书排版图片
+
+- [版权页](https://dilfish.github.io/rlhf/01-copyright.html)
+- [欢迎](https://dilfish.github.io/rlhf/02-welcome.html)
+- [第 1 章 · 概览](https://dilfish.github.io/rlhf/03-overview.html)
+- [第 2 章 · RLHF 简史](https://dilfish.github.io/rlhf/04-a-tiny-history-of-rlhf.html)
+- [第 3 章 · 训练总览](https://dilfish.github.io/rlhf/05-training-overview.html)
+- [第 4 章 · 指令微调](https://dilfish.github.io/rlhf/06-instruction-fine-tuning.html)
+- [第 5 章 · 奖励建模](https://dilfish.github.io/rlhf/07-reward-modeling.html)
+- [第 6 章 · 强化学习](https://dilfish.github.io/rlhf/08-reinforcement-learning.html)
+- [第 7 章 · 推理与推理时扩展](https://dilfish.github.io/rlhf/09-reasoning-inference-time-scaling.html)
+- [第 8 章 · 直接对齐算法](https://dilfish.github.io/rlhf/10-direct-alignment-algorithms.html)
+- [第 9 章 · 拒绝采样](https://dilfish.github.io/rlhf/11-rejection-sampling.html)
+- [第 10 章 · 偏好的本质](https://dilfish.github.io/rlhf/12-the-nature-of-preferences.html)
+- [第 11 章 · 偏好数据](https://dilfish.github.io/rlhf/13-preference-data.html)
+- [第 12 章 · 合成数据](https://dilfish.github.io/rlhf/14-synthetic-data.html)
+- [第 13 章 · 工具使用与函数调用](https://dilfish.github.io/rlhf/15-tool-use-function-calling.html)
+- [第 14 章 · 风格与信息](https://dilfish.github.io/rlhf/16-style-and-information.html)
+- [第 15 章 · 正则化](https://dilfish.github.io/rlhf/17-regularization.html)
+- [第 16 章 · 过度优化](https://dilfish.github.io/rlhf/18-over-optimization.html)
+- [第 17 章 · 评估](https://dilfish.github.io/rlhf/19-evaluation.html)
+- [第 18 章 · 产品、UX 与模型性格](https://dilfish.github.io/rlhf/20-product-ux-and-model-character.html)
+- [附录 A 定义](https://dilfish.github.io/rlhf/21-appendix-a-definitions.html)
+
+### 统计学习基础（ESL）
+
+系列目录：<https://dilfish.github.io/esl/> · 原书 PDF 转 HTML，公式为图片，可与《ESL 的数学》对照
+
+- [第 0 章 · 扉页与序](https://dilfish.github.io/esl/00-front-matter.html)
+- [第 1 章 · 导论](https://dilfish.github.io/esl/ch01-introduction.html)
+- [第 2 章 · 监督学习概述](https://dilfish.github.io/esl/ch02-overview-of-supervised-learning.html)
+- [第 3 章 · 线性回归方法](https://dilfish.github.io/esl/ch03-linear-methods-for-regression.html)
+- [第 4 章 · 线性分类方法](https://dilfish.github.io/esl/ch04-linear-methods-for-classification.html)
+- [第 5 章 · 基展开与正则化](https://dilfish.github.io/esl/ch05-basis-expansions-and-regularization.html)
+- [第 6 章 · 核平滑方法](https://dilfish.github.io/esl/ch06-kernel-smoothing-methods.html)
+- [第 7 章 · 模型评估与选择](https://dilfish.github.io/esl/ch07-model-assessment-and-selection.html)
+- [第 8 章 · 模型推断与平均](https://dilfish.github.io/esl/ch08-model-inference-and-averaging.html)
+- [第 9 章 · 加性模型、树与相关方法](https://dilfish.github.io/esl/ch09-additive-models-trees-and-related-methods.html)
+- [第 10 章 · 提升法与加性树](https://dilfish.github.io/esl/ch10-boosting-and-additive-trees.html)
+- [第 11 章 · 神经网络](https://dilfish.github.io/esl/ch11-neural-networks.html)
+- [第 12 章 · 支持向量机与柔性判别](https://dilfish.github.io/esl/ch12-support-vector-machines-andflexible-discriminants.html)
+- [第 13 章 · 原型方法与最近邻](https://dilfish.github.io/esl/ch13-prototype-methods-and-nearest-neighbors.html)
+- [第 14 章 · 无监督学习](https://dilfish.github.io/esl/ch14-unsupervised-learning.html)
+- [第 15 章 · 随机森林](https://dilfish.github.io/esl/ch15-random-forests.html)
+- [第 16 章 · 集成学习](https://dilfish.github.io/esl/ch16-ensemble-learning.html)
+- [第 17 章 · 无向图模型](https://dilfish.github.io/esl/ch17-undirected-graphical-models.html)
+- [第 18 章 · 高维问题 p ≫ N](https://dilfish.github.io/esl/ch18-high-dimensional-problems-p-n.html)
+- [参考文献](https://dilfish.github.io/esl/19-references.html)
+- [作者索引](https://dilfish.github.io/esl/20-author-index.html)
+- [索引](https://dilfish.github.io/esl/21-index.html)
+
+### ESL 的数学
+
+系列目录：<https://dilfish.github.io/eslmath/> · 每个原书公式标了编号，先给基础知识再给推导
+
+- [数学预备知识](https://dilfish.github.io/eslmath/prereq.html)
+- [第 2 章 · 监督学习概述](https://dilfish.github.io/eslmath/m02.html)
+- [第 3 章 · 线性回归方法](https://dilfish.github.io/eslmath/m03.html)
+- [第 4 章 · 线性分类方法](https://dilfish.github.io/eslmath/m04.html)
+- [第 5 章 · 基展开与正则化](https://dilfish.github.io/eslmath/m05.html)
+- [第 6 章 · 核平滑方法](https://dilfish.github.io/eslmath/m06.html)
+- [第 7 章 · 模型评估与选择](https://dilfish.github.io/eslmath/m07.html)
+- [第 8 章 · 模型推断与平均](https://dilfish.github.io/eslmath/m08.html)
+- [第 9 章 · 加性模型、树与相关方法](https://dilfish.github.io/eslmath/m09.html)
+- [第 10 章 · 提升法与加性树](https://dilfish.github.io/eslmath/m10.html)
+- [第 11 章 · 神经网络](https://dilfish.github.io/eslmath/m11.html)
+- [第 12 章 · 支持向量机与柔性判别](https://dilfish.github.io/eslmath/m12.html)
+- [第 13 章 · 原型方法与最近邻](https://dilfish.github.io/eslmath/m13.html)
+- [第 14 章 · 无监督学习](https://dilfish.github.io/eslmath/m14.html)
+- [第 15 章 · 随机森林](https://dilfish.github.io/eslmath/m15.html)
+- [第 16 章 · 集成学习](https://dilfish.github.io/eslmath/m16.html)
+- [第 17 章 · 无向图模型](https://dilfish.github.io/eslmath/m17.html)
+- [第 18 章 · 高维问题 p ≫ N](https://dilfish.github.io/eslmath/m18.html)
 
 ## 可选
 

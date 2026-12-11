@@ -339,3 +339,93 @@ dl.gloss dd{margin:0}
 pre.inline-note{font-size:12px}
 .swipe-hint{font:12.5px/1.5 var(--sans);color:var(--muted)}
 
+
+/* ---- The RLHF Book（rlhf）----
+   正文来自原书 PDF 转 HTML：公式在原书里是排版图片，所以 .eq 是图框而不是 KaTeX。 */
+
+figure.eq{margin:1.1em 0;padding:.7rem .8rem .8rem;background:var(--panel);
+  border:1px solid var(--rule);border-radius:10px;overflow-x:auto;text-align:center}
+figure.eq .eqno{font:600 .72rem/1.4 var(--sans);color:var(--muted);letter-spacing:.06em;
+  margin-bottom:.45rem}
+figure.eq img{max-width:100%;height:auto;display:block;margin:0 auto}
+
+/* 点击看原尺寸（不依赖 JS） */
+.zoom img{cursor:zoom-in}
+figure.fig .zoom img{border:1px solid var(--rule);border-radius:6px}
+
+/* Prompt / Response 对照框 */
+.example{margin:1.1em 0;border:1px solid var(--rule);border-radius:10px;
+  background:var(--panel);overflow:hidden}
+.exrow{display:grid;grid-template-columns:5.2rem minmax(0,1fr);gap:.5rem;
+  padding:.55rem .7rem;border-top:1px solid var(--rule);font-size:.94rem}
+.exrow:first-child{border-top:0}
+.exlab{font:700 .66rem/1.7 var(--sans);letter-spacing:.06em;text-transform:uppercase;
+  color:var(--accent)}
+.exrow>p{margin:0}
+.exrow>pre{margin:0;border:1px solid var(--code-border);border-radius:6px}
+pre.expre{font-size:12.5px}
+
+p.listing-title .lang{text-transform:uppercase;letter-spacing:.08em;font-size:.72rem}
+
+/* 表格标题（脱离 table 的那部分） */
+div.caption{margin:.35em 0 .55em;font:13.5px/1.65 var(--sans);color:var(--ink-soft)}
+
+/* PDF 转换留下的行内分式：σ(Δ) = 1/(1+e^-Δ) */
+.frac{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;
+  font-size:.86em;line-height:1.2;margin:0 .18em}
+.frac .nu{border-bottom:1px solid currentColor;padding:0 .22em}
+.frac .de{padding:0 .22em}
+
+/* 版权页的题头 */
+.fm-title{margin:1.1em 0 .2em;text-align:center;font-size:1.3rem;font-weight:600}
+.fm-sub{margin:0;text-align:center;font:14px/1.7 var(--sans);color:var(--ink-soft)}
+
+/* rlhf 的代码来自原书 PDF，行长超出 360px 视口；这一系列允许折行，
+   避免半行被裁掉（其它系列保持原来的横滑）。 */
+body[data-series="rlhf"] .codeblock pre{white-space:pre-wrap;overflow-wrap:anywhere}
+body[data-series="rlhf"] .exrow pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* rlhf 的算法对照表是 6 列，按 100% 宽硬挤会把表头压成单字母换行；
+   这里让它保持可读宽度、由 .tablewrap 局部横滑。 */
+body[data-series="rlhf"] .tablewrap table{min-width:34rem}
+body[data-series="rlhf"] .tablewrap th,
+body[data-series="rlhf"] .tablewrap td{overflow-wrap:normal}
+body[data-series="rlhf"] .tablewrap th{white-space:nowrap}
+
+/* ---- 统计学习基础（esl）----
+   原书 PDF 转 HTML：公式是图片，正文用 <i class="mi"> 标斜体变量。 */
+.mi{font-style:italic}
+.sym{margin:0 .12em}
+.sans{font-family:var(--sans)}
+.sc{font-variant:small-caps;letter-spacing:.02em}
+
+div.eq{margin:1.1em 0;text-align:center;overflow-x:auto;-webkit-overflow-scrolling:touch}
+div.eq img{max-width:100%;height:auto}
+div.eq .eqno{display:block;margin-top:.3em;font:600 .72rem/1.4 var(--sans);color:var(--muted)}
+
+p.fignote{margin:.35em 0 1.1em;font:13.5px/1.65 var(--sans);color:var(--ink-soft)}
+p.fignote .lbl,figure.fig figcaption .lbl{font-weight:700;margin-right:.4em}
+.figtxt{display:block;text-align:center;font:13px/1.5 var(--sans);color:var(--muted)}
+
+/* 表格文字的可折叠原文 */
+details.ttext{margin:.2em 0 1.3em;padding:.15rem .7rem .5rem;border:1px solid var(--rule);
+  border-radius:10px;background:var(--panel)}
+details.ttext>summary{font:600 .85rem/1.4 var(--sans);color:var(--accent);cursor:pointer;
+  padding:.35rem 0;min-height:44px;display:flex;align-items:center}
+details.ttext pre{margin:.2em 0 .5rem;font-size:12.4px}
+
+/* ---- ESL 的数学（eslmath）----
+   公式块外层 .math 只负责横向滚动，视觉框交给站点自己的 .katex-display。 */
+body[data-series="eslmath"] .math{background:none;border:0;border-radius:0;padding:0;
+  margin:1.1em 0;text-align:left;font-size:inherit;line-height:inherit}
+a.src{display:block;margin:.2em 0 1.2em;font:13px/1.5 var(--sans);color:var(--muted);
+  text-decoration:none;border-left:2px solid var(--rule);padding-left:.6rem}
+a.src:hover{color:var(--accent);border-color:var(--accent)}
+.note .tag{display:block;font:700 .7rem/1 var(--sans);letter-spacing:.1em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:.3rem}
+hr{border:0;border-top:1px solid var(--rule);margin:2em 0}
+
+/* 宽表格在 Chrome 里会漏进文档的 scrollWidth（内容被裁剪但宽度仍计入），
+   加 paint containment 把溢出关在 .tablewrap 内部。 */
+body[data-series="eslmath"] .tablewrap{contain:paint}
+p.figtxt{margin:.15em 0}

@@ -21,6 +21,9 @@
 | `bllmmath/` | 《大语言模型的数学》—— 《Build a Large Language Model》的数学伴读，14 篇（含 KL 散度互动附录） |
 | `barmmath/` | 《推理模型的数学》—— 《Build a Reasoning Model》的数学伴读，13 篇 |
 | `rlhfmath/` | 《RLHF 的数学》—— 《The RLHF Book》公式逐条推导，6 篇 |
+| `rlhf/` | 《The RLHF Book》—— Nathan Lambert 原书中文站内副本（英文正文 + 全图），21 篇 |
+| `esl/` | 《统计学习基础（ESL）》—— Hastie / Tibshirani / Friedman 原书副本，22 篇 |
+| `eslmath/` | 《ESL 的数学》—— 原书公式逐条推导，18 篇 |
 | `llms.txt` | 给 LLM 用的站点索引：每个系列一节，列出全部章节的标题与绝对链接 |
 | `assets/` | 样式（`css/`）、脚本（`js/`）、本地 KaTeX（`katex/`）、插图（`img/`） |
 

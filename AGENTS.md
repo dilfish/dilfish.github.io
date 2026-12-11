@@ -25,9 +25,13 @@ barm/               《推理模型：从零构建》系列（index.html + 章�
 bllmmath/           《大语言模型的数学》系列（index.html + 章节 + series.js）
 barmmath/           《推理模型的数学》系列（index.html + 章节 + series.js）
 rlhfmath/           《RLHF 的数学》系列（index.html + 章节 + series.js）
+rlhf/               《The RLHF Book》站内副本（index.html + 章节 + series.js）
+esl/                《统计学习基础》（ESL 原书）站内副本（index.html + 章节 + series.js）
+eslmath/            《ESL 的数学》系列（index.html + 章节 + series.js）
 assets/
   css/site.css      站点首页 / 404 的样式
-  css/math.css      各系列共享的排版样式
+  css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，
+                    用 body[data-series] 限定作用域）
   css/gpu.css       GPU 系列在 math.css 之上的补充样式
   js/nav.js         系列页共享脚本：面包屑、上下章、KaTeX 渲染
   katex/            本地 KaTeX（katex.min.css/js、auto-render、fonts）
@@ -36,6 +40,9 @@ assets/
 
 所有页面用相对路径引用 `assets/`；不要新增顶层资源目录（历史遗留的 `latex_ass/` 已并入
 `assets/`）。系列页的公共结构（顶栏、`<head>`、脚本顺序）以 `math/` 或 `gpu/` 里的现有页面为准。
+
+`rlhf/`、`esl/` 是从原书 PDF 转来的站内副本：正文英文、公式是排版图片（WebP），不经过 KaTeX；
+逐式推导在配套的 `rlhfmath/`、`eslmath/` 里。
 
 ## 唯一适配目标（重要）
 
