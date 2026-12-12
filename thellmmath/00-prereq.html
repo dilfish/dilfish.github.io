@@ -80,7 +80,7 @@
 <li><strong>归一化</strong>。\(\sum_i s_i=\frac{\sum_i e^{z_i}}{\sum_k e^{z_k}}=1\)。</li>
 <li><strong>平移不变</strong>。给所有 \(z_i\) 加同一个常数 \(c\)：
 \(\frac{e^{z_i+c}}{\sum_k e^{z_k+c}}=\frac{e^c e^{z_i}}{e^c\sum_k e^{z_k}}=s_i\)。所以实现时可以先减最大值 \(z_{\max}\) 防溢出：
-\(\text{softmax}(\mathbf z)=\text{softmax}(\mathbf z-z_{\max}\mathbf 1)\)。这就是所有框架里那一行 `logits - logits.max()` 的来由。</li>
+\(\text{softmax}(\mathbf z)=\text{softmax}(\mathbf z-z_{\max}\mathbf 1)\)。这就是所有框架里那一行 <code>logits - logits.max()</code> 的来由。</li>
 <li><strong>雅可比矩阵（重点）</strong>。要得到 \(\frac{\partial s_i}{\partial z_j}\)。分两步：
   <ul>
   <li>商法则：\(\dfrac{\partial s_i}{\partial z_j}=\dfrac{\partial e^{z_i}}{\partial z_j}\cdot\frac{1}{S}-\dfrac{e^{z_i}}{S^2}\cdot\dfrac{\partial S}{\partial z_j}\)，其中 \(S=\sum_k e^{z_k}\)。因为 \(\frac{\partial e^{z_i}}{\partial z_j}=e^{z_i}\delta_{ij}\)、\(\frac{\partial S}{\partial z_j}=e^{z_j}\)，得

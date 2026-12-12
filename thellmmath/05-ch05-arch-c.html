@@ -175,7 +175,7 @@
 <h3>③ 推导</h3>
 <ol class="steps">
 <li><b>第一步：打分。门控就是一个没有偏置、没有激活的线性层。</b>\(s=x_tW^G\in\mathbb{R}^{1\times N}\)。每个分量 \(s_i\) 可以理解为"token \(x_t\) 与专家 \(i\) 的匹配程度"。注意它<b>只有 \(HN\) 个参数</b>，相比一个 FFN 的 \(3Hd_{\mathrm{ffn}}\) 可以忽略。</li>
-<li><b>第二步：top-k 选择。</b>令 \(S=\mathrm{topk\ index}(s)\)，即 \(s\) 最大的 \(k\) 个下标构成集合，\(|S|=k\)。这一步是 <b>hard selection</b>：不连续的、不可微的（梯度为 0），这也是为什么 MoE 的门控本身很难训（见 <a href="#eq-5-36">(5.36)</a> 的辅助损失）。工程上 `topk` 的实现是把未被选中的位置填成 \(-\infty\)（或一个很小的数如 \(-10^{9}\)）。</li>
+<li><b>第二步：top-k 选择。</b>令 \(S=\mathrm{topk\ index}(s)\)，即 \(s\) 最大的 \(k\) 个下标构成集合，\(|S|=k\)。这一步是 <b>hard selection</b>：不连续的、不可微的（梯度为 0），这也是为什么 MoE 的门控本身很难训（见 <a href="#eq-5-36">(5.36)</a> 的辅助损失）。工程上 <code>topk</code> 的实现是把未被选中的位置填成 \(-\infty\)（或一个很小的数如 \(-10^{9}\)）。</li>
 <li><b>第三步：为什么"填 \(-\infty\) 再 softmax"就等于"只在被选中的 \(k\) 个上做 softmax"？</b>这是本条公式最值得记的一步。取 \(\varepsilon\to+\infty\)，未被选中的位置 \(z_i=-\varepsilon\)，则
 <div class="eq">\[
 \mathrm{softmax}(z)_i=\frac{e^{z_i}}{\sum_j e^{z_j}}=\frac{e^{z_i}}{e^{-\varepsilon}+\sum_{j\in S}e^{z_j}}\xrightarrow[\varepsilon\to\infty]{}\begin{cases}\dfrac{e^{z_i}}{\sum_{j\in S}e^{z_j}},&amp;i\in S\\[4pt]0,&amp;i\notin S\end{cases}

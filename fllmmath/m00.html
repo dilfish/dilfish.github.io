@@ -100,9 +100,9 @@
 <div class="tablewrap" style="position:relative"><table>
 <thead><tr><th>本书</th><th>其它系列</th></tr></thead>
 <tbody>
-<tr><td>状态 \(s_t\)＝前缀 \(\mathbf{y}_{<t}\)</td><td><a href="../rlhfmath/04-policy-gradient.html">RLHF 的数学 · 4</a> 里的 \(s_t\)</td></tr>
+<tr><td>状态 \(s_t\)＝前缀 \(\mathbf{y}_{&lt;t}\)</td><td><a href="../rlhfmath/04-policy-gradient.html">RLHF 的数学 · 4</a> 里的 \(s_t\)</td></tr>
 <tr><td>动作 \(a_t\)＝token \(y_t\)</td><td>同上，\(a_t\)</td></tr>
-<tr><td>\(\Pr_{\theta}(y_t\mid \mathbf{x},\mathbf{y}_{<t})\)</td><td>策略 \(\pi_{\theta}(a_t\mid s_t)\)</td></tr>
+<tr><td>\(\Pr_{\theta}(y_t\mid \mathbf{x},\mathbf{y}_{&lt;t})\)</td><td>策略 \(\pi_{\theta}(a_t\mid s_t)\)</td></tr>
 <tr><td>轨迹 \(\tau=(\mathbf{x},\mathbf{y})\)</td><td>轨迹 \(\tau\)、样本 \((x,y)\)</td></tr>
 <tr><td>奖励 \(r(\mathbf{x},\mathbf{y})\)</td><td>奖励模型 \(r_{\phi}(x,y)\)</td></tr>
 <tr><td>\(S_{\mathrm{kv}}\)、\(\mathrm{Mem}_i\)</td><td><a href="../kvcache/02-validity.html">KV Cache · 2</a> 的 cache 与 \(n_c\)</td></tr>
@@ -111,7 +111,7 @@
 <p>两个容易踩的差异：</p>
 <ul>
 <li><b>时间下标。</b>原书第 4 章从 1 开始数（\(a_1,\dots,a_T\)），第 1–2 章从 0 开始数（\(x_0,\dots,x_m\)）。同一篇之内是统一的，跨篇引用时按对方的下标走。</li>
-<li><b>概率的名字。</b>第 4 章用 \(\pi_{\theta}\) 表示策略，第 1–2 章用 \(\Pr_{\theta}\) 表示同一个东西。<b>\(\pi_{\theta}(a_t\mid s_t)\) 与 \(\Pr_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{<t})\) 是同一个数的两种写法</b>，本系列会在 (4.20) 处明确写出这条对应。</li>
+<li><b>概率的名字。</b>第 4 章用 \(\pi_{\theta}\) 表示策略，第 1–2 章用 \(\Pr_{\theta}\) 表示同一个东西。<b>\(\pi_{\theta}(a_t\mid s_t)\) 与 \(\Pr_{\theta}(y_t\mid\mathbf{x},\mathbf{y}_{&lt;t})\) 是同一个数的两种写法</b>，本系列会在 (4.20) 处明确写出这条对应。</li>
 </ul>
 <p>与 <a href="../bllmmath/index.html">bllmmath</a>（从零构建大语言模型的数学）的分工：那边讲「一个注意力层怎么用矩阵算出来」，本系列讲「书上这条编号公式在优化什么」；基础概念（softmax、矩阵乘、交叉熵）那边更全，这里遇到会直接链过去。</p>
 

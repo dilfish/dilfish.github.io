@@ -216,7 +216,7 @@ F_{\tilde\omega,\tilde\theta}(\mathbf{x}_{\mathrm{new}})
 \]
 <span class="eqtag">(1.15)</span></div>
 <p><b>它是什么。</b>\(\mathbf{x}\) 是源序列（如待翻译的句子），\(\mathbf{y}\) 是目标序列。\(\mathrm{Encode}_\theta\) 把源序列压成表示，\(\mathrm{Decode}_\omega\) 在表示的条件下一步步生成目标。两个参数集 \(\theta,\omega\) 都是待学的，这一点与 (1.2) 中「\(\hat\theta\) 已知」不同。</p>
-<p><b>怎么来的。</b>这就是函数复合，没有数学推导；真正的信息在<b>形状与依赖</b>上：源端长度 \(m+1\)、目标端长度 \(n+1\)，编码器输出 \((m+1)\times d\) 的 \(\mathbf{H}\)，解码器每步用交叉注意力读它。解码器的第 \(t\) 步概率是 \(\mathrm{Pr}(y_t\mid y_{<t},\mathbf{H})\)，整句概率再连乘，就又回到 (1.5) 的形式。</p>
+<p><b>怎么来的。</b>这就是函数复合，没有数学推导；真正的信息在<b>形状与依赖</b>上：源端长度 \(m+1\)、目标端长度 \(n+1\)，编码器输出 \((m+1)\times d\) 的 \(\mathbf{H}\)，解码器每步用交叉注意力读它。解码器的第 \(t\) 步概率是 \(\mathrm{Pr}(y_t\mid y_{&lt;t},\mathbf{H})\)，整句概率再连乘，就又回到 (1.5) 的形式。</p>
 <p>训练目标是「去噪重构」：给输入加噪（丢词、打乱、替换），让模型还原原句。</p>
 <div class="math" style="position:relative">
 \[

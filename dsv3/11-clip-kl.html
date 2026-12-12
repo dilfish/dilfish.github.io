@@ -33,7 +33,7 @@ J(\theta)=\mathbb E_{q,\;\{o_i\}\sim\pi_{\theta_{\text{old}}}}
 <p>为什么要用旧策略？因为一条回答采出来很贵，采一次要用来做多步梯度更新。但一旦更新，\(\pi_\theta\ne\pi_{\theta_{\text{old}}}\)，而样本是按后者分布的——直接算期望就是错的。修正因子是</p>
 \[
 \rho_i(\theta)=\frac{\pi_\theta(o_i\mid q)}{\pi_{\theta_{\text{old}}}(o_i\mid q)}
-=\prod_{t}\frac{\pi_\theta(o_{i,t}\mid q,o_{i,<t})}{\pi_{\theta_{\text{old}}}(o_{i,t}\mid q,o_{i,<t})}.
+=\prod_{t}\frac{\pi_\theta(o_{i,t}\mid q,o_{i,&lt;t})}{\pi_{\theta_{\text{old}}}(o_{i,t}\mid q,o_{i,&lt;t})}.
 \]
 <p>它成立的原因只有一行：</p>
 \[

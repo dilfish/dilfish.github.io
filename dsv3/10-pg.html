@@ -33,12 +33,12 @@ J(\theta)=\mathbb E_{q\sim\mu}\,
 <p>因果模型下，一条回答的概率是逐 token 条件概率的乘积：</p>
 \[
 \pi_\theta(o\mid q)=\prod_{t=1}^{|o|}
-\pi_\theta\big(o_t\mid q,o_{<t}\big).
+\pi_\theta\big(o_t\mid q,o_{&lt;t}\big).
 \]
 <p>取对数，乘积变求和：</p>
 \[
 \log\pi_\theta(o\mid q)=\sum_{t=1}^{|o|}
-\log\pi_\theta\big(o_t\mid q,o_{<t}\big).
+\log\pi_\theta\big(o_t\mid q,o_{&lt;t}\big).
 \]
 <p>这个式子是整章的地基。它意味着"整条序列的得分函数"等于"每个 token 的得分函数之和"，于是序列级的奖励可以分配给每一个 token。</p>
 
@@ -68,7 +68,7 @@ J(\theta)=\mathbb E_{q\sim\mu}\,
 \[
 \nabla_\theta J
 =\mathbb E\Big[R(o)\sum_{t=1}^{|o|}
-\nabla_\theta\log\pi_\theta(o_t\mid q,o_{<t})\Big].
+\nabla_\theta\log\pi_\theta(o_t\mid q,o_{&lt;t})\Big].
 \]
 <p>这就是 REINFORCE。它的实用价值在于：<b>右边只含"采样"和"求梯度"，不含对分布的积分</b>，所以可以用一条样本估计。</p>
 </div>
@@ -208,7 +208,7 @@ A_{-}=\frac{0-p}{\sqrt{p(1-p)}}=-\sqrt{\frac{p}{1-p}} .
 <p>到这里我们有了</p>
 \[
 \nabla J=\mathbb E\Big[\frac1G\sum_{i=1}^G A_i
-\sum_t\nabla\log\pi_\theta(o_{i,t}\mid q,o_{i,<t})\Big].
+\sum_t\nabla\log\pi_\theta(o_{i,t}\mid q,o_{i,&lt;t})\Big].
 \]
 <p>但这个式子里采样的分布是 \(\pi_\theta\)，而实际的实现只能采一批、然后<b>对同一批数据做多步更新</b>。一旦更新一步，采样分布就变成了"旧的"\(\pi_{\theta_{\text{old}}}\)，与当前的 \(\pi_\theta\) 不一致。第 11 章的两个部件——重要性采样比与 clip——就是为这件事准备的。</p>
 </article>

@@ -53,7 +53,7 @@
 <tr><td>\(P\)</td><td>模型参数量</td><td>标量，\(10^9\sim10^{11}\)</td></tr>
 <tr><td>\(\eta,\ \beta_1,\ \beta_2,\ \epsilon\)</td><td>学习率、Adam 的一阶/二阶矩衰减、超小量</td><td>无量纲；LLM 常用 \(0.9,0.95,10^{-8}\)</td></tr>
 </table>
-<div class="warn"><b>符号陷阱</b>原书用 \(\mathcal{L}\) 表示损失（<em>并且是取对数后的似然，越大越好</em>），而深度学习代码里 `loss` 是它的相反数（越小越好）。另外原书用 \(C\) 表示 token 数、用 \(\mathcal{L}\) 表示层数的地方也很常见——下面每个公式的符号表里都会重新声明一遍，请以符号表为准。</div>
+<div class="warn"><b>符号陷阱</b>原书用 \(\mathcal{L}\) 表示损失（<em>并且是取对数后的似然，越大越好</em>），而深度学习代码里 <code>loss</code> 是它的相反数（越小越好）。另外原书用 \(C\) 表示 token 数、用 \(\mathcal{L}\) 表示层数的地方也很常见——下面每个公式的符号表里都会重新声明一遍，请以符号表为准。</div>
 
 <!-- ============================== 公式 6.1 ============================== -->
 <section class="fml" id="eq-6-1">
@@ -101,9 +101,9 @@
 \[\frac{\partial\mathcal{L}}{\partial z_k}=-\sum_i\frac{y_i}{p_i}\,p_i\,(\delta_{ik}-p_k)=-\sum_i y_i(\delta_{ik}-p_k)=-\sum_i y_i\delta_{ik}+p_k\sum_iy_i=p_k-y_k.\]
 （末步用了 \(\sum_i y_i=1\)、\(\sum_i y_i\delta_{ik}=y_k\)。）矩阵形式就是 <strong>\(\partial\mathcal{L}/\partial Z=\operatorname{softmax}(Z)-Y\)</strong>：梯度就是"预测概率减去 one-hot 标签"，正确类概率越大、梯度越小（预测越自信、惩罚越轻）。</li>
 </ol>
-<div class="note"><b>直觉</b>公式 6.1 就是"把一整句话的概率拆成一个个词的概率相乘，再取对数"。每个 \(\log P(u_t|u_{&lt;t})\) 是一项打分：模型对这个词的信心贡献了多少对数概率。训练就是把每个位置的信心都往上推。总和形式还有一个巨大的工程好处：<strong>所有位置可以并行算</strong>——把标签整体左移一位，一次交叉熵就同时得到 \(T\) 个位置的损失（这就是原书代码片段里 `shift_logits` / `shift_labels` 干的事）。</div>
+<div class="note"><b>直觉</b>公式 6.1 就是"把一整句话的概率拆成一个个词的概率相乘，再取对数"。每个 \(\log P(u_t|u_{&lt;t})\) 是一项打分：模型对这个词的信心贡献了多少对数概率。训练就是把每个位置的信心都往上推。总和形式还有一个巨大的工程好处：<strong>所有位置可以并行算</strong>——把标签整体左移一位，一次交叉熵就同时得到 \(T\) 个位置的损失（这就是原书代码片段里 <code>shift_logits</code> / <code>shift_labels</code> 干的事）。</div>
 <div class="warn"><b>易错点 1：argmax 与训练目标不等价</b>因为 \(\ln\) 单调，<em>最大化整句似然</em>与<em>最大化对数和</em>一致；但推理时逐位置取 \(\arg\max_t\max_v P_\theta(v|u_{&lt;t})\) 得到的是 <strong>序列的贪心解码</strong>，它<strong>不</strong>等于 \(\arg\max_{\mathbf{u}}\prod_t P(u_t|u_{&lt;t})\)。原因很简单：\(\arg\max\) 不能分配到求和上——每一步都选局部最大，终局的联合概率未必最大（典型反例：序列里出现两次的词，贪心会重复它）。所以训练目标（求和，可分解）与精确解码（求积，不可贪心分解）之间存在结构性 gap，束搜索（beam search）是对这个 gap 的近似。</div>
-<div class="warn"><b>易错点 2：PPL 的三点细节</b>(a) 只有"按 token 平均再取指数"才对，写成 \(\exp(\sum_t\cdot)\) 是错的；(b) 不同 tokenizer、不同的 T 切分方式下 PPL 不可直接比较，跨模型比 PPL 必须同分词器；(c) 训练日志里的 `loss` 通常是 \(\mathcal{L}_{\mathrm{avg}}\)，所以 `exp(loss)` 才是 PPL，且累加梯度的微批（gradient accumulation）时 loss 要再除以累积步数，否则 PPL 会被放大。</div>
+<div class="warn"><b>易错点 2：PPL 的三点细节</b>(a) 只有"按 token 平均再取指数"才对，写成 \(\exp(\sum_t\cdot)\) 是错的；(b) 不同 tokenizer、不同的 T 切分方式下 PPL 不可直接比较，跨模型比 PPL 必须同分词器；(c) 训练日志里的 <code>loss</code> 通常是 \(\mathcal{L}_{\mathrm{avg}}\)，所以 <code>exp(loss)</code> 才是 PPL，且累加梯度的微批（gradient accumulation）时 loss 要再除以累积步数，否则 PPL 会被放大。</div>
 <div class="relnav">相关：<a href="#eq-6-2">(6.2) 只对 suffix 计损失</a>　<a href="#eq-6-4">(6.4) 去噪自编码</a>　<a href="#eq-6-s2">(补充 B) Adam 如何消费这个梯度</a></div>
 </section>
 
@@ -136,7 +136,7 @@
 \(P(u_t\mid \mathbf{u}_{\mathrm{prefix}},u_{k+1..t-1})=P(u_t\mid u_{&lt;t})\)——这正是 6.1 里那个条件分布。于是求和的上下限变成 \(t=k+1\) 到 \(T\)。这一步是<strong>严格相等</strong>而不是近似，因为两种写法描述的是同一个网络输出。</li>
 <li><strong>第三步：与标准 LM 的关系。</strong>两条目标只差前 \(k\) 项：
 \[\mathcal{L}_{\mathrm{Prefix}}(\mathbf{u})=\mathcal{L}_{\mathrm{LM}}(\mathbf{u})-\sum_{t=1}^{k}\log P(u_t\mid u_{&lt;t}).\]
-在代码里的实现方式是对前 \(k\) 个位置的标签置 \(-100\)（PyTorch `CrossEntropyLoss` 的 `ignore_index`），让它们的损失为 0。求和范围缩短还有一个附带好处：<strong>梯度更"干净"</strong>，模型不会把容量浪费在"猜用户给的 prompt"上。</li>
+在代码里的实现方式是对前 \(k\) 个位置的标签置 \(-100\)（PyTorch <code>CrossEntropyLoss</code> 的 <code>ignore_index</code>），让它们的损失为 0。求和范围缩短还有一个附带好处：<strong>梯度更"干净"</strong>，模型不会把容量浪费在"猜用户给的 prompt"上。</li>
 <li><strong>第四步：为什么等价于 seq2seq 的输入–输出预测。</strong>联合分布也可以写成 \(P(\mathbf{u})=P(\mathbf{u}_{\mathrm{prefix}})P(\mathbf{u}_{\mathrm{suffix}}\mid\mathbf{u}_{\mathrm{prefix}})\)。前缀项与 \(\theta\) 无关（它只是给定的输入，不参与优化），所以最大化 \(\log P(\mathbf{u})\) 等价于最大化前缀 LM 目标。这就是"训练一个 decoder-only 模型也能做输入输出任务"的原因。</li>
 </ol>
 <div class="note"><b>直觉</b>给定一段提示词，让模型只对"回答"部分负责考试。相当于阅卷时只判答案分，不判题干分。数学上就是从求和里砍掉前面一段。</div>

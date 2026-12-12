@@ -855,7 +855,7 @@ M_\lambda=\#\Big\{j:\ \frac{d_j^2}{d_j^2+\lambda}&gt;\frac12\Big\}=\#\{j:\ d_j^2
 </div>
 <p>证明：从 (3.52) 的一阶条件，若最优解是 \(\beta=0\)，需要（用次梯度的 \(0\in\partial\)）\(\big|-2x_j^\top y+\lambda s_j\big|\le\lambda\) 对某个 \(|s_j|\le1\) 成立，即 \(2|x_j^\top y|\le\lambda(1+|s_j|)\) 恒真，也就是 \(2|x_j^\top y|\le2\lambda\)，取最大的那个 \(j\) 即得 \(\lambda\ge\max_j|x_j^\top y|\)。归一化到 (3.52) 的 \(1/(2N)\) 版本得 \(\lambda_{\max}=\frac1N\max_j|x_j^\top y|\)；去中心后 \(x_j^\top y=x_j^\top(y-\bar y\mathbf 1)\)。</p>
 <p><strong>为什么 lasso 稀疏：几何论证</strong>。</p>
-<p>\(\lVert\beta\rVert_1\le t\) 的可行集 \(C_t=\{\beta:\sum_j|\beta_j|\le t\}\) 是一��� \(p\) 维单纯形的多面体。它有 \(2^{p}\) 个顶点，恰好是坐标轴上的点</p>
+<p>\(\lVert\beta\rVert_1\le t\) 的可行集 \(C_t=\{\beta:\sum_j|\beta_j|\le t\}\) 是一个 \(p\) 维单纯形的多面体。它有 \(2^{p}\) 个顶点，恰好是坐标轴上的点</p>
 <div class="math">
 \[
 \pm te_j,\qquad j=1,\dots,p

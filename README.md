@@ -13,7 +13,7 @@
 | `gpu/` | 《GPU 编程基础》—— 从 CPU 思维迁移到 GPU，9 篇 |
 | `math/` | 《inferserver 的数学基础》—— 推理服务用到的公式逐条推导，18 篇 |
 | `nn/` | 《神经网络的数学基础》—— 从函数、矩阵和概率推到训练算法，19 篇 |
-| `kvcache/` | 《KV Cache 系统：流程、数学与账本》—— prefill/decode 读写、容量、分页、量化、驱逐、调度与并行，18 篇 |
+| `kvcache/` | 《KV Cache 系统：流程、数学与账本》—— prefill/decode 读写、容量、分页、量化、驱逐、调度与并行，19 篇 |
 | `dsv4.1/` | 《DSv4.1 Flash 架构导读》—— 从两本书接到 DeepSeek-V4.1 Flash 的结构与 KV 账，13 篇 |
 | `dsv3/` | 《DeepSeek-V3 → R1：架构、训练与 GRPO》—— 把三篇 PyImageSearch 教程合成一本书，补全套推导，15 篇 |
 | `bllm/` | 《从零构建大语言模型》—— Build a Large Language Model 站内副本 + 六篇数学详解，16 篇 |

@@ -213,7 +213,7 @@
 <div class="eq">
 \[ W_{\text{merged}} = W_0 + \Delta W = W_0 + AB^{\top} \]
 </div>
-<p>训练结束后，\(A,B\) 都不再变化，把乘积<b>预先算一次</b>存成一个普通矩阵 \(W_{\text{merged}}\in\mathbb{R}^{H\times H}\)，推理时就退化成一句普通的 `h = x @ W_merged.T`。矩阵乘法结合律保证了数值上完全等价（浮点误差除外）。于是 LoRA 相比全量微调<b>不增加任何推理延迟、不增加任何激活显存</b>——加载的是一个和原模型一模一样的权重文件。这是 LoRA 相对于 Adapter 和 Prefix tuning 的决定性工程优势。</p>
+<p>训练结束后，\(A,B\) 都不再变化，把乘积<b>预先算一次</b>存成一个普通矩阵 \(W_{\text{merged}}\in\mathbb{R}^{H\times H}\)，推理时就退化成一句普通的 <code>h = x @ W_merged.T</code>。矩阵乘法结合律保证了数值上完全等价（浮点误差除外）。于是 LoRA 相比全量微调<b>不增加任何推理延迟、不增加任何激活显存</b>——加载的是一个和原模型一模一样的权重文件。这是 LoRA 相对于 Adapter 和 Prefix tuning 的决定性工程优势。</p>
 
 <h3>④ 初始化：\(B=0\)、\(A\sim\mathcal N(0,\sigma^2)\)</h3>
 <p>原书代码里写得很明确：\(A\) 用标准差 0.02 的正态分布初始化，\(B\) <b>置零</b>。为什么？</p>
