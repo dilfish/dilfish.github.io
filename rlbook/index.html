@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>强化学习导论（Sutton &amp; Barto）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="index" data-series="rlbook">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习导论（Sutton &amp; Barto）</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="../index.html">全部文档</a><span class="sep">/</span><span>系列目录</span></p>
+<h1>强化学习导论（Sutton &amp; Barto）</h1>
+<div class="plainbox">
+<p>Richard S. Sutton &amp; Andrew G. Barto《Reinforcement Learning: An Introduction》（第二版）的站内副本：英文原文、插图与公式图原样保留，按原书章节切页，章名给中文译名。</p>
+<p>每一章的公式在 <a href="../rlbookmath/index.html">强化学习的数学</a> 里有逐步推导，公式编号与原书一致，两站可以对着看。目前是 pilot：只建了第 3 章，其余章节按路线图逐批补齐。</p>
+</div>
+<h2>怎么读</h2>
+<ol class="steps">
+<li><b>先立框架：</b>第 1～3 章从例子走到有限 MDP 与 Bellman 方程，后面所有算法都在解这组方程。</li>
+<li><b>再学表格型方法：</b>第 4～8 章是动态规划、蒙特卡洛、时序差分与规划，状态空间小到可以逐个存价值。</li>
+<li><b>然后放开近似：</b>第 9～13 章引入函数近似、资格迹与策略梯度，是现代深度强化学习的直接前身。</li>
+<li><b>最后看外延：</b>第 14～17 章讲心理学、神经科学、应用案例与前沿问题。</li>
+</ol>
+<h2>章节</h2>
+<ul class="index">
+<li><div class="row"><span class="n">•</span><span class="pending">扉页与序<span class="todo">待做</span></span></div><p class="note">两版序言、记号表与目录。</p></li>
+<li><div class="row"><span class="n">1</span><span class="pending">导论<span class="todo">待做</span></span></div><p class="note">强化学习是什么、例子、要素、井字棋。</p></li>
+<li><div class="row"><span class="n">2</span><span class="pending">多臂老虎机<span class="todo">待做</span></span></div><p class="note">动作价值、ε-贪心、UCB、梯度老虎机。</p></li>
+<li><div class="row"><span class="n">3</span><a href="ch03-finite-markov-decision-processes.html">有限马尔可夫决策过程</a></div><p class="note">智能体—环境接口、回报、价值函数、Bellman 方程与最优性。</p></li>
+<li><div class="row"><span class="n">4</span><span class="pending">动态规划<span class="todo">待做</span></span></div><p class="note">策略评估、策略迭代、价值迭代、广义策略迭代。</p></li>
+<li><div class="row"><span class="n">5</span><span class="pending">蒙特卡洛方法<span class="todo">待做</span></span></div><p class="note">MC 预测与控制、重要性采样。</p></li>
+<li><div class="row"><span class="n">6</span><span class="pending">时序差分学习<span class="todo">待做</span></span></div><p class="note">TD(0)、Sarsa、Q-learning、Expected Sarsa、Double Q。</p></li>
+<li><div class="row"><span class="n">7</span><span class="pending">n 步自举<span class="todo">待做</span></span></div><p class="note">n 步 TD 与 Sarsa、离策略修正、树备份。</p></li>
+<li><div class="row"><span class="n">8</span><span class="pending">表格型方法的规划与学习<span class="todo">待做</span></span></div><p class="note">模型与规划、Dyna、优先扫描、MCTS。</p></li>
+<li><div class="row"><span class="n">9</span><span class="pending">同策略预测与近似<span class="todo">待做</span></span></div><p class="note">价值函数近似、半梯度、线性方法与特征构造。</p></li>
+<li><div class="row"><span class="n">10</span><span class="pending">同策略控制与近似<span class="todo">待做</span></span></div><p class="note">半梯度 Sarsa、平均奖励、差分半梯度。</p></li>
+<li><div class="row"><span class="n">11</span><span class="pending">离策略方法与近似<span class="todo">待做</span></span></div><p class="note">致命三要素、梯度 TD、强调 TD。</p></li>
+<li><div class="row"><span class="n">12</span><span class="pending">资格迹<span class="todo">待做</span></span></div><p class="note">λ-回报、TD(λ)、真在线 TD(λ)、Sarsa(λ)。</p></li>
+<li><div class="row"><span class="n">13</span><span class="pending">策略梯度方法<span class="todo">待做</span></span></div><p class="note">策略梯度定理、REINFORCE、actor–critic。</p></li>
+<li><div class="row"><span class="n">14</span><span class="pending">心理学<span class="todo">待做</span></span></div><p class="note">经典条件反射、Rescorla–Wagner 与 TD 模型。</p></li>
+<li><div class="row"><span class="n">15</span><span class="pending">神经科学<span class="todo">待做</span></span></div><p class="note">奖励预测误差、多巴胺、神经 actor–critic。</p></li>
+<li><div class="row"><span class="n">16</span><span class="pending">应用与案例研究<span class="todo">待做</span></span></div><p class="note">TD-Gammon、Watson、AlphaGo 等。</p></li>
+<li><div class="row"><span class="n">17</span><span class="pending">前沿<span class="todo">待做</span></span></div><p class="note">广义价值函数、选项、状态与奖励设计。</p></li>
+<li><div class="row"><span class="n">•</span><span class="pending">参考文献<span class="todo">待做</span></span></div><p class="note">全书引用文献。</p></li>
+<li><div class="row"><span class="n">•</span><span class="pending">索引<span class="todo">待做</span></span></div><p class="note">按术语查页码。</p></li>
+</ul>
+<h2>说明</h2>
+<div class="note">
+<p>正文由原书 PDF 转 HTML：英文原文照录，行间公式、图与表保留为图片（点击可看原尺寸），行内数学符号转成 Unicode 与上下标。段落之间偶有 PDF 断行残留。</p>
+<p>原书 © 2018, 2020 Richard S. Sutton and Andrew G. Barto，按 Creative Commons Attribution-NonCommercial-NoDerivs 2.0 Generic License（CC BY-NC-ND 2.0）发布。本站为非商业用途的原文照录并保留署名；中文讲解在配套的《强化学习的数学》里，不改写原文。</p>
+</div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>相关阅读：<a href="../rlbookmath/index.html">强化学习的数学</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>有限马尔可夫决策过程 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m03.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-3"><span class="num">3</span> 有限马尔可夫决策过程</h1>
+<p>这一章只做一件事：把「从交互中学习」写成一个可以算的数学对象。全部内容可以压缩成三步——先用一个四参数函数 \(p(s',r\mid s,a)\) 把环境写死（§3.1），再把「长期目标」写成折扣回报 \(G_t\)（§3.2–3.4），最后把「一个策略有多好」写成价值函数，并发现它满足一组自洽的线性方程（§3.5），而最优价值满足一组带 \(\max\) 的非线性方程（§3.6）。后面十几章的算法，本质上都是在用不同方式解这两组方程。本章 20 个编号公式全部给出中间步骤；其中 (3.9) 回报的递推、(3.14) Bellman 方程、(3.19)(3.20) Bellman 最优性方程是全书的地基。</p>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-1">原文 §3.1</a></p>
+<hr>
+<h2 id="s-3-1"><span class="num">3.1</span> 智能体—环境接口：动力学函数</h2>
+<p><strong>基础知识。</strong>离散时间步 \(t=0,1,2,\dots\)；大写字母是随机变量（\(S_t,A_t,R_t\)），小写是它的取值（\(s,a,r\)）；\(\mathcal S,\mathcal A(s),\mathcal R\) 分别是状态、动作、奖励的集合，有限 MDP 指三者都是有限集。智能体在 \(S_t\) 选 \(A_t\)，环境回一个奖励 \(R_{t+1}\) 并进入 \(S_{t+1}\)，如此往复，得到轨迹</p>
+<div class="math">
+\[
+S_0,A_0,R_1,S_1,A_1,R_2,S_2,A_2,R_3,\dots
+\]
+<span class="eqtag">(3.1)</span></div>
+<p><strong>推导。</strong>(3.1) 本身没有数学内容，但它固定了一个容易写错的下标约定：奖励的下标比引发它的动作大 1。\(R_{t+1}\) 是「在 \(S_t\) 做了 \(A_t\) 之后」拿到的奖励，和 \(S_{t+1}\) 由环境联合决定。所以后面所有公式里，\(R_{t+1}\) 总是和 \(S_{t+1}\) 成对出现，而不是和 \(S_t\) 成对。</p>
+<p>环境的一切随机性被收进一个函数。对任意 \(s',s\in\mathcal S\)、\(r\in\mathcal R\)、\(a\in\mathcal A(s)\)，定义</p>
+<div class="math">
+\[
+p(s',r\mid s,a)\doteq\Pr\{S_t=s',R_t=r\mid S_{t-1}=s,A_{t-1}=a\},
+\]
+<span class="eqtag">(3.2)</span></div>
+<p>等号上的点表示这是定义，不是推导结果。注意右边条件的是<strong>上一步</strong>的状态和动作，左边是<strong>这一步</strong>落到的状态和拿到的奖励；把时间下标整体平移一步，也可以写成 \(\Pr\{S_{t+1}=s',R_{t+1}=r\mid S_t=s,A_t=a\}\)，两种写法等价，书里在 (3.2) 用前者、在推导中常用后者。</p>
+<p>作为概率分布，\(p\) 必须归一：固定 \(s,a\)，把所有可能的 \((s',r)\) 加起来</p>
+<div class="math">
+\[
+\sum_{s'\in\mathcal S}\sum_{r\in\mathcal R}p(s',r\mid s,a)=1,
+\qquad\text{对所有 }s\in\mathcal S,\ a\in\mathcal A(s).
+\]
+<span class="eqtag">(3.3)</span></div>
+<p>这不是一条需要证明的定理，而是 (3.2) 的直接后果：\(\{S_t=s',R_t=r\}\) 随 \((s',r)\) 变化构成样本空间的一个划分，概率之和为 1。它的用处是当校验条件——后面凡是把 \(p\) 当权重求和，都靠 (3.3) 把常数项提出来。</p>
+<p><strong>Markov 性质藏在 (3.2) 的条件里。</strong>右边只条件了 \(S_{t-1},A_{t-1}\)，没有更早的历史。也就是说，这个定义本身就<strong>假设</strong>了：给定当前状态和动作，下一步的分布与过去无关。状态 \(S_t\) 因此必须包含过去中一切对未来有影响的信息；包含不全，(3.2) 就不是一个良定义的函数（同一个 \((s,a)\) 在不同历史下会给出不同分布）。这是建模假设，不是事实——§3.7 和第 17 章会回到这一点。</p>
+<h3 id="s-3-1-1"><span class="num">3.1.1</span> 从四参数 \(p\) 派生三参数量</h3>
+<p>四参数 \(p\) 是最完整的描述，但很多场合只需要它的边际。把奖励求和掉，得到状态转移概率：</p>
+<div class="math">
+\[
+\begin{aligned}
+p(s'\mid s,a)
+&\doteq\Pr\{S_t=s'\mid S_{t-1}=s,A_{t-1}=a\}\\
+&=\sum_{r\in\mathcal R}p(s',r\mid s,a).
+\end{aligned}
+\]
+<span class="eqtag">(3.4)</span></div>
+<p><strong>推导。</strong>第一行是定义（注意这里的 \(p\) 是三参数函数，与 (3.2) 的四参数同名，靠参数个数区分）；第二行是全概率公式：事件 \(\{S_t=s'\}\) 按 \(R_t\) 的取值划分，\(\Pr\{S_t=s'\mid\cdot\}=\sum_r\Pr\{S_t=s',R_t=r\mid\cdot\}\)，再代入 (3.2)。</p>
+<p>把状态求和掉、按奖励加权，得到状态—动作对的期望奖励：</p>
+<div class="math">
+\[
+\begin{aligned}
+r(s,a)
+&\doteq\mathbb E[R_t\mid S_{t-1}=s,A_{t-1}=a]\\
+&=\sum_{r\in\mathcal R}r\sum_{s'\in\mathcal S}p(s',r\mid s,a).
+\end{aligned}
+\]
+<span class="eqtag">(3.5)</span></div>
+<p><strong>推导。</strong>离散随机变量的期望是「取值 × 概率」求和：\(\mathbb E[R_t\mid\cdot]=\sum_r r\Pr\{R_t=r\mid\cdot\}\)，而 \(\Pr\{R_t=r\mid\cdot\}=\sum_{s'}p(s',r\mid s,a)\)（这次按 \(S_t\) 划分）。合起来就是 (3.5)。注意内层对 \(s'\) 的求和在 \(r\) 固定时进行，所以可以把 \(r\) 提到内层和号外。</p>
+<p>再多条件一个落点状态，得到三参数的期望奖励：</p>
+<div class="math">
+\[
+\begin{aligned}
+r(s,a,s')
+&\doteq\mathbb E[R_t\mid S_{t-1}=s,A_{t-1}=a,S_t=s']\\
+&=\sum_{r\in\mathcal R}r\,\frac{p(s',r\mid s,a)}{p(s'\mid s,a)}.
+\end{aligned}
+\]
+<span class="eqtag">(3.6)</span></div>
+<p><strong>推导。</strong>条件期望 \(\mathbb E[R_t\mid S_t=s',\cdot]=\sum_r r\Pr\{R_t=r\mid S_t=s',\cdot\}\)。条件概率的定义给出 \(\Pr\{R_t=r\mid S_t=s',\cdot\}=p(s',r\mid s,a)/p(s'\mid s,a)\)，其中分母正是 (3.4)。所以 (3.6) 是「先用 (3.4) 归一化，再按 \(r\) 加权」。当 \(p(s'\mid s,a)=0\) 时这个条件期望没有定义，书里约定此时不指定 \(r(s,a,s')\) 的值——回收机器人例子里表格中打「-」的行就是这种情况。</p>
+<div class="key"><span class="tag">结果</span><p>(3.4)(3.5)(3.6) 都不是新信息，而是 (3.2) 的三种边际化：对 \(r\) 求和得转移概率，对 \(s'\) 求和并按 \(r\) 加权得期望奖励，两者都做再归一化得条件期望奖励。知道四参数 \(p\) 就知道一切；反过来只知道 (3.4) 和 (3.5)，一般推不回 \(p\)，因为奖励与落点状态之间的相关性被求和抹掉了。习题 3.4 让你把回收机器人的表改写成 \(p(s',r\mid s,a)\) 的形式，练的就是这个方向。</p></div>
+<p><strong>例子怎么读（Example 3.3 回收机器人）。</strong>状态只有 \(\mathcal S=\{\texttt{high},\texttt{low}\}\)。搜索时电量以概率 \(\alpha\) 保持 high、以 \(1-\alpha\) 掉到 low（从 high 出发），或以概率 \(\beta\) 保持 low、以 \(1-\beta\) 耗尽（从 low 出发，奖励 \(-3\)）。表格的每一行是一个 \((s,a,s')\) 三元组，给出 \(p(s'\mid s,a)\) 和 \(r(s,a,s')\)，即 (3.4) 与 (3.6) 的数值；右侧的转移图是同一组数的图形版：状态节点（大空心圆）连到动作节点（小实心圆），动作节点的出边标 \(p(s'\mid s,a),\,r(s,a,s')\)，且同一动作节点的出边概率和为 1——这正是 (3.3) 对 \(r\) 先求和后的版本。</p>
+<div class="warn"><span class="tag">坑</span><p>三个同名函数 \(p(s',r\mid s,a)\)、\(p(s'\mid s,a)\) 和后面策略的 \(\pi(a\mid s)\) 长得很像，区别全在参数个数和竖线左边是什么。读公式时先数参数，再看竖线右边条件的是谁。另外 \(r(s,a)\) 是期望奖励（一个数），\(R_{t+1}\) 是随机奖励（一个随机变量），把两者混写是本章最常见的笔误来源。</p></div>
+<hr>
+<h2 id="s-3-2"><span class="num">3.2</span> 目标与奖励：奖励假设</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-2">原文 §3.2</a></p>
+<p>这一节没有编号公式，它给出的是一个建模约定：智能体的目标被形式化为最大化它收到的标量奖励信号的期望累积和。书里称之为<strong>奖励假设</strong>（reward hypothesis）。</p>
+<p>数学上这句话的作用是把「目标」从定性描述变成一个可以取期望、可以比较大小的量：只要目标能写成奖励序列的函数，后面 §3.3 的回报、§3.5 的价值函数就都有定义。代价也在这里：如果奖励信号没有如实表达你真正想要的东西，优化得越好，偏离得越远——书里下棋的例子说，奖励应该给「赢棋」，而不是给「吃子」这类子目标，因为子目标被单独最大化时可能以输棋为代价。奖励设计因此是建模问题，不是算法问题，第 17.4 节会专门讨论。</p>
+<hr>
+<h2 id="s-3-3"><span class="num">3.3</span> 回报与回合：折扣为什么必需</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-3">原文 §3.3</a></p>
+<p><strong>基础知识。</strong>几何级数 \(\sum_{k=0}^{\infty}\gamma^k=1/(1-\gamma)\)（\(|\gamma|<1\)）；有界序列的加权和估计。回报 \(G_t\) 是「从 \(t\) 时刻起，未来奖励的一个标量汇总」，具体怎么汇总分两种任务。</p>
+<p>有自然终点的任务叫<strong>回合制任务</strong>（episodic）：交互被切成一段段 episode，每段在终止状态结束。设终止时刻为 \(T\)，回报就是奖励的简单求和</p>
+<div class="math">
+\[
+G_t\doteq R_{t+1}+R_{t+2}+R_{t+3}+\cdots+R_T.
+\]
+<span class="eqtag">(3.7)</span></div>
+<p>没有自然终点的任务叫<strong>持续性任务</strong>（continuing），此时 \(T=\infty\)，(3.7) 的和一般发散。修法是给远期奖励打折：</p>
+<div class="math">
+\[
+G_t\doteq R_{t+1}+\gamma R_{t+2}+\gamma^2R_{t+3}+\cdots
+=\sum_{k=0}^{\infty}\gamma^kR_{t+k+1},
+\qquad 0\le\gamma\le1.
+\]
+<span class="eqtag">(3.8)</span></div>
+<p>\(\gamma\) 叫<strong>折扣率</strong>（discount rate）：\(k\) 步之后的奖励只值现在的 \(\gamma^k\) 倍。\(\gamma=0\) 时智能体只看眼前奖励（myopic，短视）；\(\gamma\to1\) 时它越来越有远见。</p>
+<p><strong>推导：为什么 (3.8) 有限。</strong>设奖励有界，\(|R_t|\le R_{\max}\)。当 \(\gamma&lt;1\) 时</p>
+<div class="math">
+\[
+|G_t|\le\sum_{k=0}^{\infty}\gamma^kR_{\max}
+=\frac{R_{\max}}{1-\gamma}&lt;\infty.
+\]
+</div>
+<p>所以折扣不只是「偏好近期」的建模选择，它同时是让无限期回报良定义的技术手段。常数奖励是最简单的校验：若每步奖励恒为 \(+1\)，</p>
+<div class="math">
+\[
+G_t=\sum_{k=0}^{\infty}\gamma^k=\frac{1}{1-\gamma}.
+\]
+<span class="eqtag">(3.10)</span></div>
+<p>代入数字感受一下量级：\(\gamma=0.9\) 时 \(G_t=10\)，\(\gamma=0.5\) 时 \(G_t=2\)。也可以把 \(1/(1-\gamma)\) 读成「有效时间尺度」：\(\gamma=0.9\) 大致只认真看未来约 10 步，\(\gamma=0.99\) 约 100 步。习题 3.10 让你证明 (3.10) 的第二个等号，用的就是几何级数求和公式。</p>
+<p><strong>推导：回报的递推 (3.9)。</strong>把 (3.8) 的第一项拆出来，其余提出一个 \(\gamma\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t&=R_{t+1}+\gamma R_{t+2}+\gamma^2R_{t+3}+\gamma^3R_{t+4}+\cdots\\
+&=R_{t+1}+\gamma\bigl(R_{t+2}+\gamma R_{t+3}+\gamma^2R_{t+4}+\cdots\bigr)\\
+&=R_{t+1}+\gamma G_{t+1}.
+\end{aligned}
+\]
+<span class="eqtag">(3.9)</span></div>
+<p>括号里恰好是 \(G_{t+1}\) 的定义（把 (3.8) 的 \(t\) 换成 \(t+1\)）。这条递推是全书最重要的一步代数：它把「无限长的未来」压缩成「一步奖励 + 打折的下一步回报」，Bellman 方程 (3.14) 就是对它两边取条件期望。它对回合制任务也成立，只需约定终止后 \(G_T=0\)，且 \(t&lt;T\)。</p>
+<p><strong>数值例（习题 3.8、3.9 的账）。</strong>取 \(\gamma=0.5\)，奖励序列 \(R_1=1,R_2=2,R_3=6,R_4=3,R_5=2\)，\(T=5\)。从后往前用 (3.9)：\(G_4=R_5=2\)，\(G_3=3+0.5\times2=4\)，\(G_2=6+0.5\times4=8\)，\(G_1=2+0.5\times8=6\)，\(G_0=1+0.5\times6=4\)。脚本验算与手算一致。再看习题 3.9：\(\gamma=0.9\)，\(R_1=2\)，其后恒为 7。由 (3.10) 的推广 \(G_1=7/(1-0.9)=70\)，再用 (3.9) 得 \(G_0=2+0.9\times70=65\)。</p>
+<div class="warn"><span class="tag">坑</span><p>\(\gamma=1\) 只在回合制任务里合法（和式有限项）；持续性任务里 \(\gamma=1\) 会让回报可能为无穷，价值函数随之失去定义。反过来 \(\gamma&lt;1\) 用在回合制任务里也合法，只是改变了目标的含义（习题 3.6 的平衡杆就是例子）。另外注意 \(G_t\) 是随机变量——它依赖未来整条轨迹；只有取了期望之后才得到 §3.5 的价值函数。</p></div>
+<hr>
+<h2 id="s-3-4"><span class="num">3.4</span> 统一记号：吸收状态</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-4">原文 §3.4</a></p>
+<p>回合制用 (3.7)、持续性用 (3.8)，两套记号很烦。统一的办法是把 episode 的终止看成进入一个特殊的<strong>吸收状态</strong>：它只转移到自身，且只产生零奖励。这样终止之后的所有奖励都是 0，(3.7) 的有限和就可以写成无限和而不改变数值，于是两种任务都能用 (3.8) 的形式。反过来，也可以把 (3.8) 改写成有限和的形式：</p>
+<div class="math">
+\[
+G_t\doteq\sum_{k=t+1}^{T}\gamma^{k-t-1}R_k,
+\]
+<span class="eqtag">(3.11)</span></div>
+<p><strong>推导。</strong>在 (3.8) 中令求和指标 \(j=t+k+1\)，则 \(k=j-t-1\)，\(j\) 从 \(t+1\) 跑到 \(\infty\)；回合制任务在 \(j&gt;T\) 时 \(R_j=0\)（吸收状态），所以上限截断到 \(T\) 不改变和值，得到 (3.11)。约定是 \(T=\infty\) 与 \(\gamma=1\) 不能同时成立——这正是上一节那个坑的记号版。</p>
+<hr>
+<h2 id="s-3-5"><span class="num">3.5</span> 策略与价值函数：Bellman 方程</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-5">原文 §3.5</a></p>
+<p><strong>基础知识。</strong>条件期望的塔式法则（先对一步的条件取期望，再对剩下的取期望，等于直接取期望）；全概率公式。策略 \(\pi\) 是从状态到动作概率的映射：\(\pi(a\mid s)\) 是在状态 \(s\) 选动作 \(a\) 的概率，对每个 \(s\)，\(\sum_a\pi(a\mid s)=1\)。</p>
+<p>状态价值函数是「从 \(s\) 出发、之后一直按 \(\pi\) 行动」的期望回报：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)&\doteq\mathbb E_\pi[G_t\mid S_t=s]\\
+&=\mathbb E_\pi\Bigl[\sum_{k=0}^{\infty}\gamma^kR_{t+k+1}\,\Big|\,S_t=s\Bigr],
+\qquad\text{对所有 }s\in\mathcal S.
+\end{aligned}
+\]
+<span class="eqtag">(3.12)</span></div>
+<p>下标 \(\pi\) 提醒：期望是在策略 \(\pi\) 诱导的轨迹分布下取的。终止状态的价值约定为 0（之后没有奖励）。类似地，动作价值函数是「在 \(s\) 先做 \(a\)、之后按 \(\pi\)」的期望回报：</p>
+<div class="math">
+\[
+\begin{aligned}
+q_\pi(s,a)&\doteq\mathbb E_\pi[G_t\mid S_t=s,A_t=a]\\
+&=\mathbb E_\pi\Bigl[\sum_{k=0}^{\infty}\gamma^kR_{t+k+1}\,\Big|\,S_t=s,A_t=a\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(3.13)</span></div>
+<p>(3.12) 与 (3.13) 的差别只在条件里多了一个 \(A_t=a\)：\(v_\pi\) 对第一步动作也按 \(\pi\) 平均，\(q_\pi\) 把第一步动作固定。由此立刻得到两个互表关系（习题 3.12、3.13 的答案）：先对第一步动作按 \(\pi\) 平均，</p>
+<div class="math">
+\[
+v_\pi(s)=\sum_a\pi(a\mid s)\,q_\pi(s,a);
+\]
+</div>
+<p>先把第一步的环境响应写出来，再接 \(v_\pi\)，</p>
+<div class="math">
+\[
+q_\pi(s,a)=\sum_{s',r}p(s',r\mid s,a)\bigl[r+\gamma v_\pi(s')\bigr].
+\]
+</div>
+<p>第二式其实已经是 Bellman 方程的雏形，下面把它对 \(v_\pi\) 完整推一遍。</p>
+<h3 id="s-3-5-1"><span class="num">3.5.1</span> Bellman 方程 (3.14) 的推导</h3>
+<p>出发点是回报递推 (3.9)：\(G_t=R_{t+1}+\gamma G_{t+1}\)。对两边在条件 \(S_t=s\)、策略 \(\pi\) 下取期望，左边就是 \(v_\pi(s)\)：</p>
+<div class="math">
+\[
+v_\pi(s)=\mathbb E_\pi[R_{t+1}+\gamma G_{t+1}\mid S_t=s].
+\]
+</div>
+<p>接下来把期望按第一步的三个随机量展开：先选动作 \(A_t=a\)（概率 \(\pi(a\mid s)\)），再由环境给出 \((S_{t+1},R_{t+1})=(s',r)\)（概率 \(p(s',r\mid s,a)\)）。给定这三者之后，\(R_{t+1}=r\) 是确定的，而 \(\mathbb E_\pi[G_{t+1}\mid S_{t+1}=s']\) 按定义 (3.12) 就是 \(v_\pi(s')\)。用全概率公式把三层平均写成求和：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)
+&=\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_\pi(s')\bigr],\\
+&\qquad\text{对所有 }s\in\mathcal S.
+\end{aligned}
+\]
+<span class="eqtag">(3.14)</span></div>
+<p>书里在推导中把对 \(s'\) 和对 \(r\) 的两个求和合并成对 \((s',r)\) 的一个求和，靠的就是 \(p\) 的四参数形式。这组方程叫 <strong>Bellman 方程</strong>：每个状态一条，\(|\mathcal S|\) 条方程、\(|\mathcal S|\) 个未知数 \(v_\pi(s)\)，而且是<strong>线性</strong>的。写成矩阵形式，令 \(P_\pi\) 为策略诱导的转移矩阵、\(r_\pi\) 为期望一步奖励向量，则</p>
+<div class="math">
+\[
+v_\pi=r_\pi+\gamma P_\pi v_\pi,
+\qquad\text{即}\qquad
+v_\pi=(I-\gamma P_\pi)^{-1}r_\pi\quad(\gamma&lt;1).
+\]
+</div>
+<p>逆矩阵存在是因为 \(\gamma P_\pi\) 的谱半径不超过 \(\gamma&lt;1\)，\(I-\gamma P_\pi\) 可逆；等价地，映射 \(v\mapsto r_\pi+\gamma P_\pi v\) 是压缩因子为 \(\gamma\) 的压缩映射，所以不动点唯一。这就是「\(v_\pi\) 是其 Bellman 方程的唯一解」的全部内容，第 4 章的迭代算法直接建立在这上面。</p>
+<p><strong>数值例一：两状态线性方程组。</strong>设某策略下 \(P_\pi=\begin{pmatrix}0.8&amp;0.2\\0.3&amp;0.7\end{pmatrix}\)，\(r_\pi=(1,0)^\top\)，\(\gamma=0.9\)。Bellman 方程是</p>
+<div class="math">
+\[
+\begin{aligned}
+v_1&=1+0.9(0.8v_1+0.2v_2),\\
+v_2&=\phantom{1+{}}0.9(0.3v_1+0.7v_2).
+\end{aligned}
+\]
+</div>
+<p>移项得 \(0.28v_1-0.18v_2=1\)、\(-0.27v_1+0.37v_2=0\)，行列式 \(0.28\times0.37-0.18\times0.27=0.055\)。解得 \(v_1=74/11\approx6.7273\)，\(v_2=54/11\approx4.9091\)。脚本验算：把解代回右端，两式分别得 6.727273 与 4.909091，与左端一致。注意 \(v_1\) 明显大于「每步奖励 1、折扣 0.9」的上限感 \(1/(1-\gamma)=10\) 之内、又大于一步奖励——价值累积的是整条未来。</p>
+<p><strong>数值例二：gridworld（Example 3.5）。</strong>5×5 网格，四动作确定性移动，撞墙原地不动且奖励 \(-1\)；特殊状态 A 的任何动作得 \(+10\) 并跳到 A′，B 的任何动作得 \(+5\) 并跳到 B′。等概率随机策略、\(\gamma=0.9\) 时，解 25 条 Bellman 线性方程得（脚本高斯消元，逐格与原书图 3.2 右对照一致）：</p>
+<div class="tablewrap"><table>
+<thead><tr><th></th><th>列 1</th><th>列 2</th><th>列 3</th><th>列 4</th><th>列 5</th></tr></thead>
+<tbody>
+<tr><td>行 1</td><td>3.3</td><td>8.8</td><td>4.4</td><td>5.3</td><td>1.5</td></tr>
+<tr><td>行 2</td><td>1.5</td><td>3.0</td><td>2.3</td><td>1.9</td><td>0.5</td></tr>
+<tr><td>行 3</td><td>0.1</td><td>0.7</td><td>0.7</td><td>0.4</td><td>−0.4</td></tr>
+<tr><td>行 4</td><td>−1.0</td><td>−0.4</td><td>−0.4</td><td>−0.6</td><td>−1.2</td></tr>
+<tr><td>行 5</td><td>−1.9</td><td>−1.3</td><td>−1.2</td><td>−1.4</td><td>−2.0</td></tr>
+</tbody></table></div>
+<p>验算中心格（习题 3.14）：中心价值 \(0.6731\)，四邻居北 \(2.2501\)、南 \(-0.3549\)、东 \(0.3582\)、西 \(0.7382\)，一步奖励都是 0。Bellman 右端 \(=0.25\times0.9\times(2.2501-0.3549+0.3582+0.7382)=0.6731\)，与左端相等（差 \(0\)，机器精度内）。用图上的一位小数邻居值 \(+2.3,+0.4,-0.4,+0.7\) 算得 \(0.675\)，与图上的 \(+0.7\) 在舍入误差内一致。靠近下边缘的负值来自随机策略下频繁撞墙的 \(-1\)——价值函数把「位置危险」量化成了数字。</p>
+<div class="warn"><span class="tag">坑</span><p>\(v_\pi\) 与 \(q_\pi\) 都带下标 \(\pi\)：换一个策略，整组价值都变。把 \(v_\pi(s)\) 读成「状态 \(s\) 本身的好坏」是错的，它是「在 \(s\) 之后按 \(\pi\) 行动」的好坏。另外 Bellman 方程右端的 \(v_\pi(s')\) 不是近似、不是迭代格式，它是精确等式；第 4 章才把它改造成迭代更新。</p></div>
+<hr>
+<h2 id="s-3-6"><span class="num">3.6</span> 最优策略与最优价值函数</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-6">原文 §3.6</a></p>
+<p>策略之间可以比较：\(\pi\ge\pi'\) 指对所有 \(s\) 都有 \(v_\pi(s)\ge v_{\pi'}(s)\)。有限 MDP 中总存在一个策略不劣于任何其他策略，叫<strong>最优策略</strong> \(\pi_*\)（可以不唯一）。所有最优策略共享同一个状态价值函数与动作价值函数：</p>
+<div class="math">
+\[
+v_*(s)\doteq\max_\pi v_\pi(s),\qquad\text{对所有 }s\in\mathcal S,
+\]
+<span class="eqtag">(3.15)</span></div>
+<div class="math">
+\[
+q_*(s,a)\doteq\max_\pi q_\pi(s,a),
+\qquad\text{对所有 }s\in\mathcal S,\ a\in\mathcal A(s).
+\]
+<span class="eqtag">(3.16)</span></div>
+<p>把 \(q_*\) 用 \(v_*\) 表示：先做动作 \(a\)，之后按最优策略走，</p>
+<div class="math">
+\[
+q_*(s,a)=\mathbb E[R_{t+1}+\gamma v_*(S_{t+1})\mid S_t=s,A_t=a].
+\]
+<span class="eqtag">(3.17)</span></div>
+<p><strong>推导。</strong>这就是 §3.5 里 \(q_\pi\) 用 \(v_\pi\) 表示的那条式子，取 \(\pi=\pi_*\)：\(q_{\pi_*}(s,a)=\sum_{s',r}p(s',r\mid s,a)[r+\gamma v_{\pi_*}(s')]\)，而 \(q_{\pi_*}=q_*\)、\(v_{\pi_*}=v_*\)，期望写法即 (3.17)。</p>
+<h3 id="s-3-6-1"><span class="num">3.6.1</span> Bellman 最优性方程</h3>
+<p>因为 \(v_*\) 是某个策略（\(\pi_*\)）的价值函数，它满足 Bellman 方程 (3.14)；但它的自洽条件可以写成不提策略的形式。直觉是：最优状态的价值等于最优动作的价值，即 \(v_*(s)=\max_a q_*(s,a)\)。把 \(q_*\) 的几种写法依次代入：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_*(s)&=\max_a q_*(s,a)\\
+&=\max_a\mathbb E_{\pi_*}[G_t\mid S_t=s,A_t=a]\\
+&=\max_a\mathbb E[R_{t+1}+\gamma G_{t+1}\mid S_t=s,A_t=a]
+&&\text{(由 (3.9))}\\
+&=\max_a\mathbb E[R_{t+1}+\gamma v_*(S_{t+1})\mid S_t=s,A_t=a]
+\end{aligned}
+\]
+<span class="eqtag">(3.18)</span></div>
+<p>最后一步把 \(G_{t+1}\) 的条件期望换成 \(v_*(S_{t+1})\)：给定 \(S_{t+1}\) 后，之后按最优策略走的期望回报正是 \(v_*(S_{t+1})\)。再把期望按 \(p\) 展开，得到纯代数形式</p>
+<div class="math">
+\[
+v_*(s)=\max_a\sum_{s',r}p(s',r\mid s,a)\bigl[r+\gamma v_*(s')\bigr].
+\]
+<span class="eqtag">(3.19)</span></div>
+<p>同理，\(q_*\) 的最优性方程是先做 \(a\)、之后每步都取最优：</p>
+<div class="math">
+\[
+\begin{aligned}
+q_*(s,a)
+&=\mathbb E\bigl[R_{t+1}+\gamma\max_{a'}q_*(S_{t+1},a')\,\big|\,S_t=s,A_t=a\bigr]\\
+&=\sum_{s',r}p(s',r\mid s,a)
+\Bigl[r+\gamma\max_{a'}q_*(s',a')\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(3.20)</span></div>
+<p><strong>与 (3.14) 的关键区别。</strong>(3.14) 对动作按 \(\pi(a\mid s)\) <strong>加权平均</strong>，是线性方程组；(3.19) 对动作取 <strong>\(\max\)</strong>，是非线性方程组。尽管非线性，(3.19) 仍有唯一解：右端定义的映射在 sup 范数下是压缩因子 \(\gamma\) 的压缩映射（\(\max\) 不放大差值：\(|\max_a f(a)-\max_a g(a)|\le\max_a|f(a)-g(a)|\)），所以不动点唯一，值迭代收敛——这是第 4 章的理论支柱，这里先记住结论。</p>
+<p>有了 \(v_*\)，最优策略立刻可得：每个状态选使 (3.19) 右端取到 \(\max\) 的动作即可（对 \(v_*\) 贪心）。有了 \(q_*\) 更省事：\(\pi_*(s)=\arg\max_a q_*(s,a)\)，连一步搜索都不用做，因为 \(q_*\) 已经把一步搜索的结果缓存进了数值里。</p>
+<p><strong>数值例：gridworld 的最优价值（Example 3.8）。</strong>对同一 gridworld 做值迭代（脚本迭代 286 轮至变化小于 \(10^{-12}\)），得 \(v_*\)（逐格与原书图 3.5 中对照一致）：</p>
+<div class="tablewrap"><table>
+<thead><tr><th></th><th>列 1</th><th>列 2</th><th>列 3</th><th>列 4</th><th>列 5</th></tr></thead>
+<tbody>
+<tr><td>行 1</td><td>22.0</td><td>24.4</td><td>22.0</td><td>19.4</td><td>17.5</td></tr>
+<tr><td>行 2</td><td>19.8</td><td>22.0</td><td>19.8</td><td>17.8</td><td>16.0</td></tr>
+<tr><td>行 3</td><td>17.8</td><td>19.8</td><td>17.8</td><td>16.0</td><td>14.4</td></tr>
+<tr><td>行 4</td><td>16.0</td><td>17.8</td><td>16.0</td><td>14.4</td><td>13.0</td></tr>
+<tr><td>行 5</td><td>14.4</td><td>16.0</td><td>14.4</td><td>13.0</td><td>11.7</td></tr>
+</tbody></table></div>
+<p>最好状态是 A（行 1 列 2），\(v_*(A)=24.4194\)。它有闭式：最优策略下从 A 得 \(+10\) 跳到 A′，再向北走 4 步回到 A，周期 5 步、每周期奖励 \(10,0,0,0,0\)，所以由 (3.8) 的周期版 \(v_*(A)=10/(1-\gamma^5)=10/(1-0.9^5)=24.4194\)（习题 3.24 的账）。与随机策略的 \(v_\pi(A)=8.8\) 对比，最优策略的价值几乎三倍——差距主要来自不再撞墙、且主动奔向 A。</p>
+<p><strong>回收机器人的最优性方程（Example 3.9）怎么读。</strong>只有两个状态 h、l，(3.19) 就是两条方程，每条右端是两个动作候选值的 \(\max\)。例如 \(v_*(h)=\max\{\,r_{\texttt{search}}+\gamma[\alpha v_*(h)+(1-\alpha)v_*(l)],\ r_{\texttt{wait}}+\gamma v_*(h)\,\}\)。每条方程是「两条直线的上包络」，解是两条方程同时成立的那一对数。书里没有给 \(r_{\texttt{search}},r_{\texttt{wait}},\alpha,\beta,\gamma\) 的具体数值，所以这里保持符号形式；任给一组数，值迭代都能解出。</p>
+<div class="warn"><span class="tag">坑</span><p>\(v_*\) 与 \(q_*\) 的定义 (3.15)(3.16) 是对<strong>所有策略</strong>取 \(\max\)，不是对动作取 \(\max\)；对动作的 \(\max\) 是推导 (3.18) 时才出现的。另一个常见误读是把 (3.19) 当迭代公式直接套用而不管 \(\gamma=1\) 的情形：持续性任务 \(\gamma=1\) 时压缩性消失，唯一性与收敛都不再有保证。</p></div>
+<hr>
+<h2 id="s-3-7"><span class="num">3.7</span> 最优性与近似</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-7">原文 §3.7</a></p>
+<p>这一节没有新公式，它划定后面所有近似方法的动机。精确解 (3.19) 需要三样东西：动力学 \(p\) 已知、状态空间小到能逐个存价值、计算量够。现实中三样通常都不成立——书里的例子是双陆棋约 \(10^{20}\) 个状态，即使动力学已知，精确求解也要以千年计。</p>
+<p>于是实际的强化学习只能求近似：用参数化函数逼近 \(v_*\) 或 \(q_*\)，用采样代替期望，用有限步迭代代替解方程组。本章的价值在于给出<strong>近似的目标长什么样</strong>：Bellman 最优性方程定义了「完全正确」是什么，后面每种算法都可以看成在某个维度上放松它（模型未知、状态太多、计算有限）。</p>
+<hr>
+<h2 id="s-3-8"><span class="num">3.8</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch03-finite-markov-decision-processes.html#s-3-8">原文 §3.8</a></p>
+<p>全章的逻辑链：动力学 \(p\)（3.2）→ 回报 \(G_t\)（3.8）与递推（3.9）→ 价值函数 \(v_\pi,q_\pi\)（3.12)(3.13）→ Bellman 方程（3.14，线性）→ 最优价值 \(v_*,q_*\)（3.15)(3.16）→ Bellman 最优性方程（3.19)(3.20，非线性但压缩）。记住这条链，后面每章都是在问「这组方程在某种限制下怎么解」。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(3.1)</td><td>轨迹序列</td><td>固定奖励下标约定 \(R_{t+1}\)</td></tr>
+<tr><td>(3.2)</td><td>动力学 \(p(s',r\mid s,a)\)</td><td>Markov 性质；环境全部随机性</td></tr>
+<tr><td>(3.3)</td><td>\(p\) 归一化</td><td>概率划分；求和校验</td></tr>
+<tr><td>(3.4)</td><td>转移概率 \(p(s'\mid s,a)\)</td><td>对 \(r\) 边际化</td></tr>
+<tr><td>(3.5)</td><td>期望奖励 \(r(s,a)\)</td><td>对 \(s'\) 边际化并加权</td></tr>
+<tr><td>(3.6)</td><td>条件期望奖励 \(r(s,a,s')\)</td><td>需 \(p(s'\mid s,a)&gt;0\)</td></tr>
+<tr><td>(3.7)</td><td>回合制回报</td><td>有终止时刻 \(T\)</td></tr>
+<tr><td>(3.8)</td><td>折扣回报</td><td>\(\gamma&lt;1\) 时有界奖励下有限</td></tr>
+<tr><td>(3.9)</td><td>回报递推 \(G_t=R_{t+1}+\gamma G_{t+1}\)</td><td>Bellman 方程的代数源头</td></tr>
+<tr><td>(3.10)</td><td>常数奖励回报 \(1/(1-\gamma)\)</td><td>几何级数；有效时间尺度</td></tr>
+<tr><td>(3.11)</td><td>统一回报记号</td><td>吸收状态；\(T=\infty\) 与 \(\gamma=1\) 不同时</td></tr>
+<tr><td>(3.12)</td><td>状态价值 \(v_\pi\)</td><td>期望在 \(\pi\) 的分布下取</td></tr>
+<tr><td>(3.13)</td><td>动作价值 \(q_\pi\)</td><td>第一步动作固定为 \(a\)</td></tr>
+<tr><td>(3.14)</td><td>Bellman 方程</td><td>线性方程组；唯一解</td></tr>
+<tr><td>(3.15)</td><td>最优状态价值 \(v_*\)</td><td>对所有策略取 \(\max\)</td></tr>
+<tr><td>(3.16)</td><td>最优动作价值 \(q_*\)</td><td>对所有策略取 \(\max\)</td></tr>
+<tr><td>(3.17)</td><td>\(q_*\) 用 \(v_*\) 表示</td><td>一步搜索的缓存</td></tr>
+<tr><td>(3.18)</td><td>最优性方程（期望版）</td><td>由 (3.9) + \(v_*=\max_a q_*\)</td></tr>
+<tr><td>(3.19)</td><td>Bellman 最优性方程 \(v_*\)</td><td>非线性；压缩映射唯一解</td></tr>
+<tr><td>(3.20)</td><td>Bellman 最优性方程 \(q_*\)</td><td>贪心策略直接读出</td></tr>
+</tbody></table></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch03-finite-markov-decision-processes.html">强化学习导论 · 第 3 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

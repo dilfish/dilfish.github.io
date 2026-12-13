@@ -35,6 +35,8 @@ thellm/             《Large Language Models》站内副本
 thellmmath/         《Large Language Models》公式推导手册
 fllm/               《大语言模型基础》（FLLM 原书）站内副本（index.html + 章节 + series.js）
 fllmmath/           《大语言模型的数学（FLLM）》系列（index.html + 章节 + series.js）
+rlbook/             《强化学习导论》（Sutton & Barto 原书）站内副本（index.html + 章节 + series.js）
+rlbookmath/         《强化学习的数学》系列（index.html + 章节 + series.js）
 assets/
   css/site.css      站点首页 / 404 的样式
   css/math.css      各系列共享的排版样式（含 rlhf / esl / eslmath 的补充样式，
@@ -49,9 +51,9 @@ assets/
 所有页面用相对路径引用 `assets/`；不要新增顶层资源目录（历史遗留的 `latex_ass/` 已并入
 `assets/`）。系列页的公共结构（顶栏、`<head>`、脚本顺序）以 `math/` 或 `gpu/` 里的现有页面为准。
 
-`rlhf/`、`esl/`、`cudabook/` 是从原书 PDF 转来的站内副本：正文英文、公式是排版图片（WebP），不经过 KaTeX
+`rlhf/`、`esl/`、`cudabook/`、`rlbook/` 是从原书 PDF 转来的站内副本：正文英文、公式是排版图片（WebP），不经过 KaTeX
 （`cudabook/` 有少量能可靠还原的式子重打成 KaTeX，图、表与代码清单按原书编号裁图）；逐式推导在配套的
-`rlhfmath/`、`eslmath/` 里。
+`rlhfmath/`、`eslmath/`、`rlbookmath/` 里。
 
 ## 唯一适配目标（重要）
 

@@ -831,3 +831,19 @@ body[data-series="cudabook"] .eq img{background:#fff}
    避免 800px 宽的代码页被压回 360px 后仍然看不清。 */
 body[data-series="cudabook"] .lb-frame{display:block;overflow:auto;max-width:100%;max-height:100%}
 body[data-series="cudabook"] .lightbox img{max-width:none;max-height:none;margin:0 auto}
+
+/* rlbook 站内副本：习题、例子、脚注与引文；rlbookmath 伴读与 eslmath 同款公式排版。
+   索引页未建章节的「待做」标记。 */
+body[data-series="rlbook"] .exercise{margin:0 0 1em;padding-left:1.6em;text-indent:-1.6em}
+body[data-series="rlbook"] .example-para{border-left:3px solid var(--rule);padding-left:.8em}
+body[data-series="rlbook"] .footnote{font-size:.92em;color:var(--muted);border-top:1px solid var(--rule);padding-top:.5em}
+body[data-series="rlbook"] .quote{margin:1.1em 0;padding-left:1em;border-left:3px solid var(--rule);color:var(--muted)}
+body[data-series="rlbook"] .pending,
+body[data-series="rlbookmath"] .pending{color:var(--muted)}
+body[data-series="rlbook"] .todo,
+body[data-series="rlbookmath"] .todo{margin-left:.5em;font-size:.8em;color:#8a5a00;
+  background:#fdf3e0;border:1px solid #e8d5a8;border-radius:4px;padding:0 .4em;white-space:nowrap}
+body[data-series="rlbookmath"] .math{position:relative;background:transparent;border:0;
+  padding:.2em 2.2em .2em 0;margin:.9em 0;overflow-x:auto;overflow-y:hidden}
+body[data-series="rlbookmath"] .math .eqtag{position:absolute;right:0;top:50%;transform:translateY(-50%);
+  color:var(--muted);font-size:.92em}
