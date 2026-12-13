@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>同策略预测与近似 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m09.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-9"><span class="num">9</span> 同策略预测与近似</h1>
+<p>前八章的价值函数都是一张表：每个状态（或状态—动作对）占一个格子，改一个格子不影响别的格子。本章把表换成<strong>带参数的函数</strong> \(\hat v(s,\mathbf w)\approx v_\pi(s)\)，其中权重向量 \(\mathbf w\in\mathbb R^d\)，通常 \(d\ll|\mathcal S|\)。改一个权重会同时改变许多状态的估计——这叫<strong>泛化</strong>（generalization）：在一个状态上学到的东西自动迁移到别的状态。泛化是函数逼近能处理大状态空间、连续状态空间的原因，也是它全部麻烦的来源：误差再也不能逐状态清零，必须先说清「哪些状态的误差更重要」（§9.2 的 VE 目标）；更新方向要对全体状态折中（§9.3 的梯度方法）；自举目标依赖 \(\mathbf w\) 本身，于是梯度只剩一半（半梯度）；线性情形下 TD 不收敛到 VE 最优点，而是收敛到一个可解方程的不动点，误差至多放大 \(1/(1-\gamma)\) 倍（§9.4）。本章只做<strong>同策略预测</strong>：策略 \(\pi\) 固定、数据由 \(\pi\) 产生、只估 \(v_\pi\)。控制（第 10 章）与离策略（第 11 章）在此基础上各加一层困难。全章编号公式 (9.1)–(9.26) 全部逐步推导；数值例由脚本验算，数字抄自脚本输出。</p>
+<p>附带地，若参数化形式不允许估计依赖状态的某些方面，效果等同于那些方面不可观测，故本章结论对<strong>部分可观测</strong>问题同样成立；但它不能给状态表示加上对过去观测的记忆。</p>
+<hr>
+<h2 id="s-9-1"><span class="num">9.1</span> 价值函数逼近：每次更新就是一个训练样本</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-1">原文 §9.1</a></p>
+<p><strong>基础知识。</strong>沿用记号：\(v_\pi\) 是真值，\(\hat v(\cdot,\mathbf w)\) 是估计，\(\gamma\) 是折扣率，终止状态价值约定为 0。监督学习指从「输入 → 期望输出」的样本中拟合函数；输出是数时叫函数逼近（回归）。</p>
+<p>把前面所有预测方法统一看：每一次更新都是把某个状态 \(s\) 的估计朝一个<strong>更新目标</strong> \(u\) 挪动，记作 \(s\mapsto u\)。例如</p>
+<div class="tablewrap"><table>
+<thead><tr><th>方法</th><th>更新 \(s\mapsto u\)</th><th>目标 \(u\) 的性质</th></tr></thead>
+<tbody>
+<tr><td>蒙特卡洛</td><td>\(S_t\mapsto G_t\)</td><td>真实回报；对 \(v_\pi(S_t)\) 无偏</td></tr>
+<tr><td>TD(0)</td><td>\(S_t\mapsto R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)\)</td><td>自举；依赖当前 \(\mathbf w_t\)，有偏</td></tr>
+<tr><td>n 步 TD</td><td>\(S_t\mapsto G_{t:t+n}\)</td><td>部分自举；\(n\) 越大偏差越小</td></tr>
+<tr><td>DP 策略评估</td><td>\(s\mapsto\mathbb E_\pi[R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)\mid S_t=s]\)</td><td>期望更新；\(s\) 可任意选，不必是实际访问的</td></tr>
+</tbody></table></div>
+<p>表格情形下实现更新很 trivial：只挪 \(s\) 那一格。现在允许用任意复杂的拟合方法实现更新：把每个 \(s\mapsto u\) 当作一条<strong>训练样本</strong>喂给监督学习方法，它产出的函数就解释为价值估计。于是神经网络、决策树、多元回归原则上都能拿来用。</p>
+<p>但监督学习方法须满足两个硬约束：<strong>在线学习</strong>（样本增量到达，不能假设静态数据集可反复扫）与<strong>非平稳目标</strong>（控制中策略在变，自举目标随 \(\mathbf w_t\) 漂移）。本章因此聚焦梯度方法，尤其线性梯度方法。</p>
+<div class="key"><span class="tag">结果</span><p>全章的统一视角：预测方法负责产生训练样本 \(s\mapsto u\)，函数逼近方法负责拟合。两者接口只有目标 \(u\)。目标无偏（MC）还是自举有偏（TD/DP），决定了后面全部收敛性质的分岔。</p></div>
+<hr>
+<h2 id="s-9-2"><span class="num">9.2</span> 预测目标 VE：先说清哪些状态重要</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-2">原文 §9.2</a></p>
+<p><strong>基础知识。</strong>加权平均：权重 \(\mu(s)\ge0\)、\(\sum_s\mu(s)=1\) 时，\(\sum_s\mu(s)f(s)\) 是 \(f\) 在分布 \(\mu\) 下的期望。平方误差对大误差惩罚更重，且处处可微，是回归的默认损失。</p>
+<p>表格情形不需要显式目标：估计可以处处等于真值，各状态互不干扰。逼近情形 \(d\ll|\mathcal S|\)，把一个状态估准必然使另一些变差，必须声明关心程度。用状态分布 \(\mu\) 加权平方误差，得到<strong>均方价值误差</strong>（mean square value error，VE）：</p>
+<div class="math">
+\[
+\overline{\mathrm{VE}}(\mathbf w)
+\doteq\sum_{s\in\mathcal S}\mu(s)
+\bigl[v_\pi(s)-\hat v(s,\mathbf w)\bigr]^2.
+\]
+<span class="eqtag">(9.1)</span></div>
+<p>它的平方根 \(\sqrt{\overline{\mathrm{VE}}}\) 量纲与价值相同，图里常画这个（root VE）。本章取 \(\mu\) 为<strong>同策略分布</strong>：按 \(\pi\) 行动时在各状态花费的时间比例。持续性任务中它就是 \(\pi\) 的平稳分布；回合制任务中要考虑每回合的起点分布。设 \(h(s)\) 为回合始于 \(s\) 的概率，\(\eta(s)\) 为一个回合内在 \(s\) 平均花费的步数。花在 \(s\) 的时间 = 起点就在 \(s\) 的 + 从别的状态转移进来的：</p>
+<div class="math">
+\[
+\eta(s)=h(s)+\sum_{\bar s}\sum_a
+\eta(\bar s)\,\pi(a\mid\bar s)\,p(s\mid\bar s,a),
+\qquad\forall s\in\mathcal S.
+\]
+<span class="eqtag">(9.2)</span></div>
+<p>这是关于 \(\eta\) 的线性方程组（写成向量式 \(\boldsymbol\eta=\mathbf h+P_\pi^{\top}\boldsymbol\eta\)，其中 \(P_\pi\) 是 \(\pi\) 下的状态转移矩阵）。归一化成分布：</p>
+<div class="math">
+\[
+\mu(s)=\frac{\eta(s)}{\sum_{s'}\eta(s')},
+\qquad\forall s\in\mathcal S.
+\]
+<span class="eqtag">(9.3)</span></div>
+<p>有折扣 \(\gamma&lt;1\) 时把折扣看作一种终止：在 (9.2) 第二项乘 \(\gamma\)，即 \(\boldsymbol\eta=\mathbf h+\gamma P_\pi^{\top}\boldsymbol\eta\)。直觉是越晚访问的状态对起点价值贡献越小，权重应按 \(\gamma^{\text{步数}}\) 衰减。§9.4 的数值例就用这个版本。</p>
+<p><strong>能保证什么？</strong>理想是全局最优 \(\mathbf w^*\)。线性逼近时 VE 是凸二次函数（§9.4），全局最优可达；非线性逼近一般只能指望<strong>局部最优</strong>。有些组合连「离最优有界」都保证不了、甚至发散（离策略 + 自举 + 逼近，第 11 章）。同策略是安全区，但 MC 收敛到（局部）VE 最优、TD 只收敛到不动点且 VE 有界接近最优（(9.14)），须分清。</p>
+<div class="warn"><span class="tag">坑</span><p>VE 未必是「对」的目标：学价值的终极目的是改进策略，而 VE 最小的价值函数未必给出最好的策略（在无关状态上估得再准也没用，在决策关键状态上差一点可能翻转动作排序）。书中明说目前没有更清楚的替代目标，故先用 VE。读本章所有「最优」时都要带上这个限定：是 VE 意义下的最优。另一个坑是 \(\mu\) 必须与训练样本的分布一致，后面的梯度推导才成立；§9.11 的 interest 就是在受控地改 \(\mu\)。</p></div>
+<hr>
+<h2 id="s-9-3"><span class="num">9.3</span> 随机梯度与半梯度：目标依赖权重时梯度少一半</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-3">原文 §9.3</a></p>
+<p><strong>基础知识。</strong>梯度 \(\nabla f(\mathbf w)\) 是 \(f\) 对各分量的偏导组成的列向量，指向 \(f\) 增长最快的方向；沿 \(-\nabla f\) 走一小步，\(f\) 下降最快。随机梯度下降（SGD）每步只用一个样本估计梯度。随机逼近条件（旧章 (2.7)）：\(\sum_t\alpha_t=\infty\)、\(\sum_t\alpha_t^2&lt;\infty\)。</p>
+<p>设 \(\hat v(s,\mathbf w)\) 对 \(\mathbf w\) 可微。先假设每步能看到真值样本 \(S_t\mapsto v_\pi(S_t)\)，且 \(S_t\) 按 \(\mu\) 出现。单样本平方误差是 \(\bigl[v_\pi(S_t)-\hat v(S_t,\mathbf w)\bigr]^2\)。对它做一步梯度下降（步长 \(\alpha&gt;0\)，前面的 \(\tfrac12\) 是为消掉求导带出的 2）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}
+&\doteq\mathbf w_t-\frac12\alpha\nabla
+\Bigl[v_\pi(S_t)-\hat v(S_t,\mathbf w_t)\Bigr]^2\\
+&=\mathbf w_t+\alpha\Bigl[v_\pi(S_t)-\hat v(S_t,\mathbf w_t)\Bigr]
+\nabla\hat v(S_t,\mathbf w_t).
+\end{aligned}
+\]
+<span class="eqtag">(9.4)(9.5)</span></div>
+<p>第二行用了链式法则：\(\nabla\bigl[v_\pi-\hat v\bigr]^2=2\bigl[v_\pi-\hat v\bigr]\cdot(-\nabla\hat v)\)，与 \(-\tfrac12\alpha\) 相乘得 \(+\alpha[\,\cdot\,]\nabla\hat v\)。注意推导中 \(v_\pi(S_t)\) 被当作与 \(\mathbf w_t\) 无关的常数——这一步是本节的命门。梯度记号的定义是</p>
+<div class="math">
+\[
+\nabla f(\mathbf w)\doteq
+\left(\frac{\partial f(\mathbf w)}{\partial w_1},
+\frac{\partial f(\mathbf w)}{\partial w_2},\dots,
+\frac{\partial f(\mathbf w)}{\partial w_d}\right)^{\!\top}.
+\]
+<span class="eqtag">(9.6)</span></div>
+<p><strong>为什么单样本梯度能优化 VE？</strong>对 \(S\sim\mu\) 取期望，期望方向恰是 \(\tfrac12\nabla\overline{\mathrm{VE}}(\mathbf w)\)（期望与求导交换），单样本只是加零均值噪声；步长满足 (2.7) 时保证收敛到局部最优。步长不能一步清零单样本误差：目标是平衡所有状态，一步清零等于把 \(\mathbf w\) 完全交给当前样本，形不成折中。</p>
+<p>实际中真值 \(v_\pi(S_t)\) 不可得，用目标 \(U_t\) 代替，得到一般 SGD 更新：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\bigl[U_t-\hat v(S_t,\mathbf w_t)\bigr]
+\nabla\hat v(S_t,\mathbf w_t).
+\]
+<span class="eqtag">(9.7)</span></div>
+<p>若 \(U_t\) 无偏，即 \(\mathbb E[U_t\mid S_t=s]=v_\pi(s)\)，则期望方向仍是 VE 负梯度（把上面的期望计算里 \(v_\pi\) 换成 \(U_t\)、先对 \(U_t\) 取条件期望即可），收敛到局部最优的保证保留。典型例子是<strong>梯度蒙特卡洛</strong>：\(U_t=G_t\)，回报按定义无偏。算法框的要点是每回合先完整生成轨迹、再对每步用实际回报更新——它继承了 MC 必须等回合结束的限制。</p>
+<h3 id="s-9-3-1"><span class="num">9.3.1</span> 半梯度：为什么自举目标不是真梯度</h3>
+<p>自举目标 \(U_t=R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)\)（TD(0)）、n 步回报 \(G_{t:t+n}\)、DP 目标 \(\sum_{a,s',r}\pi(a\mid S_t)p(s',r\mid S_t,a)[r+\gamma\hat v(s',\mathbf w_t)]\) 都<strong>依赖 \(\mathbf w_t\)</strong>。于是 (9.4) 到 (9.5) 的关键一步失效：若真把 \(\tfrac12[U_t(\mathbf w)-\hat v(S_t,\mathbf w)]^2\) 对 \(\mathbf w\) 求导，链式法则给出</p>
+<div class="math">
+\[
+\nabla\frac12\bigl[U_t(\mathbf w)-\hat v(S_t,\mathbf w)\bigr]^2
+=\bigl[U_t-\hat v(S_t,\mathbf w)\bigr]
+\bigl[\nabla U_t(\mathbf w)-\nabla\hat v(S_t,\mathbf w)\bigr],
+\]
+</div>
+<p>而 (9.7) 只保留了 \(-\nabla\hat v\) 那一半、丢掉了 \(\nabla U_t\) 那一半——它考虑了改 \(\mathbf w\) 对估计的影响，忽略了改 \(\mathbf w\) 对目标的影响。所以叫<strong>半梯度</strong>（semi-gradient）方法：它不是任何一个固定目标函数的真梯度下降，经典 SGD 的收敛保证不能直接搬过来。</p>
+<p><strong>数值例（脚本验算）。</strong>一维权重，特征 \(x(S_t)=1\)、\(x(S_{t+1})=2\)（线性情形 \(\nabla\hat v=x\)，§9.4），\(\gamma=0.9\)、\(R_{t+1}=0\)、\(w_t=1\)。则 \(\hat v(S_t)=1\)，目标 \(U_t=0.9\times2\times1=1.8\)，误差 \(0.8\)。半梯度增量（除以 \(\alpha\)）是 \(0.8\times1=+0.8\)，把 \(w\) 往上推；而平方误差 \(\tfrac12[U_t(w)-\hat v(w)]^2=\tfrac12(0.8w)^2\) 的真梯度是 \(0.8\times(0.9\times2-1)=+0.64\)，真梯度下降方向是 \(-0.64\)，把 \(w\) 往下推。两者<strong>符号相反</strong>：半梯度朝「抬高当前估计去追目标」走，真梯度发现目标涨得比估计还快（后继特征是当前特征的 2 倍），追赶只会扩大误差，于是反向走。这不是说半梯度错了——它的不动点另有刻画（§9.4）——而是说不能用「在优化某个平方误差」来理解它。</p>
+<p>半梯度的好处是学得快、能在线持续学、不等回合结束；代价是收敛保证须逐情形另证，线性同策略情形见下一节。</p>
+<h3 id="s-9-3-2"><span class="num">9.3.2</span> 状态聚合与 1000 状态随机游走（Example 9.1）</h3>
+<p><strong>状态聚合</strong>是最简单的泛化：状态分组，每组一个权重，组内所有状态估计相同。此时 \(\nabla\hat v(S_t,\mathbf w_t)\) 是独热向量（\(S_t\) 所在组分量为 1、其余为 0），(9.7) 只改那一组的权重。书中贯穿例子：1000 状态随机游走，从状态 500 出发，每步等概率跳到左右各 100 个邻居之一，越界概率并入对应侧终止；左端终止奖励 \(-1\)、右端 \(+1\)，其余 0。真值近乎一条直线，仅两端 100 个状态内略弯。梯度 MC + 10 组×100 状态聚合、\(\alpha=2\times10^{-5}\)、100000 回合后，估计是阶梯形且接近 VE 全局最优。</p>
+<p>阶梯高度被 \(\mu\) 扭曲，正是 (9.1) 的加权：状态 500 占约 \(1.37\%\) 步数，一步可达状态各约 \(0.17\%\)，极端状态各约 \(0.0147\%\)（起点权重约为极端的 \(93.2\) 倍，脚本算）。最左一组中状态 100 的 \(\mu\) 是状态 1 的 3 倍多，估计被拉向 \(v_\pi(100)\)；最右一组对称拉低。这不是系统性偏差，而是精确优化 (9.1)。</p>
+<div class="warn"><span class="tag">坑</span><p>把半梯度 TD 说成「在最小化 TD 误差平方」是本章第一大误读，上面数值例显示方向甚至可以相反。另一个坑：梯度 MC 的保证要求目标无偏且样本分布与 \(\mu\) 一致；把同一轨迹里高度相关的样本当独立样本用，结论在实践中通常仍好，但严格保证要打折。还有，\(\alpha\) 的量纲随 \(\nabla\hat v\) 的尺度变，换特征尺度必须重调 \(\alpha\)（§9.6）。</p></div>
+<hr>
+<h2 id="s-9-4"><span class="num">9.4</span> 线性方法：TD 不动点、投影与误差界</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-4">原文 §9.4</a></p>
+<p><strong>基础知识。</strong>内积 \(\mathbf w^{\top}\mathbf x=\sum_iw_ix_i\)；外积 \(\mathbf x\mathbf y^{\top}\) 是矩阵；投影指在给定内积下找子空间里最近的点。矩阵 \(A\) 正定指 \(\mathbf y^{\top}A\mathbf y&gt;0\) 对一切 \(\mathbf y\ne\mathbf0\) 成立（\(A\) 不必对称）。</p>
+<p>每个状态 \(s\) 配一个<strong>特征向量</strong> \(\mathbf x(s)=(x_1(s),\dots,x_d(s))^{\top}\)，估计取内积：</p>
+<div class="math">
+\[
+\hat v(s,\mathbf w)\doteq\mathbf w^{\top}\mathbf x(s)
+=\sum_{i=1}^{d}w_ix_i(s).
+\]
+<span class="eqtag">(9.8)</span></div>
+<p>「线性」指对权重线性，不是对状态线性——特征 \(x_i(\cdot)\) 本身可以是状态的任意非线性函数（§9.5 全在讲怎么选）。特征即基函数：选 \(d\) 维特征向量等价于选 \(d\) 个基函数，可表示的估计集合是它们的张成子空间。梯度立刻算出：\(\nabla\hat v(s,\mathbf w)=\mathbf x(s)\)，于是 (9.7) 变成 \(\mathbf w_{t+1}=\mathbf w_t+\alpha[U_t-\hat v(S_t,\mathbf w_t)]\mathbf x(S_t)\)。线性情形 VE 是凸二次函数：把 (9.8) 代入 (9.1)，\(\overline{\mathrm{VE}}(\mathbf w)=\mathbf w^{\top}\mathbb E_\mu[\mathbf x\mathbf x^{\top}]\mathbf w-2\mathbf w^{\top}\mathbb E_\mu[v_\pi\mathbf x]+\text{常数}\)，Hessian 是半正定的 \(\mathbb E_\mu[\mathbf x\mathbf x^{\top}]\)。所以局部最优即全局最优（退化时是一整集等价最优），梯度 MC 在步长递减时收敛到 VE 全局最优。</p>
+<h3 id="s-9-4-1"><span class="num">9.4.1</span> 线性 TD(0) 的期望更新与不动点 (9.9)–(9.13)</h3>
+<p>半梯度 TD(0) 在线性情形、记 \(\mathbf x_t=\mathbf x(S_t)\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}
+&=\mathbf w_t+\alpha\bigl[R_{t+1}
++\gamma\mathbf w_t^{\top}\mathbf x_{t+1}
+-\mathbf w_t^{\top}\mathbf x_t\bigr]\mathbf x_t\\
+&=\mathbf w_t+\alpha\bigl[R_{t+1}\mathbf x_t
+-\mathbf x_t(\mathbf x_t-\gamma\mathbf x_{t+1})^{\top}\mathbf w_t\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(9.9)</span></div>
+<p>第二行把含 \(\mathbf w_t\) 的项提出：方括号里 \(\gamma\mathbf w_t^{\top}\mathbf x_{t+1}-\mathbf w_t^{\top}\mathbf x_t=-(\mathbf x_t-\gamma\mathbf x_{t+1})^{\top}\mathbf w_t\)，再乘 \(\mathbf x_t\) 并用 \(\mathbf x_t(\mathbf z^{\top}\mathbf w_t)=(\mathbf x_t\mathbf z^{\top})\mathbf w_t\)。这一步是全节的枢纽：更新对 \(\mathbf w_t\) 是<strong>仿射</strong>的，于是期望更新可以精确写出。系统进入稳态、\(S_t\sim\mu\) 时，对给定 \(\mathbf w_t\) 取期望：</p>
+<div class="math">
+\[
+\mathbb E[\mathbf w_{t+1}\mid\mathbf w_t]
+=\mathbf w_t+\alpha(\mathbf b-A\mathbf w_t),
+\]
+<span class="eqtag">(9.10)</span></div>
+<p>其中</p>
+<div class="math">
+\[
+\mathbf b\doteq\mathbb E[R_{t+1}\mathbf x_t]\in\mathbb R^d,
+\qquad
+A\doteq\mathbb E\bigl[\mathbf x_t
+(\mathbf x_t-\gamma\mathbf x_{t+1})^{\top}\bigr]
+\in\mathbb R^{d\times d}.
+\]
+<span class="eqtag">(9.11)</span></div>
+<p>期望是对稳态下的一步转移 \((S_t,R_{t+1},S_{t+1})\) 取的。若系统收敛，极限 \(\mathbf w_{\mathrm{TD}}\) 处期望增量必须为零，即 \(\mathbf b-A\mathbf w_{\mathrm{TD}}=\mathbf0\)，解得 <strong>TD 不动点</strong></p>
+<div class="math">
+\[
+\mathbf b=A\mathbf w_{\mathrm{TD}}
+\quad\Longrightarrow\quad
+\mathbf w_{\mathrm{TD}}=A^{-1}\mathbf b.
+\]
+<span class="eqtag">(9.12)</span></div>
+<p>（前提是 \(A\) 可逆，下面说明同策略时它正定、故可逆。）把 (9.10) 改写成线性动力系统：</p>
+<div class="math">
+\[
+\mathbb E[\mathbf w_{t+1}\mid\mathbf w_t]
+=(I-\alpha A)\mathbf w_t+\alpha\mathbf b.
+\]
+<span class="eqtag">(9.13)</span></div>
+<p>稳定性只取决于 \(A\)：对角情形下负对角元使 \(I-\alpha A\) 对应分量大于 1 而发散，全正时取 \(\alpha\) 足够小则收缩。一般地误差 \(\mathbf e_t=\mathbf w_t-\mathbf w_{\mathrm{TD}}\) 的期望满足 \(\mathbb E[\mathbf e_{t+1}]=(I-\alpha A)\mathbf e_t\)，且 \(\|\mathbf e-\alpha A\mathbf e\|^2=\|\mathbf e\|^2-2\alpha\mathbf e^{\top}A\mathbf e+\alpha^2\|A\mathbf e\|^2\)，\(A\) 正定且 \(\alpha\) 足够小时范数严格收缩。</p>
+<p><strong>为什么同策略时 \(A\) 正定（书中证明框的骨架）。</strong>把状态排成向量：\(X\) 是 \(|\mathcal S|\times d\) 特征矩阵（行是 \(\mathbf x(s)^{\top}\)），\(D=\operatorname{diag}(\mu)\)，\(P\) 是 \(\pi\) 下转移矩阵，\(\bar{\mathbf r}\) 是期望一步奖励向量。展开 (9.11) 的期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+A&=\sum_s\mu(s)\,\mathbf x(s)
+\Bigl[\mathbf x(s)-\gamma\sum_{s'}p(s'\mid s)\mathbf x(s')\Bigr]^{\top}\\
+&=X^{\top}D(I-\gamma P)X,
+\qquad
+\mathbf b=X^{\top}D\bar{\mathbf r}.
+\end{aligned}
+\]
+</div>
+<p>关键是中间矩阵 \(D(I-\gamma P)\)。判据分两步：矩阵 \(M\) 正定当且仅当对称阵 \(M+M^{\top}\) 正定；而对角占优的对称阵（对角元为正且大于同行非对角元绝对值之和）正定。\(D(I-\gamma P)\) 的对角元为正、非对角元非正，故只需每行行和加列和为正。行和：\(P\) 每行和为 1，故行和是 \(\mu(s)(1-\gamma)&gt;0\)（\(\gamma&lt;1\)）。列和向量是 \(\mathbf1^{\top}D(I-\gamma P)=\boldsymbol\mu^{\top}(I-\gamma P)\)，而平稳分布满足 \(\boldsymbol\mu^{\top}P=\boldsymbol\mu^{\top}\)，于是列和 \(=(1-\gamma)\boldsymbol\mu^{\top}\)，各分量非负。两步合起来 \(D(I-\gamma P)\) 正定，进而 \(A=X^{\top}D(I-\gamma P)X\) 正定（在 \(X\) 列满秩时严格正定；列不满秩时半正定、不动点成一集，估计 \(\hat v\) 仍唯一）。注意证明用到了 \(\boldsymbol\mu\) 是 \(\pi\) 的平稳分布——<strong>同策略</strong>正是为此；更新分布换成别的分布，列和这一步垮掉，\(A\) 可能不正定，半梯度 TD 可以发散（第 11 章）。</p>
+<h3 id="s-9-4-2"><span class="num">9.4.2</span> 投影 Bellman 方程与误差界 (9.14)</h3>
+<p>不动点还有一个几何刻画。定义 \(\mu\)-加权范数 \(\|\mathbf v\|_\mu^2=\sum_s\mu(s)v(s)^2\)（注意 \(\overline{\mathrm{VE}}(\mathbf w)=\|v_\pi-X\mathbf w\|_\mu^2\)），\(\Pi\) 为到特征子空间 \(\{X\mathbf w\}\) 的 \(\mu\)-范数投影，\(\mathcal T\) 为 Bellman 算子 \((\mathcal Tv)(s)=\bar r(s)+\gamma\sum_{s'}p(s'\mid s)v(s')\)。断言：\(\hat v_{\mathrm{TD}}=X\mathbf w_{\mathrm{TD}}\) 满足<strong>投影 Bellman 方程</strong> \(\hat v_{\mathrm{TD}}=\Pi\mathcal T\hat v_{\mathrm{TD}}\)。验算：\(\Pi\mathbf y=X\mathbf w\) 的刻画是残差与子空间正交，即 \(X^{\top}D(\mathbf y-X\mathbf w)=\mathbf0\)。取 \(\mathbf y=\mathcal TX\mathbf w_{\mathrm{TD}}=\bar{\mathbf r}+\gamma PX\mathbf w_{\mathrm{TD}}\)，条件变成 \(X^{\top}D\bar{\mathbf r}=X^{\top}D(I-\gamma P)X\mathbf w_{\mathrm{TD}}\)，即 \(\mathbf b=A\mathbf w_{\mathrm{TD}}\)，正是 (9.12)。直觉：TD 找的是「自举一步再投影回子空间后不变」的估计；MC 找的是「离真值最近」的投影 \(\Pi v_\pi\)。两者之差全来自 \(\mathcal T\) 里的自举。</p>
+<p>误差界由此推出。\(\Pi\) 是投影故非扩张：\(\|\Pi\mathbf u-\Pi\mathbf v\|_\mu\le\|\mathbf u-\mathbf v\|_\mu\)。\(\mathcal T\) 在 \(\mu\)-范数下是 \(\gamma\)-压缩：由 Jensen 不等式 \((\sum_{s'}p(s'\mid s)u(s'))^2\le\sum_{s'}p(s'\mid s)u(s')^2\)，再对 \(s\) 按 \(\mu\) 平均并用平稳性 \(\sum_s\mu(s)p(s'\mid s)=\mu(s')\)，得 \(\|P\mathbf u\|_\mu\le\|\mathbf u\|_\mu\)，故 \(\|\mathcal T\mathbf u-\mathcal T\mathbf v\|_\mu\le\gamma\|\mathbf u-\mathbf v\|_\mu\)。于是 \(\Pi\mathcal T\) 也是 \(\gamma\)-压缩，不动点存在唯一。最后用勾股分解（\(\hat v_{\mathrm{TD}}-\Pi v_\pi\) 在子空间内、\(\Pi v_\pi-v_\pi\) 与子空间正交）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\|\hat v_{\mathrm{TD}}-v_\pi\|_\mu^2
+&=\|\hat v_{\mathrm{TD}}-\Pi v_\pi\|_\mu^2
++\|\Pi v_\pi-v_\pi\|_\mu^2\\
+&=\|\Pi\mathcal T\hat v_{\mathrm{TD}}-\Pi v_\pi\|_\mu^2
++\min_{\mathbf w}\overline{\mathrm{VE}}(\mathbf w)\\
+&\le\gamma^2\|\hat v_{\mathrm{TD}}-v_\pi\|_\mu^2
++\min_{\mathbf w}\overline{\mathrm{VE}}(\mathbf w).
+\end{aligned}
+\]
+</div>
+<p>移项得 \(\overline{\mathrm{VE}}(\mathbf w_{\mathrm{TD}})\le\frac{1}{1-\gamma^2}\min_{\mathbf w}\overline{\mathrm{VE}}(\mathbf w)\)，书中陈述的是稍松但更好记的形式（持续性情形）：</p>
+<div class="math">
+\[
+\overline{\mathrm{VE}}(\mathbf w_{\mathrm{TD}})
+\le\frac{1}{1-\gamma}\min_{\mathbf w}\overline{\mathrm{VE}}(\mathbf w).
+\]
+<span class="eqtag">(9.14)</span></div>
+<p>即 TD 的渐近误差至多是最优（MC 渐近）误差的 \(1/(1-\gamma)\) 倍。\(\gamma\) 接近 1 时这个倍数很大，渐近性能可能损失很多；但 TD 方差小得多、学得快得多，实际谁赢取决于逼近质量与学习时长。类似的界对其他同策略自举方法（半梯度 DP、半梯度 Sarsa 等）也成立，它们收敛到同一个或类似的不动点；回合制情形有略有不同的版本。n 步版本界更紧，\(n\to\infty\) 时趋于 MC 的最优（§9.12）。</p>
+<p><strong>数值例：五状态随机游走解方程（脚本验算）。</strong>状态 \(1,\dots,5\)，每步等概率左右移，右端终止奖励 1、左端 0，\(\gamma=0.9\)，特征 \(\mathbf x(s)=(1,s/6)^{\top}\)（一条直线去拟合弯曲的真值）。解 Bellman 方程得 \(v_\pi\approx(0.0655,0.1456,0.2580,0.4277,0.6925)\)。起点恒为状态 3，按 (9.2) 折扣版与 (9.3) 算得 \(\mu\approx(0.0963,0.2140,0.3793,0.2140,0.0963)\)。脚本由 \(A=X^{\top}D(I-\gamma P)X\)、\(\mathbf b=X^{\top}D\bar{\mathbf r}\) 组装并解 (9.12)：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>量</th><th>脚本输出</th></tr></thead>
+<tbody>
+<tr><td>\(A\)</td><td>\(\begin{pmatrix}0.186683&amp;0.093341\\0.093341&amp;0.064447\end{pmatrix}\)，特征值 \(0.2371,0.0140\)（正定）</td></tr>
+<tr><td>\(\mathbf b\)</td><td>\((0.048157,\ 0.040131)^{\top}\)</td></tr>
+<tr><td>\(\mathbf w_{\mathrm{TD}}=A^{-1}\mathbf b\)</td><td>\((-0.193543,\ 0.903010)^{\top}\)，残差 \(|A\mathbf w-\mathbf b|=0\)</td></tr>
+<tr><td>VE 最优 \(\mathbf w_{\mathrm{MC}}\)</td><td>\((-0.159883,\ 0.906852)^{\top}\)</td></tr>
+<tr><td>\(\hat v_{\mathrm{TD}}\)</td><td>\((-0.0430,0.1075,0.2580,0.4085,0.5590)\)</td></tr>
+<tr><td>\(\hat v_{\mathrm{MC}}\)</td><td>\((-0.0087,0.1424,0.2935,0.4447,0.5958)\)</td></tr>
+<tr><td>VE 与根 VE</td><td>TD：\(0.003241\)（根 \(0.0569\)）；MC：\(0.001974\)（根 \(0.0444\)）</td></tr>
+<tr><td>比值 vs 界</td><td>\(0.003241/0.001974=1.6414\)，远小于 \(1/(1-\gamma)=10\)</td></tr>
+<tr><td>投影方程残差</td><td>\(\|\Pi\mathcal T\hat v_{\mathrm{TD}}-\hat v_{\mathrm{TD}}\|_\infty\approx5.6\times10^{-17}\)</td></tr>
+</tbody></table></div>
+<p>读表：TD 不动点与 VE 最优点确实不同，VE 大 \(64\%\)，但远离界 \(10\) 倍——界是最坏情形保证。\(\hat v_{\mathrm{TD}}\) 在中心状态与真值重合，是 \(\mu\) 在中心最重的结果。\(\alpha=0.1,0.5,1.0\) 时 \(\rho(I-\alpha A)=0.9986,0.9930,0.9860\)，最小特征值 \(0.0140\) 决定慢方向：\(A\) 病态时线性 TD 学得慢。本例为回合制，(9.14) 只作量级对照。</p>
+<p><strong>Example 9.2。</strong>1000 状态游走加状态聚合下，半梯度 TD(0) 渐近估计确实比梯度 MC 离真值远；n 步版本的学习曲线与表格情形相似（20 组×50 状态时），\(n\) 中等学得最快——渐近偏差与速度的权衡是同一笔账。</p>
+<h3 id="s-9-4-3"><span class="num">9.4.3</span> n 步半梯度 TD (9.15)(9.16)</h3>
+<p>把 n 步回报（旧章 (7.1)）里的后继价值换成估计、更新换成半梯度形式。关键方程（与旧章 (7.2) 对应，下标 \(t+n\) 表示更新在看到 \(n\) 步之后才执行）：</p>
+<div class="math">
+\[
+\mathbf w_{t+n}=\mathbf w_{t+n-1}
++\alpha\bigl[G_{t:t+n}-\hat v(S_t,\mathbf w_{t+n-1})\bigr]
+\nabla\hat v(S_t,\mathbf w_{t+n-1}),
+\quad0\le t&lt;T,
+\]
+<span class="eqtag">(9.15)</span></div>
+<p>其中 n 步回报推广为</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq R_{t+1}+\gamma R_{t+2}+\cdots
++\gamma^{n-1}R_{t+n}
++\gamma^n\hat v(S_{t+n},\mathbf w_{t+n-1}),\\
+0\le t\le T-n.
+\end{aligned}
+\]
+<span class="eqtag">(9.16)</span></div>
+<p>\(n=1\) 是半梯度 TD(0)，\(n\to\infty\)（或 \(n\) 覆盖到回合结束）是梯度 MC。算法框的存储技巧是环形缓冲：\(S_t,R_t\) 按下标模 \(n+1\) 存取，只需 \(O(n)\) 内存。习题 9.1 顺手答：表格方法是线性逼近的特例，特征取独热向量 \(\mathbf x(s)=\mathbf e_s\)（\(d=|\mathcal S|\)），则 \(\mathbf w^{\top}\mathbf e_s=w_s\) 就是表项，(9.7) 退化为表格更新。这一观察让「表格 vs 逼近」变成同一框架里 \(d\) 大小的连续谱。</p>
+<div class="warn"><span class="tag">坑</span><p>三条。其一，\(\mathbf w_{\mathrm{TD}}\) 不是 VE 最优点，拿它和 MC 比渐近 VE 必然输；TD 的卖点是速度与在线。其二，(9.14) 是 VE（平方）的倍数，根 VE 的倍数是 \(1/\sqrt{1-\gamma}\)，别把两个倍数混用。其三，正定性证明依赖同策略分布；数据分布一旦偏离 \(\mu\)（离策略、经验回放比例失衡、interest 设得过激），保证失效，可能发散——这是第 11 章「致命三要素」的伏笔。</p></div>
+<hr>
+<h2 id="s-9-5"><span class="num">9.5</span> 线性方法的特征构造：泛化方向由特征决定</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5">原文 §9.5</a></p>
+<p>线性方法的收敛保证与计算效率都好，但成败取决于特征怎么选——这是把先验知识注入系统的主要入口。先看清线性形式的根本限制：<strong>特征之间没有交互</strong>。倒立摆中角速度大是好是坏取决于角度大小：角度大时角速度大意味着马上要倒，角度小时意味着正在扶正。若特征只分别编码角度与角速度，\(\hat v=w_1x_{\text{角度}}+w_2x_{\text{角速度}}\) 无论权重怎么取都表达不了这种条件关系。解法是构造<strong>组合特征</strong>：让某些特征同时依赖多个状态维度。本节五种构造（多项式、Fourier、粗编码、瓦片编码、径向基）都是在回答同一组问题：特征数 \(d\) 随维度 \(k\) 怎么涨、每个状态激活几个特征、一次更新泛化到多远、计算多贵。先把贯穿全节的泛化账算清：线性更新 \(\Delta\mathbf w=\alpha\delta\,\mathbf x(s)\) 引起另一状态 \(s'\) 的估计变化</p>
+<div class="math">
+\[
+\Delta\hat v(s')=\mathbf x(s')^{\top}\Delta\mathbf w
+=\alpha\delta\,\mathbf x(s')^{\top}\mathbf x(s).
+\]
+</div>
+<p>即<strong>泛化强度 = 特征内积</strong>。\(s'=s\) 时是 \(\alpha\delta\|\mathbf x(s)\|^2\)（自学习率），\(s'\) 与 \(s\) 特征正交时完全不泛化。§9.10 的核函数就是这个内积的推广。下面每种构造都可以用这把尺子量。</p>
+<h3 id="s-9-5-1"><span class="num">9.5.1</span> 多项式基 (9.17)</h3>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5-1">原文 §9.5.1</a></p>
+<p>状态是 \(k\) 个数 \(s_1,\dots,s_k\) 时（位置、速度、车辆数、赌资等），最朴素的特征是状态本身 \(\mathbf x(s)=(s_1,\dots,s_k)^{\top}\)，但它没有交互、且 \(s=\mathbf0\) 时估计被迫为 0。加上常数 1 与乘积项即可修复：二维时 \((1,s_1,s_2,s_1s_2)^{\top}\) 能表示仿射函数加一个交互项；\((1,s_1,s_2,s_1s_2,s_1^2,s_2^2,s_1s_2^2,s_1^2s_2,s_1^2s_2^2)^{\top}\) 能表示任意二次函数——注意对状态是二次的，对权重仍是线性的。一般地，\(n\) 阶多项式基的每个特征是</p>
+<div class="math">
+\[
+x_i(s)=\prod_{j=1}^{k}s_j^{c_{i,j}},
+\qquad c_{i,j}\in\{0,1,\dots,n\}.
+\]
+<span class="eqtag">(9.17)</span></div>
+<p>特征数是 \((n+1)^k\)（习题 9.2：每个维度独立选指数 \(0\) 到 \(n\) 共 \(n+1\) 种，\(k\) 个维度乘起来）。脚本算这笔账：\(k=2\) 时 \(n=1,2,5\) 给 \(4,9,36\) 个特征，还很便宜；\(k=5,n=3\) 已是 \(1024\)，\(n=5\) 是 \(7776\)；\(k=10,n=2\) 是 \(59049\)，\(n=3\) 是 \(1048576\)——<strong>随维度指数增长</strong>，高维时必须按先验挑子集。习题 9.3 的九维向量正是 \(k=2,n=2\) 的全部 \(3^2=9\) 个特征。</p>
+<p>多项式基在强化学习里通常不好，书中不推荐在线使用：特征全局、尺度悬殊（高次幂爆炸或消失），\(\|\mathbf x(s)\|^2\) 随 \(s\) 剧变，单个 \(\alpha\) 无法兼顾、\(A\) 病态。1000 状态游走上其学习曲线始终差于 Fourier 基（图 9.5）。</p>
+<h3 id="s-9-5-2"><span class="num">9.5.2</span> Fourier 基 (9.18)</h3>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5-2">原文 §9.5.2</a></p>
+<p><strong>基础知识。</strong>周期函数可展开为整数倍基频的正弦、余弦之和（Fourier 级数）；偶函数只需余弦项。有界区间上的非周期函数，把区间看作半个周期、作偶延拓，即可用纯余弦基逼近。</p>
+<p>取周期 \(\tau=2\)、区间 \([0,1]\) 为半周期，一维 \(n\) 阶 Fourier 余弦基是 \(n+1\) 个特征 \(x_i(s)=\cos(i\pi s)\)，\(i=0,\dots,n\)（\(x_0\) 为常数）。多维推广：状态 \(\mathbf s=(s_1,\dots,s_k)^{\top}\)，各 \(s_j\in[0,1]\)（实际问题先缩放），第 \(i\) 个特征</p>
+<div class="math">
+\[
+x_i(\mathbf s)=\cos\bigl(\pi\,\mathbf s^{\top}\mathbf c^i\bigr),
+\qquad
+\mathbf c^i=(c_1^i,\dots,c_k^i)^{\top},\ c_j^i\in\{0,\dots,n\}.
+\]
+<span class="eqtag">(9.18)</span></div>
+<p>整数向量 \(\mathbf c^i\) 给每个维度指定频率：\(c_j^i=0\) 表示特征沿第 \(j\) 维恒定，多个分量非零表示维度间交互，频率之比决定交互方向。特征数同为 \((n+1)^k\)，与多项式基同账：\(k\le5\) 时可全用（选 \(n\) 控制总数），更高维要按先验选 \(\mathbf c^i\) 子集——Fourier 基的方便之处是选特征就是选频率向量，想限制交互阶数或滤掉高频噪声都一目了然。</p>
+<p>高频特征变化快、梯度大，应配小步长：逐特征 \(\alpha_i=\alpha/\sqrt{(c_1^i)^2+\cdots+(c_k^i)^2}\)（常数特征取 \(\alpha\)）。脚本例 \(\alpha=0.1,\mathbf c=(3,4)\) 给 \(\alpha_i=0.02\)。Fourier 特征全局非零，擅长全局结构、难表局部细节，不连续处振铃；但它在多个任务上胜过许多其他基。</p>
+<h3 id="s-9-5-3"><span class="num">9.5.3</span> 粗编码：重叠感受野</h3>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5-3">原文 §9.5.3</a></p>
+<p>换一个思路：特征对应状态空间中的区域（感受野），状态落在区域内特征为 1、否则为 0（二值特征）。区域彼此重叠时，一个状态同时激活多个特征，其位置被「粗略地」编码——<strong>粗编码</strong>（coarse coding）。由泛化账 \(\Delta\hat v(s')=\alpha\delta\,\mathbf x(s')^{\top}\mathbf x(s)\)，二值特征时内积就是<strong>共同激活的特征数</strong>：在 \(s\) 处训练，\(s'\) 的估计按两者共享区域数成比例改变。感受野小则泛化距离短，大则泛化远，拉长则沿长轴泛化更远（图 9.7 三种形状）。</p>
+<p>反直觉结论：感受野大小主要影响<strong>早期泛化</strong>，对<strong>最终精度</strong>影响小，后者由特征总数决定。Example 9.3 学一维方波：约 50 个区间特征、密度相同、宽度三档、\(\alpha=0.2/n\)。宽特征早期泛化宽、窄特征函数毛糙，充分训练后三者差别很小——分辨力来自大感受野交叠图案的组合，不来自单个特征。</p>
+<h3 id="s-9-5-4"><span class="num">9.5.4</span> 瓦片编码：粗编码的工程化</h3>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5-4">原文 §9.5.4</a></p>
+<p><strong>瓦片编码</strong>（tile coding）把感受野组织成若干个<strong>划分</strong>（tiling）：每个划分把状态空间切成互不重叠的瓦片，多个划分彼此错开瓦片宽度的分数倍。单划分就是状态聚合（同瓦片内完全泛化、跨瓦片零泛化）；多划分错开后，每个状态在每个划分里恰落入一个瓦片，于是<strong>激活特征数恒等于划分数 \(n\)</strong>，与状态无关。图 9.9 的例子：4 个划分、每划分 \(4\times4\) 个瓦片，特征总数 \(4\times4\times4=64\)，任一状态激活恰好 4 个（脚本验算）。</p>
+<p>激活数恒定带来步长的直观标定。由泛化账，自变化 \(\Delta\hat v(s)=\alpha\delta\|\mathbf x(s)\|^2=\alpha\delta n\)。取 \(\alpha=1/n\)（图例中 \(0.25\)）则一步把估计精确挪到目标（一次学会）；取 \(\alpha=1/(10n)\)（图例 \(0.025\)）则每步挪十分之一。脚本算邻居泛化：\(\alpha=1/40\)、\(\delta=2\) 时，共享 \(4,3,2,1,0\) 个瓦片的状态分别改变 \(0.200,0.150,0.100,0.050,0\)——泛化强度随共享数线性衰减，一目了然。1000 状态随机游走（图 9.10）：瓦片宽 200 状态、50 个划分错开 4 状态，基本单位 \(200/50=4\) 状态（移动 4 个状态恰换一个瓦片），\(\alpha\) 从单划分的 \(0.0001\) 改为 \(0.0001/50=2\times10^{-6}\) 以保持初始学习率相同，多划分曲线明显优于状态聚合。</p>
+<p>计算上二值稀疏使 \(\hat v\) 只需把 \(n\) 个激活权重相加、更新只改 \(n\) 个权重，每步 \(O(n)\) 而非 \(O(d)\)。</p>
+<p><strong>错开方式影响泛化形状。</strong>均匀错开（位移 \((1,1)\)，单位为瓦片宽 \(/n\)）有对角伪影；非对称错开（如 \((1,3)\)）图案更圆、更均匀。推荐 \(k\) 维用前 \(k\) 个奇数 \((1,3,\dots,2k-1)\) 作位移、划分数取不小于 \(4k\) 的 2 的幂（三维前四个划分总偏移 \((0,0,0),(1,3,5),(2,6,10),(3,9,15)\)）。条纹划分促进沿未切维度泛化，但纯条纹学不了特定坐标组合的独特价值，须混入合取矩形瓦片；习题 9.4 即用沿重要维度切细、沿其他维度拉长的瓦片。<strong>哈希</strong>把庞大划分伪随机折叠到小集合，内存不必随维度指数增长，性能损失通常很小。</p>
+<h3 id="s-9-5-5"><span class="num">9.5.5</span> 径向基函数</h3>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-5-5">原文 §9.5.5</a></p>
+<p><strong>径向基函数</strong>（RBF）是粗编码的连续版：特征取值在 \([0,1]\)，由状态 \(\mathbf s\) 到中心 \(\mathbf c_i\) 的距离决定，高斯型为</p>
+<div class="math">
+\[
+x_i(\mathbf s)=\exp\left(
+-\frac{\|\mathbf s-\mathbf c_i\|^2}{2\sigma_i^2}\right),
+\]
+</div>
+<p>其中 \(\sigma_i\) 是宽度。脚本算衰减：距离为 \(0,\sigma_i,2\sigma_i,3\sigma_i\) 时特征值 \(1,\ 0.6065,\ 0.1353,\ 0.0111\)。优点是估计函数光滑可微；但实践中这点通常不重要，而代价实在：每个特征都要算距离与指数（稠密、非二值），维度超过 2 后边缘激活难以控制、性能常不如瓦片编码。RBF 网络就是以 RBF 为特征的线性逼近器，学习仍由 (9.7)(9.8) 定义；若连中心与宽度也一起学，就进入非线性逼近，拟合更准但计算与调参都更重。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>构造</th><th>特征数 \(d\)</th><th>激活数</th><th>泛化形态</th><th>主要短板</th></tr></thead>
+<tbody>
+<tr><td>多项式 (9.17)</td><td>\((n+1)^k\)</td><td>全部</td><td>全局</td><td>在线差，\(A\) 病态</td></tr>
+<tr><td>Fourier (9.18)</td><td>\((n+1)^k\)</td><td>全部</td><td>全局分频</td><td>振铃，局部难</td></tr>
+<tr><td>粗编码</td><td>感受野数</td><td>重叠数</td><td>局部衰减</td><td>激活数可变</td></tr>
+<tr><td>瓦片编码</td><td>划分×瓦片</td><td>恒为 \(n\)</td><td>局部线性衰减</td><td>分片常数</td></tr>
+<tr><td>RBF</td><td>中心数</td><td>全部</td><td>局部光滑</td><td>贵，高维难控</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>特征数 \((n+1)^k\) 对多项式与 Fourier 是同一笔指数账，别以为换基就绕开了维度灾难——绕开靠的是选子集、条纹/哈希等结构先验。另一个坑：瓦片编码的 \(\alpha\) 必须随划分数缩放，\(\alpha=1/n\) 是一次学会的上限，照搬表格情形的 \(\alpha\)（如 \(0.1\)）在 \(n=50\) 时自变化是 \(\alpha n\delta=5\delta\)，直接发散。还有，状态聚合是瓦片编码单划分的特例，拿它当「粗编码」会丢掉重叠泛化的全部好处（图 9.10）。</p></div>
+<hr>
+<h2 id="s-9-6"><span class="num">9.6</span> 手工选步长：先定「想用多少个样本学会」</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-6">原文 §9.6</a></p>
+<p>递减步长（满足 (2.7)）保证收敛但太慢，\(\alpha_t=1/t\) 只适合表格 MC。实践多用手工常数 \(\alpha\)：表格情形 \(\alpha=1\) 一步消除样本误差，\(\alpha=1/10\) 约 10 次经验接近目标均值，想用约 \(\tau\) 次经验学会取 \(\alpha=1/\tau\)（脚本：\(\tau=10\to0.1\)、\(\tau=100\to0.01\)）。</p>
+<p>函数逼近下「同一状态的经验次数」概念模糊（每个状态与别的相似程度各异），但线性情形有对应规则。由泛化账，自变化是 \(\alpha\delta\|\mathbf x\|^2\)：想让特征向量大致相同的样本约 \(\tau\) 个后学到渐近值，即每步挪 \(1/\tau\)，需 \(\alpha\,\mathbb E[\mathbf x^{\top}\mathbf x]=1/\tau\)，解得经验法则</p>
+<div class="math">
+\[
+\alpha=\Bigl[\tau\,\mathbb E\bigl[\mathbf x^{\top}\mathbf x\bigr]\Bigr]^{-1}.
+\]
+<span class="eqtag">(9.19)</span></div>
+<p>其中 \(\mathbf x\) 是按训练分布抽取的随机特征向量。特征长度越恒定（\(\mathbf x^{\top}\mathbf x\) 近常数）规则越准——瓦片编码激活数恒为 \(n\)、\(\mathbf x^{\top}\mathbf x=n\)，是理想情形：\(\alpha=1/(\tau n)\)，与 §9.5.4 的 \(\alpha=1/(10n)\)（\(\tau=10\)）一致。习题 9.5 验算：七维状态，单维条纹 \(7\times8=56\) 个划分，加两两合取 \(\binom72\times2=42\) 个划分，共 \(98\) 个划分即激活 98 个特征；想 \(\tau=10\) 个样本学会，\(\alpha=1/(10\times98)\approx0.00102\)（脚本输出 \(0.0010204\)）。习题 9.6：\(\tau=1\) 且 \(\mathbf x(S_t)^{\top}\mathbf x(S_t)=\mathbb E[\mathbf x^{\top}\mathbf x]\) 时 \(\alpha\|\mathbf x\|^2=1\)，自变化恰为 \(\delta\)，一步误差清零。递推最小二乘类方法能自动给出最优的矩阵步长，但要 \(O(d^2)\) 个参数（§9.8 的 LSTD），大问题上被排除，这正是手工标定 \(\alpha\) 仍是常态的原因。</p>
+<div class="warn"><span class="tag">坑</span><p>(9.19) 里的 \(\tau\) 是「特征向量大致相同的样本数」，不是总步数；状态空间越大、特征越局部，相同特征向量重现越慢，实际学会所需的总步数远多于 \(\tau\)。另外常数 \(\alpha\) 不收敛到点而是在不动点附近持续波动，波动幅度随 \(\alpha\) 增大——「学得快」与「稳态误差小」是同一旋钮的两端。</p></div>
+<hr>
+<h2 id="s-9-7"><span class="num">9.7</span> 非线性逼近：人工神经网络</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-7">原文 §9.7</a></p>
+<p>本节无编号公式。人工神经网络（ANN）由互连单元组成，无环者为前馈网络；单元算加权和再过激活函数（logistic \(1/(1+e^{-x})\) 或整流 \(\max(0,x)\)）。输出由全部权重 \(\mathbf w\) 参数化，梯度 \(\nabla\hat v(s,\mathbf w)\) 由<strong>反向传播</strong>算：前向算激活、反向用链式法则传偏导，即把 (9.6) 的各偏导用动态规划一次算完。</p>
+<p>三个数学事实：<strong>非线性不可缺</strong>（各层线性则复合仍线性，多层等价于无隐藏层）；<strong>万能逼近</strong>（单隐藏层足够多 sigmoid 单元可任意精度逼近紧集上的连续函数，但只保证权重存在，不保证梯度下降找得到）；<strong>层级组合</strong>（深层逐层复合抽象，训练隐藏层等于自动构造特征）。代价：权重多则过拟合；反向偏导逐层连乘，模长系统性偏离 1 时梯度消失或爆炸。对策包括交叉验证、正则化、权重共享、dropout、逐层预训练、批归一化、残差连接与卷积网络（局部感受野加权重共享，如 \(5\times5\) 感受野每特征图仅 25 个权重）。</p>
+<p>习题 9.7 是 (9.7) 的最小非线性实例：\(\hat v=1/(1+e^{-\mathbf w^{\top}\mathbf x})\) 时 \(\nabla\hat v=\hat v(1-\hat v)\mathbf x\)，更新为 \(\mathbf w\leftarrow\mathbf w+\alpha[U_t-\hat v]\hat v(1-\hat v)\mathbf x\)。因子 \(\hat v(1-\hat v)\le1/4\) 使估计越极端学得越慢，这正是习题 9.8 改用交叉熵的动机（形式反而更简单）。</p>
+<div class="warn"><span class="tag">坑</span><p>非线性逼近没有 §9.4 的不动点与误差界：半梯度 TD + 神经网络在同策略预测下通常能用，但收敛保证远弱于线性情形，VE 目标多峰、只能指望局部最优。把万能逼近读成「网络够大就一定学得好」是误读，它对优化与样本量什么都没说。</p></div>
+<hr>
+<h2 id="s-9-8"><span class="num">9.8</span> 最小二乘 TD（LSTD）：直接解不动点方程</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-8">原文 §9.8</a></p>
+<p><strong>基础知识。</strong>最小二乘指解线性方程组 \(A\mathbf w=\mathbf b\) 时用矩阵求逆或等价分解直接求解，而非迭代逼近。Sherman–Morrison 公式给出秩一更新后逆矩阵的 \(O(d^2)\) 更新式。</p>
+<p>§9.4 已知线性 TD(0) 渐近收敛到 \(\mathbf w_{\mathrm{TD}}=A^{-1}\mathbf b\)，其中 \(A,\mathbf b\) 由 (9.11) 定义。迭代地逼近它浪费数据：不如直接估计 \(A,\mathbf b\) 再解方程。这就是<strong>最小二乘 TD</strong>（LSTD）。用前 \(t\) 步样本的自然估计（\(\varepsilon&gt;0\) 小量保证可逆）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\hat A_t&\doteq\sum_{k=0}^{t-1}
+\mathbf x_k(\mathbf x_k-\gamma\mathbf x_{k+1})^{\top}+\varepsilon I,\\
+\hat{\mathbf b}_t&\doteq\sum_{k=0}^{t-1}R_{k+1}\mathbf x_k,
+\end{aligned}
+\]
+<span class="eqtag">(9.20)</span></div>
+<p>严格说 \(\hat A_t,\hat{\mathbf b}_t\) 估计的是 \(tA,t\mathbf b\)（少除以 \(t\)），但比值中 \(t\) 约掉。LSTD 的权重估计是</p>
+<div class="math">
+\[
+\mathbf w_t\doteq\hat A_t^{-1}\hat{\mathbf b}_t.
+\]
+<span class="eqtag">(9.21)</span></div>
+<p>这是线性 TD(0) 数据效率最高的形式。脚本在 §9.4 例子上用精确 \(A,\mathbf b\) 解 (9.21) 得 \((-0.193543,0.903010)^{\top}\)，与 \(\mathbf w_{\mathrm{TD}}\) 一致——LSTD 与半梯度 TD 只差到达方式，不差终点。</p>
+<p><strong>计算账。</strong>半梯度 TD 每步 \(O(d)\) 时间与内存。LSTD 的 \(\hat A_t\) 是矩阵：增量更新是外积，\(O(d^2)\) 时间、\(O(d^2)\) 内存；(9.21) 若每步从头求逆是 \(O(d^3)\)。但 \(\hat A_t\) 是外积之和，逆矩阵可用 Sherman–Morrison 公式增量维护：</p>
+<div class="math">
+\[
+\begin{aligned}
+\hat A_t^{-1}
+&=\Bigl(\hat A_{t-1}
++\mathbf x_{t-1}(\mathbf x_{t-1}-\gamma\mathbf x_t)^{\top}\Bigr)^{-1}\\
+&=\hat A_{t-1}^{-1}
+-\frac{\hat A_{t-1}^{-1}\mathbf x_{t-1}
+(\mathbf x_{t-1}-\gamma\mathbf x_t)^{\top}\hat A_{t-1}^{-1}}
+{1+(\mathbf x_{t-1}-\gamma\mathbf x_t)^{\top}
+\hat A_{t-1}^{-1}\mathbf x_{t-1}},
+\end{aligned}
+\]
+<span class="eqtag">(9.22)</span></div>
+<p>初值 \(\hat A_0^{-1}=\varepsilon^{-1}I\)。公式只含矩阵—向量与向量—向量乘法，故每步 \(O(d^2)\)。脚本用固定种子随机矩阵验算 (9.22) 与直接求逆的最大差约 \(8.3\times10^{-17}\)（机器精度）。量级对照：\(d=100\) 时半梯度每步约 \(100\)、LSTD 约 \(10000\)；\(d=1000\) 时是 \(1000\) 对 \(10^6\)。数据效率值不值这 \(d\) 倍计算，取决于 \(d\) 多大、学得快多重要、系统其他部分多贵。</p>
+<div class="warn"><span class="tag">坑</span><p>「LSTD 不需要步长」被高估了：它需要 \(\varepsilon\)，太小则逆矩阵序列剧烈波动，太大则学习变慢——\(\varepsilon\) 本质上扮演步长的角色。更根本的是 LSTD <strong>从不遗忘</strong>：所有历史样本等权进入 \(\hat A_t,\hat{\mathbf b}_t\)。预测固定策略时这是优点；控制中策略在变（GPI），旧数据对应旧策略，必须外加遗忘机制，优势随之打折。</p></div>
+<hr>
+<h2 id="s-9-9"><span class="num">9.9</span> 基于记忆的逼近：不拟合，存样本</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-9">原文 §9.9</a></p>
+<p>前面全是<strong>参数化</strong>方法。基于记忆的方法存样本 \(s\mapsto g\)、不调参数，查询时才检索相关样本现算、算完即弃（懒学习）。它是非参数的：形式由样本与组合规则决定，样本越多越准。</p>
+<p>局部学习按距离取最相关样本：最近邻直接返回最近样本的目标；加权平均按距离递减加权；局部加权回归在近邻上拟合参数曲面（最小化距离加权的 (9.1) 型误差）、求值后丢弃。它契合强化学习：轨迹只访问状态空间一小部分，不必为永不到达的区域建模；新经验对邻域的影响立竿见影。存 \(n\) 个样本内存 \(O(nk)\)，无对维度 \(k\) 的指数。代价在查询端：近邻搜索需 k-d 树等加速，局部回归每次查询现算，还需遗忘机制控内存。</p>
+<hr>
+<h2 id="s-9-10"><span class="num">9.10</span> 基于核的逼近：泛化强度写成函数</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-10">原文 §9.10</a></p>
+<p>加权平均与局部加权回归都要给样本 \(s'\mapsto g\) 按与查询状态 \(s\) 的距离赋权。赋权函数叫<strong>核函数</strong>（kernel）：一元版 \(k:\mathbb R\to\mathbb R\) 作用于距离，一般版 \(k:\mathcal S\times\mathcal S\to\mathbb R\)，\(k(s,s')\) 表示「关于 \(s'\) 的知识对回答 \(s\) 的查询有多相关」，即从 \(s'\) 到 \(s\) 的泛化强度。瓦片编码图 9.11 的泛化图案就是两种核的形状，只是它不显式写出核。核回归把存下样本集 \(\mathcal D\) 的目标作核加权平均：</p>
+<div class="math">
+\[
+\hat v(s,\mathcal D)=\sum_{s'\in\mathcal D}k(s,s')\,g(s').
+\]
+<span class="eqtag">(9.23)</span></div>
+<p>脚本小例：两样本目标 \(0\) 与 \(10\)、归一化核权重 \(0.75\) 与 \(0.25\)，估计 \(0.75\times0+0.25\times10=2.5\)。注意 (9.23) 没有显式分母，归一化被吸收进 \(k\) 的定义；若手里的 \(k\) 是未归一的相似度（如原始高斯值），实践中必须除以 \(\sum_{s'}k(s,s')\)，否则估计尺度随样本密度漂移——这是实现核回归最常见的坑。加权平均是 (9.23) 在核只在近邻非零时的特例，求和不必遍历全部 \(\mathcal D\)。</p>
+<p>与 §9.5.5 对照：RBF 特征中心预先固定、权重靠梯度学（参数化）；RBF 核回归中心在存下样本上、无参数（非参数）。更深地，任何线性参数回归都可改写成核回归，核取特征内积</p>
+<div class="math">
+\[
+k(s,s')=\mathbf x(s)^{\top}\mathbf x(s').
+\]
+<span class="eqtag">(9.24)</span></div>
+<p>这正是 §9.5 开头算的泛化账：一次更新对 \(s'\) 的影响正比于 \(\mathbf x(s')^{\top}\mathbf x(s)\)。脚本例：瓦片编码两状态各激活 4 个瓦片、共享 2 个，核值 \(k=2\)。反过来，不必先构造特征，可以直接构造核；若核能写成 (9.24) 且有紧凑的闭式（不必在 \(d\) 维特征空间里算），就能在等效的高维特征空间中工作而只付样本集规模的计算——这就是<strong>核技巧</strong>。并非所有核都能写成内积形式；能写的才享有这套等价性。</p>
+<hr>
+<h2 id="s-9-11"><span class="num">9.11</span> 深入同策略学习：interest 与 emphasis</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-11">原文 §9.11</a></p>
+<p>至此所有状态一视同仁、按同策略分布更新。但资源有限，有些状态更值得估准（折扣下早期状态、动作价值中的好动作）。引入非负的 <strong>interest</strong> \(I_t\)（多关心时刻 \(t\) 的状态，VE 的 \(\mu\) 随之按 interest 加权）与 <strong>emphasis</strong> \(M_t\)（乘在更新上的系数）。一般 n 步规则（替代 (9.15)）：</p>
+<div class="math">
+\[
+\mathbf w_{t+n}=\mathbf w_{t+n-1}
++\alpha M_t\bigl[G_{t:t+n}-\hat v(S_t,\mathbf w_{t+n-1})\bigr]
+\nabla\hat v(S_t,\mathbf w_{t+n-1}),
+\quad0\le t&lt;T,
+\]
+<span class="eqtag">(9.25)</span></div>
+<p>\(G_{t:t+n}\) 仍由 (9.16) 给出，emphasis 由 interest 递推：</p>
+<div class="math">
+\[
+M_t=I_t+\gamma^nM_{t-n},
+\qquad0\le t&lt;T,\qquad M_t=0\ (t&lt;0).
+\]
+<span class="eqtag">(9.26)</span></div>
+<p>读 (9.26)：时刻 \(t\) 的状态被自举进 \(t-n\) 时刻状态的 n 步目标，所以它继承那一步的 emphasis（折扣 \(\gamma^n\)），再加上自己的 interest。MC 是特例：\(n=T-t\)、\(M_t=I_t\)。一个常用设定是折扣回合制取 \(I_t=\gamma^t\)，脚本算 \(\gamma=0.9\) 时 \(t=0,\dots,4\) 的 interest 为 \(1,0.9,0.81,0.729,0.6561\)——越晚的状态权重越小，与它对起点价值的贡献匹配。</p>
+<p><strong>数值例 Example 9.4（脚本验算）。</strong>四状态链，每步右移奖励 \(+1\) 直至终止，真值依次 \(4,3,2,1\)。参数化 \(\mathbf w=(w_1,w_2)\)：前两状态估计同为 \(w_1\)、后两状态同为 \(w_2\)。只关心最左状态：\(I=(1,0,0,0)\)。不用 interest/emphasis 时，梯度 MC 收敛到 \(w_1=(4+3)/2=3.5\)、\(w_2=(2+1)/2=1.5\)，最关心的状态估成 \(3.5\) 而非 \(4\)——资源被浪费在不关心的状态上。用 interest/emphasis 的 MC：\(w_1\) 精确收敛到 \(4\)，\(w_2\) 从不更新。用两步半梯度 TD + emphasis：脚本由 (9.26)（\(n=2,\gamma=1\)）算 \(M=(1,0,1,0)\)，即只更新状态 1 与状态 3（状态 3 是状态 1 两步自举的落点，继承了 emphasis），收敛到 \(\mathbf w=(4,2)\)：状态 1 目标 \(1+1+w_2=4\)、状态 3 目标 \(1+1+0=2\)，自洽且精确。不用 emphasis 的两步 TD 仍收敛到 \((3.5,1.5)\)。这个例子把机制显示得很干净：interest 决定 VE 里谁重要，emphasis 把这份重要性沿自举链往回传。</p>
+<div class="warn"><span class="tag">坑</span><p>只改 interest（即只改 \(\mu\) 的定义）而不配 emphasis，更新分布与 VE 的 \(\mu\) 不一致，§9.4 的正定性证明失效；(9.26) 正是为保持两者一致而设计的。另一个坑是把 \(M_t\) 当普通步长调度随意设：它由 \(I_t\) 与 \(n,\gamma\) 递推决定，自由度只在 interest 的设定。</p></div>
+<hr>
+<h2 id="s-9-12"><span class="num">9.12</span> 小结、常见坑与编号速查</h2>
+<p><a class="src" href="../rlbook/ch09-on-policy-prediction-with-approximation.html#s-9-12">原文 §9.12</a></p>
+<p>全章逻辑链：更新即训练样本 \(s\mapsto u\)（§9.1）→ 逼近必须先定目标 VE 与同策略分布 \(\mu\)（§9.2，(9.1)–(9.3)）→ SGD 优化 VE，目标无偏时有保证、自举时只剩半梯度（§9.3，(9.4)–(9.7)）→ 线性情形半梯度 TD 收敛到不动点 \(A^{-1}\mathbf b\)，即投影 Bellman 方程的解，VE 至多放大 \(1/(1-\gamma)\) 倍（§9.4，(9.8)–(9.16)）→ 特征构造决定泛化（§9.5，(9.17)(9.18)）→ 步长按「想用多少样本学会」标定（§9.6，(9.19)）→ 非线性网络自动学特征但保证变弱（§9.7）→ LSTD 直接解不动点、数据最省计算最贵（§9.8，(9.20)–(9.22)）→ 记忆与核方法换一条非参数路线（§9.9–9.10，(9.23)(9.24)）→ interest/emphasis 把资源投向关心的状态（§9.11，(9.25)(9.26)）。n 步半梯度 TD 统一了两端：\(n=1\) 是 TD(0)、\(n\to\infty\) 是梯度 MC，误差界随 \(n\) 增大而变紧、趋于 MC 的最优，但 \(n\) 太大学得慢，实践中适度自举通常更好。下一章把这套搬到控制（动作价值 + 策略改进），再下一章拿掉同策略假设——届时 §9.4 的保证会大面积失效。</p>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：把半梯度说成在最小化 TD 误差平方（方向可反，§9.3 数值例）；以为 TD 不动点是 VE 最优点；把 (9.14) 的 VE 倍数与根 VE 倍数混用；忘了 \(\mu\) 必须与训练分布一致；多项式/Fourier 特征数 \((n+1)^k\) 指数爆炸却全量使用；瓦片编码步长不随划分数缩放；状态聚合冒充粗编码；核回归 (9.23) 漏归一化；以为 LSTD 无步长、无遗忘问题；只设 interest 不配 emphasis；把万能逼近当学习保证；VE 最优误读为策略最优。</p></div>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(9.1)</td><td>VE：\(\mu\) 加权均方价值误差</td><td>逼近的目标；\(\mu\) 须与训练分布一致</td></tr>
+<tr><td>(9.2)</td><td>回合制 \(\eta(s)\) 递推</td><td>起点分布 \(h\)；折扣时第二项乘 \(\gamma\)</td></tr>
+<tr><td>(9.3)</td><td>\(\mu(s)=\eta(s)/\sum\eta\)</td><td>同策略分布</td></tr>
+<tr><td>(9.4)(9.5)</td><td>真值样本的 SGD 更新</td><td>目标与 \(\mathbf w\) 无关才成立</td></tr>
+<tr><td>(9.6)</td><td>梯度 \(\nabla f(\mathbf w)\) 定义</td><td>列向量</td></tr>
+<tr><td>(9.7)</td><td>一般 SGD：目标 \(U_t\)</td><td>\(U_t\) 无偏才有局部最优保证</td></tr>
+<tr><td>(9.8)</td><td>线性 \(\hat v=\mathbf w^{\top}\mathbf x(s)\)</td><td>\(\nabla\hat v=\mathbf x(s)\)</td></tr>
+<tr><td>(9.9)</td><td>线性半梯度 TD(0)</td><td>对 \(\mathbf w_t\) 仿射</td></tr>
+<tr><td>(9.10)</td><td>期望更新 \(\mathbf w+\alpha(\mathbf b-A\mathbf w)\)</td><td>稳态 \(S_t\sim\mu\)</td></tr>
+<tr><td>(9.11)</td><td>\(\mathbf b,A\) 定义</td><td>\(A=X^{\top}D(I-\gamma P)X\)</td></tr>
+<tr><td>(9.12)</td><td>TD 不动点 \(\mathbf w_{\mathrm{TD}}=A^{-1}\mathbf b\)</td><td>同策略时 \(A\) 正定</td></tr>
+<tr><td>(9.13)</td><td>线性动力学 \((I-\alpha A)\mathbf w+\alpha\mathbf b\)</td><td>稳定性只看 \(A\)</td></tr>
+<tr><td>(9.14)</td><td>VE 界 \(1/(1-\gamma)\) 倍</td><td>持续性；平方误差的倍数</td></tr>
+<tr><td>(9.15)(9.16)</td><td>n 步半梯度 TD 与 n 步回报</td><td>\(n=1\) 为 TD(0)，\(n\to\infty\) 为 MC</td></tr>
+<tr><td>(9.17)</td><td>多项式特征 \(\prod s_j^{c_{i,j}}\)</td><td>\((n+1)^k\) 个；在线学习不推荐</td></tr>
+<tr><td>(9.18)</td><td>Fourier 特征 \(\cos(\pi\mathbf s^{\top}\mathbf c^i)\)</td><td>\((n+1)^k\) 个；步长按频率缩放</td></tr>
+<tr><td>(9.19)</td><td>步长 \(\alpha=[\tau\mathbb E\mathbf x^{\top}\mathbf x]^{-1}\)</td><td>\(\tau\) 为想用的样本数</td></tr>
+<tr><td>(9.20)</td><td>LSTD 的 \(\hat A_t,\hat{\mathbf b}_t\)</td><td>估计 \(tA,t\mathbf b\)；\(\varepsilon I\) 保可逆</td></tr>
+<tr><td>(9.21)</td><td>\(\mathbf w_t=\hat A_t^{-1}\hat{\mathbf b}_t\)</td><td>与 TD 同不动点</td></tr>
+<tr><td>(9.22)</td><td>Sherman–Morrison 逆更新</td><td>\(O(d^2)\) 每步</td></tr>
+<tr><td>(9.23)</td><td>核回归 \(\sum k(s,s')g(s')\)</td><td>归一化吸收进 \(k\)</td></tr>
+<tr><td>(9.24)</td><td>核 \(k(s,s')=\mathbf x(s)^{\top}\mathbf x(s')\)</td><td>泛化强度 = 特征内积</td></tr>
+<tr><td>(9.25)</td><td>emphasis 加权的 n 步更新</td><td>乘 \(M_t\)</td></tr>
+<tr><td>(9.26)</td><td>\(M_t=I_t+\gamma^nM_{t-n}\)</td><td>重要性沿自举链回传</td></tr>
+</tbody></table></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch09-on-policy-prediction-with-approximation.html">强化学习导论 · 第 9 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

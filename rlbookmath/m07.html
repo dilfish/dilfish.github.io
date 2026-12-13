@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>n 步自举 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m07.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-7"><span class="num">7</span> n 步自举</h1>
+<p>第 5 章的蒙特卡洛（MC）等回合结束、用完整回报更新；第 6 章的一步 TD 只等一步、用「一步奖励 + 后继状态估计」更新。这一章把两者连成一条谱：等 \(n\) 步，用前 \(n\) 个真实奖励加上第 \(n\) 个后继状态的估计作目标。\(n=1\) 是 TD(0)，\(n\to\infty\)（等到终止）是 MC，中间的 \(n\) 往往比两个极端都好——偏差比一步 TD 小（自举的成分被 \(\gamma^n\) 压低），方差比 MC 小（真实奖励只累积 \(n\) 步）。另一个动机是摆脱「时间步的暴政」：一步方法里，改动作的频率和自举的时间跨度被同一个时间步绑死；n 步方法让自举跨越多步，动作仍可每步改。本章编号公式 (7.1)–(7.17)：先预测（§7.1），再同策略控制（§7.2），然后是本章真正的难点——离策略时怎么办，给出三条路线：重要性采样连乘（§7.3）、逐决策修正加 control variate（§7.4）、不用重要性采样的 tree backup（§7.5），最后用 n-step Q(\(\sigma\)) 把它们统一成一个可调旋钮（§7.6）。</p>
+<hr>
+<h2 id="s-7-1"><span class="num">7.1</span> n 步 TD 预测：n 步回报与误差缩减</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-1">原文 §7.1</a></p>
+<p><strong>基础知识。</strong>沿用前两章记号：\(V_t\) 表示 \(t\) 时刻对 \(v_\pi\) 的估计（下标是「哪一版估计」，不是状态下标），\(T\) 是回合终止时刻，终止状态价值约定为 0，\(\alpha\in(0,1]\) 是步长。完整回报 \(G_t=R_{t+1}+\gamma R_{t+2}+\cdots+\gamma^{T-t-1}R_T\)（式 (3.9) 的展开）。一步回报是 \(G_{t:t+1}\doteq R_{t+1}+\gamma V_t(S_{t+1})\)：下标 \(t:t+1\) 读作「为时刻 \(t\) 构造、只用到 \(t+1\) 为止的信息」。把截断点推后，得到<strong>n 步回报</strong>：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq R_{t+1}&+\gamma R_{t+2}+\cdots
++\gamma^{n-1}R_{t+n}\\
+&+\gamma^nV_{t+n-1}(S_{t+n}),
+\end{aligned}
+\]
+<span class="eqtag">(7.1)</span></div>
+<p>对 \(n\ge1\)、\(0\le t&lt;T-n\) 定义；若 \(t+n\ge T\)（截断点到或越过终止），缺失项全取 0，约定 \(G_{t:t+n}=G_t\)，即退化为完整回报。读法：前 \(n\) 项是真实发生的折扣奖励，最后一项 \(\gamma^nV_{t+n-1}(S_{t+n})\) 用当前估计顶替被截掉的尾巴 \(\gamma^nR_{t+n+1}+\cdots\)。注意估计的版本是 \(V_{t+n-1}\) 而不是 \(V_t\)：\(G_{t:t+n}\) 最早要等看到 \(R_{t+n}\) 与 \(S_{t+n}\)、即 \(t+n\) 时刻才能算，此时手头最新的是 \(t+n-1\) 时刻更新完的那版。\(n=1\) 时 (7.1) 就是一步回报；\(n\) 大到覆盖整个回合时就是 \(G_t\)。这正是 MC 与 TD 之间的插值：<strong>真实奖励用几步、自举从多远开始，由 \(n\) 一个参数控制</strong>。</p>
+<p>用 n 步回报作目标的更新叫 <strong>n 步 TD</strong>。因为目标 \(t+n\) 时刻才可得，更新也只能在那时做：</p>
+<div class="math">
+\[
+\begin{aligned}
+V_{t+n}(S_t)=V_{t+n-1}(S_t)
++\alpha\bigl[G_{t:t+n}&\\
+&-V_{t+n-1}(S_t)\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(7.2)</span></div>
+<p>对 \(0\le t&lt;T\)，其余状态的估计不变。实现上这意味着：每回合前 \(n-1\) 步不做任何更新（还在攒数据），终止后再补做同样多个更新，把最后几个状态处理完；只需环形缓冲存最近 \(n\) 个状态与奖励。原书伪代码用 \(\tau=t-n+1\) 表示「正在更新的那个时刻」，与这里的 \(t\) 是同一个角色，只是下标平移。</p>
+<h3 id="s-7-1-1"><span class="num">7.1.1</span> n 步误差 = n 个 TD 误差的折扣和</h3>
+<p>第 6 章式 (6.6) 说：\(V\) 冻结时 MC 误差是全部 TD 误差的折扣和。n 步版本是它的截断（习题 7.1）：\(V\) 不变时，</p>
+<div class="math">
+\[
+G_{t:t+n}-V(S_t)
+=\sum_{k=t}^{t+n-1}\gamma^{k-t}\delta_k,
+\qquad
+\delta_k\doteq R_{k+1}+\gamma V(S_{k+1})-V(S_k).
+\]
+</div>
+<p>推导与 (6.6) 完全平行，逐项望远镜相消：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}-V(S_t)
+&=R_{t+1}+\gamma G_{t+1:t+n}-V(S_t)\\
+&=\delta_t+\gamma\bigl[G_{t+1:t+n}-V(S_{t+1})\bigr]\\
+&=\delta_t+\gamma\delta_{t+1}
++\gamma^2\bigl[G_{t+2:t+n}-V(S_{t+2})\bigr]\\
+&\ \vdots\\
+&=\sum_{k=t}^{t+n-1}\gamma^{k-t}\delta_k,
+\end{aligned}
+\]
+</div>
+<p>其中第一行用了 n 步回报的递推 \(G_{t:t+n}=R_{t+1}+\gamma G_{t+1:t+n}\)（§7.4 式 (7.12) 的特例），最后一行余项是 \(\gamma^n[V(S_{t+n})-V(S_{t+n})]=0\)。所以三种方法的差别可以统一读成<strong>记几项 TD 误差的账</strong>：TD(0) 只记 \(\delta_t\)，n 步 TD 记前 \(n\) 项，MC 记全部。第 12 章的 TD(\(\lambda\)) 则给每一项再乘权重 \(\lambda^{k-t}\)，是这条谱的另一参数化。</p>
+<p><strong>数值例（脚本验算）。</strong>一条轨迹：\(\gamma=0.9\)，\(T=5\)，奖励 \(R_1,\ldots,R_5\) 依次为 \(1,0,2,0,3\)，估计 \(V(S_0),\ldots,V(S_4)\) 依次为 \(1,2,1.5,2.5,1\)，\(V(S_5)=0\)。脚本按 (7.1) 算 \(t=0\) 的各档目标：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>\(n\)</th><th>目标 \(G_{0:n}\)</th><th>构成</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>\(2.8000\)</td><td>\(1+0.9\times2\)</td></tr>
+<tr><td>2</td><td>\(2.2150\)</td><td>\(1+0+0.81\times1.5\)</td></tr>
+<tr><td>4</td><td>\(3.2761\)</td><td>\(1+0+0.81\times2+0+0.6561\times1\)</td></tr>
+<tr><td>\(\infty\)（MC）</td><td>\(4.5883\)</td><td>完整回报 \(1+0+1.62+0+1.9683\)</td></tr>
+</tbody></table></div>
+<p>TD 误差依次为 \(\delta_0,\ldots,\delta_4=1.8,-0.65,2.75,-1.6,2.0\)。逐档核对望远镜等式：\(n=2\) 时 \(G_{0:2}-V(S_0)=1.215\)，而 \(\delta_0+0.9\delta_1=1.8-0.585=1.215\)；\(n=4\) 时两边都是 \(2.2761\)；\(n=5\)（即 MC）两边都是 \(3.5883\)，与 (6.6) 一致。注意目标随 \(n\) 增大并不单调——\(n\) 控制的是偏差与方差的权衡，不是「越大越准」：这条轨迹尾巴奖励大，MC 目标最高，但换一条轨迹完全可能反过来。</p>
+<h3 id="s-7-1-2"><span class="num">7.1.2</span> 误差缩减性质 (7.3) 的证明</h3>
+<p>n 步回报凭什么「对」？关键性质是：它的期望比用来构造它的那版估计 \(V_{t+n-1}\) 更接近真值，至少在最差状态的意义下。记 \(\lVert\cdot\rVert_\infty\) 为对所有状态取最大绝对值，则</p>
+<div class="math">
+\[
+\max_s\bigl|\mathbb E_\pi[G_{t:t+n}\mid S_t=s]-v_\pi(s)\bigr|
+\le\gamma^n\max_s\bigl|V_{t+n-1}(s)-v_\pi(s)\bigr|,
+\]
+<span class="eqtag">(7.3)</span></div>
+<p>对一切 \(n\ge1\) 成立。证明只有一步拆分。把 \(V_{t+n-1}\) 视为给定函数（条件在它身上），在 (7.1) 两边取条件期望，并与真值的同式展开相减：真值满足 \(v_\pi(s)=\mathbb E_\pi[R_{t+1}+\cdots+\gamma^{n-1}R_{t+n}+\gamma^nv_\pi(S_{t+n})\mid S_t=s]\)（Bellman 方程迭代 \(n\) 次），两式的前 \(n\) 个奖励项期望完全相同、相消，只剩自举项之差：</p>
+<div class="math">
+\[
+\begin{aligned}
+&\mathbb E_\pi[G_{t:t+n}\mid S_t=s]-v_\pi(s)\\
+&\quad=\gamma^n\,
+\mathbb E_\pi\bigl[V_{t+n-1}(S_{t+n})
+-v_\pi(S_{t+n})\,\big|\,S_t=s\bigr].
+\end{aligned}
+\]
+</div>
+<p>右边取绝对值，用 \(|\mathbb E X|\le\mathbb E|X|\le\max_s|\cdot|\)，即得 (7.3)。若中途终止，约定 \(V(\text{终止})=v_\pi(\text{终止})=0\)，同一推导仍成立。读法：<strong>目标的偏差至多是当前估计最差偏差的 \(\gamma^n\) 倍</strong>——脚本数值：\(\gamma=0.9\) 时 \(n=1,2,4\) 的收缩因子依次是 \(0.9,0.81,0.6561\)。\(n\) 越大目标偏差越小，但目标里真实奖励越多、方差越大；这就是选 \(n\) 的全部权衡。(7.3) 也是 n 步 TD 收敛性的根：更新朝一个「期望意义下严格更好」的目标挪，配合步长条件即可证明收敛到 \(v_\pi\)。注意它保证的是期望目标更好，单个样本 \(G_{t:t+n}\) 完全可能更差。</p>
+<p><strong>例子怎么读：随机游走（Example 7.1）。</strong>先看 5 状态版（§6.2）：第一回合走 C→D→E→右端终止、奖励 \(+1\)，初始 \(V\equiv0.5\)。一步方法只改 \(V(E)\)（朝 1 挪）；两步方法改 \(V(D)\) 与 \(V(E)\)；三步及以上改 C、D、E 三者，幅度相同。以 \(\alpha=0.1\) 示意，被改状态都从 \(0.5\) 变为 \(0.5+0.1\times(1-0.5)=0.55\)（脚本验算）。这就是 n 步的信息传播速度：终止信号一回合往回传 \(n\) 格。再看原书图 7.2 的 19 状态版（左端终止奖励改为 \(-1\)、初始值 0）：前 10 个回合的平均 RMS 误差对 \(\alpha\) 作图，中间的 \(n\)（如 \(n=4\)）明显优于 \(n=1\) 与大 \(n\)，且每个 \(n\) 有自己的最优 \(\alpha\)，\(n\) 越大最优 \(\alpha\) 越小——目标方差越大，步长越要收。状态数放大到 19 是为了让「传得快」与「方差大」的权衡显形：5 状态时回合太短，大 \(n\) 几乎等于 MC，差别不明显。</p>
+<div class="warn"><span class="tag">坑</span><p>三个下标最容易写错：目标里估计的版本是 \(V_{t+n-1}\)（不是 \(V_t\)）；更新发生在 \(t+n\) 时刻、改的是 \(S_t\)（延迟 \(n\) 步，不是改 \(S_{t+n}\)）；\(t+n\ge T\) 时目标是完整回报 \(G_t\)，不要再加 \(\gamma^nV(S_{t+n})\)（终止后没有状态）。另外望远镜等式要求 \(V\) 在这 \(n\) 步内冻结；实际算法边走边改 \(V\)，等式只是近似——习题 7.2 问的正是「改用 TD 误差之和作更新」与 (7.2) 的差别，§7.2 式 (7.6) 会给出动作价值版的精确修正。</p></div>
+<hr>
+<h2 id="s-7-2"><span class="num">7.2</span> n 步 Sarsa 与 n 步 Expected Sarsa</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-2">原文 §7.2</a></p>
+<p>控制版只需把状态换成状态—动作对：第 6 章的一步 Sarsa (6.7) 由此改称 Sarsa(0)。n 步回报的自举项落在第 \(n\) 个后继状态—动作对上：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq R_{t+1}&+\gamma R_{t+2}+\cdots
++\gamma^{n-1}R_{t+n}\\
+&+\gamma^nQ_{t+n-1}(S_{t+n},A_{t+n}),
+\end{aligned}
+\]
+<span class="eqtag">(7.4)</span></div>
+<p>对 \(n\ge1\)、\(0\le t&lt;T-n\)；\(t+n\ge T\) 时 \(G_{t:t+n}=G_t\)。与 (7.1) 对比，自举项从 \(V(S_{t+n})\) 变成 \(Q(S_{t+n},A_{t+n})\)，其中 \(A_{t+n}\) 是在 \(S_{t+n}\) 实际选出的动作（同策略：按当前 \(\varepsilon\)-贪心策略选）。更新式与 (7.2) 同形：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_{t+n}(S_t,A_t)=Q_{t+n-1}(S_t,A_t)
++\alpha\bigl[G_{t:t+n}&\\
+&-Q_{t+n-1}(S_t,A_t)\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(7.5)</span></div>
+<p>对 \(0\le t&lt;T\)，其余状态—动作对不变；策略在每个被更新的状态上重新 \(\varepsilon\)-贪心化。这就是 <strong>n 步 Sarsa</strong>。原书图 7.4 的网格例子说明加速机制：奖励只在终点 \(G\) 处为正、\(Q\) 初始为 0，一条到达 \(G\) 的轨迹上，一步 Sarsa 只强化最后一个动作，10 步 Sarsa 强化最后 10 个动作——信用分配一回合传 \(n\) 格，与 §7.1 随机游走的观察同理。</p>
+<h3 id="s-7-2-1"><span class="num">7.2.1</span> 精确的 TD 误差展开 (7.6)：估计在变也成立</h3>
+<p>§7.1 的望远镜等式要求 \(V\) 冻结。动作价值版有一个更精巧的版本（习题 7.4）：定义一种「新式 TD 误差」，当前项用旧版估计、后继项用新版估计，则展开<strong>精确</strong>成立，不要求 \(Q\) 不变：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}=Q_{t-1}(S_t,A_t)
++\sum_{k=t}^{\min(t+n,T)-1}\gamma^{k-t}\bigl[R_{k+1}&\\
++\gamma Q_k(S_{k+1},A_{k+1})
+&-Q_{k-1}(S_k,A_k)\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(7.6)</span></div>
+<p>（\(t=0\) 时 \(Q_{-1}\) 理解为初始表。）证明就是展开求和看相消：第 \(k\) 项贡献 \(\gamma^{k-t}R_{k+1}\)（凑成 (7.4) 的奖励部分）、\(+\gamma^{k-t+1}Q_k(S_{k+1},A_{k+1})\) 与 \(-\gamma^{k-t}Q_{k-1}(S_k,A_k)\)。相邻两项中，第 \(k\) 项的正部 \(\gamma^{k-t+1}Q_k(S_{k+1},A_{k+1})\) 与第 \(k+1\) 项的负部 \(-\gamma^{k+1-t}Q_k(S_{k+1},A_{k+1})\) 恰好抵消——关键在下标错开一格：正部用 \(Q_k\)、下一项负部也用 \(Q_{(k+1)-1}=Q_k\)，是同一版估计。最后只剩首项的 \(-Q_{t-1}(S_t,A_t)\) 与末项的 \(+\gamma^nQ_{t+n-1}(S_{t+n},A_{t+n})\)（或终止时余项为零），移项即得 (7.6)。与 §6.1 习题 6.1 的账对照：那里 \(\delta_k\) 两项用同一版 \(V_k\)，展开多出一串修正项；这里故意让两项版本错开一格，修正项被吸收进定义，等式恢复精确。代价是这种「误差」不再是某个固定价值函数的 Bellman 残差样本，解释性弱一些。</p>
+<h3 id="s-7-2-2"><span class="num">7.2.2</span> n 步 Expected Sarsa：(7.7) 与 (7.8)</h3>
+<p>§6.6 的 Expected Sarsa 把目标里对 \(A_{t+1}\) 的采样换成对 \(\pi\) 的期望。n 步版只在<strong>最后一格</strong>做这件事：中间 \(n-1\) 个动作照常采样，截断点 \(S_{t+n}\) 处不对实际动作 \(A_{t+n}\) 自举，而是对目标策略 \(\pi\) 求期望：</p>
+<div class="math">
+\[
+G_{t:t+n}\doteq R_{t+1}+\cdots+\gamma^{n-1}R_{t+n}
++\gamma^n\bar V_{t+n-1}(S_{t+n}),
+\]
+<span class="eqtag">(7.7)</span></div>
+<p>（\(t+n&lt;T\)；\(t+n\ge T\) 时等于 \(G_t\)），其中<strong>期望近似价值</strong>定义为</p>
+<div class="math">
+\[
+\bar V_t(s)\doteq\sum_a\pi(a\mid s)Q_t(s,a),
+\qquad\text{对一切 }s,
+\]
+<span class="eqtag">(7.8)</span></div>
+<p>终止状态的 \(\bar V\) 约定为 0。更新仍用 (7.5)。与 (7.4) 对比：给定 \(S_{t+n}\)，(7.4) 自举项 \(\gamma^nQ(S_{t+n},A_{t+n})\) 对 \(A_{t+n}\sim\pi\) 的条件期望正是 (7.7) 的 \(\gamma^n\bar V(S_{t+n})\)，所以两者期望相同，(7.7) 少了「抽中哪个 \(A_{t+n}\)」那一份方差，代价是每步多算一个对动作的求和。\(\bar V\) 这个记号后面反复出现：它是「按 \(\pi\) 行动、用 \(Q\) 估值」的状态价值估计，§7.5、§7.6 的递推都以它为枢纽。注意 (7.7) 只在最后一格求期望，中间动作的采样方差原样保留——把每一格都换成期望，就是 §7.5 的 tree backup。</p>
+<div class="key"><span class="tag">结果</span><p>同策略 n 步控制只有两个自由度：\(n\) 多大、最后一格自举用采样的 \(Q(S_{t+n},A_{t+n})\)（7.4）还是期望 \(\bar V(S_{t+n})\)（7.7）。更新式 (7.5) 不变，延迟 \(n\) 步，信用一回合往回传 \(n\) 格。</p></div>
+<hr>
+<h2 id="s-7-3"><span class="num">7.3</span> n 步离策略学习：重要性采样比连乘</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-3">原文 §7.3</a></p>
+<p><strong>基础知识。</strong>离策略学习：数据由行为策略 \(b\) 产生，要学的是目标策略 \(\pi\) 的价值（常取 \(\pi\) 为对当前 \(Q\) 的贪心策略、\(b\) 为 \(\varepsilon\)-贪心）。第 5 章 §5.5 的工具是重要性采样比 \(\rho_t\doteq\pi(A_t\mid S_t)/b(A_t\mid S_t)\)：在 \(b\) 的样本上乘 \(\rho_t\)，期望就换成 \(\pi\) 的。n 步目标由 \(n\) 个动作决定，所以要连乘 \(n\) 个比值。状态价值版的更新是把 (7.2) 的增量整体乘上这串乘积：</p>
+<div class="math">
+\[
+\begin{aligned}
+V_{t+n}(S_t)=V_{t+n-1}(S_t)
++\alpha\rho_{t:t+n-1}\bigl[G_{t:t+n}&\\
+&-V_{t+n-1}(S_t)\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(7.9)</span></div>
+<p>对 \(0\le t&lt;T\)，其中乘积记号定义为</p>
+<div class="math">
+\[
+\rho_{t:h}\doteq\prod_{k=t}^{\min(h,T-1)}
+\frac{\pi(A_k\mid S_k)}{b(A_k\mid S_k)}.
+\]
+<span class="eqtag">(7.10)</span></div>
+<p>上标截到 \(T-1\) 是因为终止后没有动作。为什么乘在整个增量上、而不是只乘目标？因为要修正的是「这段轨迹在 \(\pi\) 下出现的相对概率」：轨迹越是 \(\pi\) 的典型行为，权重越大；任一步 \(\pi(A_k\mid S_k)=0\)（如 \(\pi\) 贪心而实际动作非贪心），乘积为 0，整条更新被丢弃——这段经验在 \(\pi\) 下根本不会发生，不该拿来学 \(\pi\) 的价值。反过来，若某动作 \(\pi\) 很爱选、\(b\) 很少选，\(\rho\) 很大，这次罕见样本被放大补偿。同策略时 \(\pi=b\)、每个比值都是 1，(7.9) 退化为 (7.2)，所以 (7.9) 可以完全取代同策略版。</p>
+<p>动作价值版同理，只是乘积的范围整体后移一格：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_{t+n}(S_t,A_t)=Q_{t+n-1}(S_t,A_t)
++\alpha\rho_{t+1:t+n}\bigl[G_{t:t+n}&\\
+&-Q_{t+n-1}(S_t,A_t)\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(7.11)</span></div>
+<p>对 \(0\le t&lt;T\)。为什么从 \(t+1\) 开始、到 \(t+n\) 结束？更新的对象是 \((S_t,A_t)\) 本身：\(A_t\) 已经选了、正在学它，无论它在 \(\pi\) 下多不可能，都要全额学习，不修正；需要修正的是后续动作 \(A_{t+1},\ldots,A_{t+n}\)，因为目标 (7.4) 的奖励链与自举项 \(Q(S_{t+n},A_{t+n})\) 都依赖它们。同理，离策略 n 步 Expected Sarsa 用 \(\rho_{t+1:t+n-1}\)（少一个因子）配 (7.7) 的目标：最后一格已对全部动作求期望，实际的 \(A_{t+n}\) 不影响目标，无需修正。数因子个数的方法是数「目标依赖几个未被条件住的动作」：状态价值版 \(n\) 个（\(A_t\) 到 \(A_{t+n-1}\)），Sarsa 版 \(n\) 个（\(A_{t+1}\) 到 \(A_{t+n}\)），Expected 版 \(n-1\) 个。</p>
+<h3 id="s-7-3-1"><span class="num">7.3.1</span> 方差账：乘积的二阶矩指数增长</h3>
+<p>连乘的代价是方差。固定状态、动作由 \(b\) 采样时，单步比值满足 \(\mathbb E_b[\rho_t\mid S_t]=\sum_a b(a\mid S_t)\cdot\pi(a\mid S_t)/b(a\mid S_t)=1\)（要求 \(b(a\mid s)&gt;0\) 只要 \(\pi(a\mid s)&gt;0\)，即覆盖条件），但二阶矩 \(\mathbb E_b[\rho_t^2\mid S_t]=\sum_a\pi(a\mid S_t)^2/b(a\mid S_t)\ge1\)，等号只在 \(\pi=b\) 时成立。逐步条件取期望，乘积的二阶矩是各步二阶矩的乘积——指数增长。</p>
+<p><strong>数值例（脚本验算）。</strong>两动作状态：\(\pi\) 给实际动作概率 \(0.9\)，\(b\) 给 \(0.5\)。单步 \(\rho=0.9/0.5=1.8\)，连乘 3 步得 \(5.832\)，连乘 10 步得 \(357.05\)——一条 10 步轨迹的更新被放大 357 倍。方差方面，\(\mathbb E_b[\rho^2]=0.9^2/0.5+0.1^2/0.5=1.64\)，故乘积方差 \(\mathrm{Var}(\prod\rho)=1.64^n-1\)：\(n=1\) 时 \(0.64\)，\(n=3\) 时 \(3.4109\)，\(n=10\) 时 \(139.7468\)。这就是离策略 n 步的根本困难：\(n\) 越大偏差越小，但重要性乘积的方差指数爆炸，逼得步长 \(\alpha\) 必须很小、学习很慢；\(\pi\) 贪心时更极端，乘积要么是 \((1/\text{探索概率})^n\) 量级、要么直接为 0，大量样本被整条丢弃。后面两节都是在修这个问题：§7.4 逐决策修正、减小方差但仍用比值；§7.5 干脆不用比值。</p>
+<div class="warn"><span class="tag">坑</span><p>覆盖条件 \(b(a\mid s)&gt;0\)（只要 \(\pi(a\mid s)&gt;0\)）是硬前提：\(b\) 从不选的动作，数据里永远没有，\(\rho\) 再大也补不回来。另一个常见错误是把 \(\rho\) 乘进目标内部（只乘奖励项）或漏乘增量里的 \(-V(S_t)\) 部分——(7.9)(7.11) 是整个增量乘乘积。还要分清：\(\rho_{t:h}\) 的上标 \(h\) 是「最后一个被修正的动作时刻」，不是步数；三个版本因子个数不同，写代码时先数目标依赖的动作。</p></div>
+<hr>
+<h2 id="s-7-4"><span class="num">7.4</span> 逐决策方法与 control variate</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-4">原文 §7.4</a></p>
+<p>§7.3 的做法是把整段轨迹当一个样本、乘一个总权重。逐决策（per-decision）想法（第 5 章 §5.9 已出现）是把修正拆到每一步、且每一步只修正它真正影响的部分。先把 n 步回报写成递推形式。记视界 \(h=t+n\)，则对 \(t&lt;h&lt;T\)，</p>
+<div class="math">
+\[
+G_{t:h}=R_{t+1}+\gamma G_{t+1:h},
+\qquad G_{h:h}\doteq V_{h-1}(S_h).
+\]
+<span class="eqtag">(7.12)</span></div>
+<p>展开递推即回到 (7.1)：每剥一层多一个真实奖励，剥到 \(h\) 层剩自举项。递推形式的好处是每层只涉及一个动作 \(A_t\)，可以逐层做离策略修正。</p>
+<p>现在设数据来自 \(b\ne\pi\)。第一层里 \(R_{t+1}\) 与 \(S_{t+1}\) 都由 \(A_t\) 决定，朴素修正是整层乘 \(\rho_t=\pi(A_t\mid S_t)/b(A_t\mid S_t)\)。但 \(\rho_t=0\) 时朴素目标变成 0：更新会把 \(V(S_t)\) 朝 0 拉——而 \(\rho_t=0\) 的含义只是「这个动作 \(\pi\) 不会选、这条样本与 \(\pi\) 无关」，正确反应应是<strong>不更新</strong>，不是朝 0 更新。修法是加一个 control variate（控制变量）项，离策略 n 步回报重新定义为</p>
+<div class="math">
+\[
+G_{t:h}\doteq\rho_t\bigl(R_{t+1}+\gamma G_{t+1:h}\bigr)
++(1-\rho_t)V_{h-1}(S_t),
+\]
+<span class="eqtag">(7.13)</span></div>
+<p>对 \(t&lt;h&lt;T\)，仍以 \(G_{h:h}=V_{h-1}(S_h)\) 收尾。读法：目标是「采样目标」与「当前估计」的加权混合，权重由 \(\rho_t\) 决定。\(\rho_t=0\) 时目标等于估计本身，增量为零、不更新；\(\rho_t=1\)（同策略）时退化为 (7.12)，即 (7.1)；\(\rho_t\) 大时目标被放大，但 control variate 项 \((1-\rho_t)V_{h-1}(S_t)\) 同时往回拽，净效果是只放大「采样目标与估计之差」那部分：\(G_{t:h}-V_{h-1}(S_t)=\rho_t\bigl[R_{t+1}+\gamma G_{t+1:h}-V_{h-1}(S_t)\bigr]\)。学习规则仍用 (7.2)，比值全部埋在目标的递推里，不再外乘总乘积。</p>
+<p><strong>为什么期望不变（习题 7.6 的状态版）。</strong>把 \(V_{h-1}\) 视为给定函数。条件在 \(S_t\) 上，\(\mathbb E_b[\rho_t\mid S_t]=1\)，故 control variate 项期望为 \((1-1)V_{h-1}(S_t)=0\)；而 \(\mathbb E_b[\rho_t(R_{t+1}+\gamma G_{t+1:h})\mid S_t]\) 中，乘 \(\rho_t\) 把 \(A_t\) 的分布从 \(b\) 换成 \(\pi\)，内层 \(G_{t+1:h}\) 按同样递推构造、归纳地其条件期望等于 \(\pi\) 下的 n 步期望目标。于是 (7.13) 与 §7.3 的简单加权期望相同，方差却小：\(\rho_t=0\) 的样本不再制造「朝 0 拉」的假信号，\(\rho_t\) 大时放大的也只是误差部分而非整个目标。</p>
+<p><strong>数值例（脚本验算）。</strong>设 \(V_{h-1}(S_t)=2\)，采样部分 \(R_{t+1}+\gamma G_{t+1:h}=5\)。\(\rho_t=0\) 时简单加权目标为 \(0\)、per-decision 目标为 \(2\)（等于估计，不更新）；\(\rho_t=1\) 时两者都是 \(5\)；\(\rho_t=2\) 时简单加权为 \(10\)，per-decision 为 \(2\times5+(1-2)\times2=8\)，即估计 \(2\) 加上放大的误差 \(2\times(5-2)=6\)。</p>
+<h3 id="s-7-4-1"><span class="num">7.4.1</span> 动作价值版 (7.14)</h3>
+<p>动作价值版的第一格不修正（\(A_t\) 是被学的动作，理由同 §7.3），修正从 \(A_{t+1}\) 开始，且以 Expected Sarsa 的 \(\bar V\) 为枢纽：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:h}&\doteq R_{t+1}
++\gamma\rho_{t+1}G_{t+1:h}
++\gamma\bar V_{h-1}(S_{t+1})
+-\gamma\rho_{t+1}Q_{h-1}(S_{t+1},A_{t+1})\\
+&=R_{t+1}
++\gamma\rho_{t+1}\bigl[G_{t+1:h}
+-Q_{h-1}(S_{t+1},A_{t+1})\bigr]
++\gamma\bar V_{h-1}(S_{t+1}),
+\end{aligned}
+\]
+<span class="eqtag">(7.14)</span></div>
+<p>对 \(t&lt;h\le T\)。递推收尾：\(h&lt;T\) 时 \(G_{h:h}=Q_{h-1}(S_h,A_h)\)；\(h=T\) 时 \(G_{T-1:T}=R_T\)。第二行读法最清楚：目标 = 一步奖励 + \(\gamma\) 乘「期望自举 \(\bar V(S_{t+1})\)」+ 修正项。修正项是 \(\rho_{t+1}\) 放大的「后续目标与 \(Q(S_{t+1},A_{t+1})\) 之差」：若后续经验完全符合当前估计（差为零），目标就是一步 Expected Sarsa 目标；差不为零时，按这个动作在 \(\pi\) 与 \(b\) 下的相对概率加权记账。第一行与第二行只是把 \(\gamma\rho_{t+1}G_{t+1:h}\) 与 \(-\gamma\rho_{t+1}Q_{h-1}(\cdot)\) 合并，control variate 是 \(\gamma\bigl[\bar V_{h-1}(S_{t+1})-\rho_{t+1}Q_{h-1}(S_{t+1},A_{t+1})\bigr]\)：条件在 \(S_{t+1}\) 上，\(\mathbb E_b[\rho_{t+1}Q_{h-1}(S_{t+1},A_{t+1})]=\sum_a\pi(a\mid S_{t+1})Q_{h-1}(S_{t+1},a)=\bar V_{h-1}(S_{t+1})\)，故该项期望为零（习题 7.6），期望目标仍是 \(\pi\) 下的 n 步目标。更新配 (7.5)，不再外乘乘积。\(\rho_{t+1}=0\)（\(A_{t+1}\) 是 \(\pi\) 不会选的动作）时修正项消失，目标退化为一步 Expected Sarsa 目标——这条轨迹在 \(t+1\) 处「断」了，但断点之前的信息仍被利用，而不是像 §7.3 那样整条丢弃。这正是逐决策相对整段加权的数据效率来源。</p>
+<div class="warn"><span class="tag">坑</span><p>期望不变的证明把 \(V_{h-1}\)、\(Q_{h-1}\) 当作与当前轨迹无关的给定函数；在线算法里它们正是被这条轨迹的历史更新出来的，严格独立性并不成立，结论是理想化近似（步长越小越准）。另外 (7.13) 与 (7.14) 的目标里已含比值，更新时不要再外乘 \(\rho\) 乘积，否则修正两次。方差只是减小、没有消除：\(\rho\) 连乘仍以递推形式藏在 \(G_{t+1:h}\) 里，\(\pi\) 与 \(b\) 差得太远时依然难学。</p></div>
+<hr>
+<h2 id="s-7-5"><span class="num">7.5</span> 不用重要性采样：n 步 tree backup</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-5">原文 §7.5</a></p>
+<p>一步情形里 Q-learning 与 Expected Sarsa 不用重要性采样就能离策略学习：目标对下一个动作取 \(\max\) 或按 \(\pi\) 求期望，实际动作是什么不影响目标。多步版就是 <strong>tree backup</strong>：沿实际轨迹走一条「主干」，但在主干每个状态上，把<strong>未被选中的动作</strong>也挂进目标——它们没有样本数据，就用当前估计 \(Q\) 自举，并按 \(\pi\) 的概率加权。目标因此是整棵「树」的叶节点估计的加权和，名字由此而来。</p>
+<p>一步 tree backup 就是一步 Expected Sarsa 目标：</p>
+<div class="math">
+\[
+G_{t:t+1}\doteq R_{t+1}
++\gamma\sum_a\pi(a\mid S_{t+1})Q_t(S_{t+1},a),
+\]
+<span class="eqtag">(7.15)</span></div>
+<p>对 \(t&lt;T-1\)。两步时把 \(S_{t+1}\) 处的期望拆开：实际动作 \(A_{t+1}\) 的那一份不直接用 \(Q\)，而是继续往下展开成它自己的两步目标；其余动作停在叶层用 \(Q\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+2}=R_{t+1}
+&+\gamma\sum_{a\ne A_{t+1}}\pi(a\mid S_{t+1})Q_{t+1}(S_{t+1},a)\\
+&+\gamma\pi(A_{t+1}\mid S_{t+1})\,G_{t+1:t+2},
+\end{aligned}
+\]
+</div>
+<p>其中 \(G_{t+1:t+2}\) 是 (7.15) 形式的一步目标。一般的 n 步递推同理：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq R_{t+1}
+&+\gamma\sum_{a\ne A_{t+1}}\pi(a\mid S_{t+1})
+Q_{t+n-1}(S_{t+1},a)\\
+&+\gamma\pi(A_{t+1}\mid S_{t+1})\,G_{t+1:t+n},
+\end{aligned}
+\]
+<span class="eqtag">(7.16)</span></div>
+<p>对 \(t&lt;T-1\)、\(n\ge2\)；\(n=1\) 用 (7.15)，且 \(G_{T-1:t+n}=R_T\)。更新仍用 (7.5)。注意全程没有 \(\rho\)：行为策略 \(b\) 只决定主干往哪走（哪些状态被访问、实际动作是哪个），目标里所有权重都是 \(\pi\) 的概率。\(\pi\) 取贪心时，未选动作权重为 0、实际动作若贪心则 \(\pi(A_{t+1}\mid S_{t+1})=1\)，目标沿主干全额展开；实际动作非贪心时 \(\pi(A_{t+1}\mid S_{t+1})=0\)，展开在该处截断、目标退化为一步 Expected（即 Q-learning）目标。</p>
+<h3 id="s-7-5-1"><span class="num">7.5.1</span> 叶权重求和为 1，及不动点</h3>
+<p>把递推展开，目标是各层叶节点 \(Q\) 值与沿途奖励的加权和。先看权重账（取 \(\gamma=1\) 看清概率权重；\(\gamma&lt;1\) 时每层再乘相应 \(\gamma\) 幂）：第一层未选动作各得权重 \(\pi(a\mid S_{t+1})\)，合计 \(1-\pi(A_{t+1}\mid S_{t+1})\)；剩下的 \(\pi(A_{t+1}\mid S_{t+1})\) 分给第二层，其中未选动作合计 \(\pi(A_{t+1}\mid S_{t+1})\bigl[1-\pi(A_{t+2}\mid S_{t+2})\bigr]\)；如此下去，最后一层叶合计 \(\prod_k\pi(A_k\mid S_k)\)。各层相加望远镜式地等于 1——目标始终是叶估计的一个凸组合（加奖励项），不会像重要性乘积那样放大到几百倍，这是 tree backup 方差可控的根源。代价在另一头：\(\pi(A_{t+1}\mid S_{t+1})\) 很小时，深层信息的权重被压得很小，自举实际上只跨一两步，\(n\) 再大也用不上。</p>
+<p><strong>数值例（脚本验算）。</strong>\(\gamma=1\) 的三步 tree backup：\(S_{t+1}\) 处 \(\pi(A_{t+1}\mid S_{t+1})=0.7\)，其余两动作概率 \(0.2,0.1\)；\(S_{t+2}\) 处 \(\pi(A_{t+2}\mid S_{t+2})=0.6\)，其余合计 \(0.4\)。叶权重：第一层 \(0.2+0.1=0.3\)，第二层 \(0.7\times0.4=0.28\)，第三层 \(0.7\times0.6=0.42\)，总和 \(0.3+0.28+0.42=1\)。再给数值：奖励 \(R_{t+1}=R_{t+2}=0\)、\(R_{t+3}=1\)；\(S_{t+1}\) 处未选动作 \(Q\) 值为 \(1\)（权重 \(0.2\)）与 \(2\)（权重 \(0.1\)）；\(S_{t+2}\) 处未选动作 \(Q\) 值为 \(0\)；\(S_{t+3}\) 处 \(\bar V=5\)。按递推：\(G_{t+2:t+3}=R_{t+3}+\bar V(S_{t+3})=6\)，\(G_{t+1:t+3}=0+0.4\times0+0.6\times6=3.6\)，\(G_{t:t+3}=0+(0.2\times1+0.1\times2)+0.7\times3.6=2.92\)。按叶权重直算：\(0.2\times1+0.1\times2+0.28\times0+0.42\times(1+5)=2.92\)，两条路一致。</p>
+<p><strong>不动点核查。</strong>若 \(Q=q_\pi\)，tree backup 目标的期望（对 \(R_{t+1},S_{t+1}\) 与 \(b\) 选的 \(A_{t+1}\) 取）恰为 \(q_\pi(S_t,A_t)\)：条件在 \(S_{t+1}\) 与 \(A_{t+1}=a\) 上，归纳地 \(\mathbb E[G_{t+1:t+n}\mid S_{t+1},A_{t+1}=a]=q_\pi(S_{t+1},a)\)，于是方括号内 \(\sum_{a'\ne a}\pi(a'\mid S_{t+1})q_\pi(S_{t+1},a')+\pi(a\mid S_{t+1})q_\pi(S_{t+1},a)=\bar V\) 与 \(a\) 的具体取值无关，再对 \(S_{t+1}\) 取期望即 Bellman 方程。注意这不等于说目标对任意 \(Q\) 无偏——它是一个以 \(q_\pi\) 为不动点的算子样本，与 Q-learning 的地位相同。习题 7.11 给出等价的 TD 误差展开：\(Q\) 冻结时 \(G_{t:t+n}=Q(S_t,A_t)+\sum_k\gamma^{k-t}\bigl(\prod_{i=t+1}^{k}\pi(A_i\mid S_i)\bigr)\delta_k\)，其中 \(\delta_k=R_{k+1}+\gamma\bar V(S_{k+1})-Q(S_k,A_k)\) 是 Expected Sarsa 的 TD 误差——与 §7.3 对照：那里 TD 误差的权重是 \(\rho\) 乘积，这里换成 \(\pi\) 概率乘积，恒 \(\le1\)。</p>
+<div class="warn"><span class="tag">坑</span><p>tree backup 不是「把未选动作也采样一遍」——未选动作没有转移数据，挂进目标的只是它们的当前估计 \(Q\)，学的是自举一致性。实现递推时方向别反：从视界往回算，先算最深一层 \(G\)，再逐层套 (7.16)；原书伪代码的内层循环正是倒序。还有，\(\pi\) 贪心且行为探索时，目标经常在第一层就截断成一步目标——这不是 bug，而是「不用重要性采样」的必然代价：深层信用传不过非贪心动作。</p></div>
+<hr>
+<h2 id="s-7-6"><span class="num">7.6</span> 统一算法：n 步 Q(\(\sigma\))</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-6">原文 §7.6</a></p>
+<p>把本章的动作价值方法并排看，差别只在主干每一格「状态到动作」这半步怎么处理：n 步 Sarsa 全部采样（用实际动作），tree backup 全部求期望（按 \(\pi\) 分叉），n 步 Expected Sarsa 前面采样、最后一格求期望。Q(\(\sigma\)) 的想法是逐格、甚至连续地选择采样程度：每步取 \(\sigma_t\in[0,1]\)，\(\sigma_t=1\) 表示全采样，\(\sigma_t=0\) 表示纯期望，中间值线性混合；\(\sigma_t\) 可以依赖状态、动作或状态—动作对，也可以随机。</p>
+<p>推导从把两个极端写成同一形状开始。tree backup 递推 (7.16) 用视界 \(h=t+n\) 与 \(\bar V\) (7.8) 改写：把求和补上 \(a=A_{t+1}\) 的那一项凑成 \(\bar V_{h-1}(S_{t+1})\)，再减回来，</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:h}
+&=R_{t+1}+\gamma\sum_{a\ne A_{t+1}}\pi(a\mid S_{t+1})
+Q_{h-1}(S_{t+1},a)\\
+&\qquad+\gamma\pi(A_{t+1}\mid S_{t+1})G_{t+1:h}\\
+&=R_{t+1}+\gamma\bar V_{h-1}(S_{t+1})\\
+&\qquad+\gamma\pi(A_{t+1}\mid S_{t+1})
+\bigl[G_{t+1:h}-Q_{h-1}(S_{t+1},A_{t+1})\bigr].
+\end{aligned}
+\]
+</div>
+<p>与逐决策版 (7.14) 对照，两式只差修正项的系数：(7.14) 是 \(\rho_{t+1}\)，tree backup 是 \(\pi(A_{t+1}\mid S_{t+1})\)。Q(\(\sigma\)) 在两者之间线性滑动，定义</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:h}\doteq R_{t+1}
++\gamma\bar V_{h-1}(S_{t+1})
++\gamma\bigl[\sigma_{t+1}\rho_{t+1}
+&+(1-\sigma_{t+1})\pi(A_{t+1}\mid S_{t+1})\bigr]\\
+&\times\bigl[G_{t+1:h}
+-Q_{h-1}(S_{t+1},A_{t+1})\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(7.17)</span></div>
+<p>对 \(t&lt;h\le T\)，收尾同 (7.14)：\(h&lt;T\) 时 \(G_{h:h}=Q_{h-1}(S_h,A_h)\)，\(h=T\) 时 \(G_{T-1:T}=R_T\)。更新用 (7.5)（比值已在目标内，不外乘）。逐格读 \(\sigma\) 的作用：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>\(\sigma_{t+1}\)</th><th>修正项系数</th><th>等价于</th></tr></thead>
+<tbody>
+<tr><td>\(1\)</td><td>\(\rho_{t+1}\)</td><td>逐决策重要性采样 (7.14)；同策略时是带 control variate 的 Sarsa 形目标</td></tr>
+<tr><td>\(0\)</td><td>\(\pi(A_{t+1}\mid S_{t+1})\)</td><td>tree backup (7.16)；不用重要性采样</td></tr>
+<tr><td>中间值</td><td>两者凸组合</td><td>方差与深层信用传播之间的折中</td></tr>
+</tbody></table></div>
+<p>全部 \(\sigma=0\) 即 tree backup；全部 \(\sigma=1\) 即 §7.4 的逐决策方法；只有最后一格取 \(\sigma=0\)、其余取 \(1\) 的模式对应 Expected Sarsa 的「末格求期望」精神（收尾项细节略有不同，见下）。<strong>数值例（脚本验算）。</strong>设 \(\rho_{t+1}=1.8\)、\(\pi(A_{t+1}\mid S_{t+1})=0.9\)（与 §7.3 同一组数）：\(\sigma=0\) 时系数 \(0.9\)，\(\sigma=0.5\) 时 \(0.5\times1.8+0.5\times0.9=1.35\)，\(\sigma=1\) 时 \(1.8\)。系数越大，后续误差信号 \(G_{t+1:h}-Q_{h-1}(S_{t+1},A_{t+1})\) 传回得越全，方差也越大；系数越小越稳，但深层信用被 \(\pi\) 概率逐层压低。\(\sigma\) 因此和 \(n\) 一样是偏差—方差旋钮，只是它逐格可调：例如在 \(\rho\) 很大的格子把 \(\sigma\) 调小截断方差，在 \(\pi\) 概率小的格子把 \(\sigma\) 调大保住信用传播。</p>
+<div class="warn"><span class="tag">坑</span><p>两个细节别混。其一，\(\sigma=1\) 且同策略（\(\rho=1\)）时 (7.17) 展开是奖励链加一串 \(\gamma^k\bigl[\bar V(S_{k+1})-Q(S_{k+1},A_{k+1})\bigr]\) 修正项，期望与 Sarsa 目标 (7.4) 相同、数值并不逐条相等——它是 control-variate 形，不是原样 Sarsa。其二，(7.17) 的收尾是 \(G_{h:h}=Q_{h-1}(S_h,A_h)\)（采样），而 Expected Sarsa (7.7) 的收尾是 \(\bar V_{h-1}(S_h)\)（期望）；说 Q(\(\sigma\))「统一」三者，指的是每一格采样/期望的选择机制统一，收尾约定仍需单独对齐。实现时 \(\sigma_{t+1}\)、\(\pi(A_{t+1}\mid S_{t+1})\)、\(\rho_{t+1}\) 都要在选出 \(A_{t+1}\) 时存下，\(n\) 步后倒序套递推时再用。</p></div>
+<hr>
+<h2 id="s-7-7"><span class="num">7.7</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch07-n-step-bootstrapping.html#s-7-7">原文 §7.7</a></p>
+<p>全章逻辑链：n 步回报 (7.1) 在 MC 与一步 TD 之间插值，更新延迟 \(n\) 步 (7.2)，目标偏差按 \(\gamma^n\) 收缩 (7.3)，误差可拆成 \(n\) 个 TD 误差之和；动作价值版给出 n 步 Sarsa (7.4)(7.5)、精确的误差展开 (7.6) 与末格求期望的 Expected Sarsa (7.7)(7.8)。离策略时整段重要性乘积 (7.9)–(7.11) 概念最简但方差指数增长；逐决策加 control variate (7.12)–(7.14) 把修正拆到每步、期望不变而方差减小；tree backup (7.15)(7.16) 完全不用比值，叶权重是 \(\pi\) 概率的凸组合，代价是深层信用被 \(\pi\) 概率压低；Q(\(\sigma\)) (7.17) 用逐格系数在后两者之间滑动。共同代价：更新延迟 \(n\) 步、每步计算与存储都比一步方法多（要存最近 \(n\) 步轨迹）。第 12 章的资格迹会把「多步自举」做成增量形式，省掉延迟与缓冲，但本章的 n 步形式概念最干净，是理解资格迹的必经之路。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(7.1)</td><td>n 步回报（状态价值）</td><td>\(n\) 步真实奖励 \(+\gamma^nV_{t+n-1}(S_{t+n})\)；\(t+n\ge T\) 时等于 \(G_t\)</td></tr>
+<tr><td>(7.2)</td><td>n 步 TD 更新</td><td>延迟到 \(t+n\) 时刻改 \(S_t\)；前 \(n-1\) 步不更新</td></tr>
+<tr><td>(7.3)</td><td>误差缩减性质</td><td>期望目标的最差偏差 \(\le\gamma^n\) 倍当前最差偏差；收敛性根基</td></tr>
+<tr><td>(7.4)</td><td>n 步回报（Sarsa）</td><td>自举项 \(Q_{t+n-1}(S_{t+n},A_{t+n})\)，用实际动作</td></tr>
+<tr><td>(7.5)</td><td>n 步 Sarsa 更新</td><td>与 (7.2) 同形；策略随更新 \(\varepsilon\)-贪心化</td></tr>
+<tr><td>(7.6)</td><td>新式 TD 误差展开</td><td>新旧两版 \(Q\) 错开一格，\(Q\) 在变时仍精确</td></tr>
+<tr><td>(7.7)</td><td>n 步 Expected Sarsa 回报</td><td>末格自举用 \(\bar V\) 而非采样的 \(Q\)；降方差</td></tr>
+<tr><td>(7.8)</td><td>期望近似价值 \(\bar V_t(s)\)</td><td>\(\sum_a\pi(a\mid s)Q_t(s,a)\)；终止状态为 0</td></tr>
+<tr><td>(7.9)</td><td>离策略 n 步 TD 更新</td><td>整个增量乘 \(\rho_{t:t+n-1}\)；同策略退化为 (7.2)</td></tr>
+<tr><td>(7.10)</td><td>重要性采样比乘积 \(\rho_{t:h}\)</td><td>连乘 \(\pi/b\)；需覆盖条件；方差指数增长</td></tr>
+<tr><td>(7.11)</td><td>离策略 n 步 Sarsa 更新</td><td>乘 \(\rho_{t+1:t+n}\)；被学的 \(A_t\) 不修正</td></tr>
+<tr><td>(7.12)</td><td>n 步回报递推形</td><td>\(G_{t:h}=R_{t+1}+\gamma G_{t+1:h}\)；逐决策修正的出发点</td></tr>
+<tr><td>(7.13)</td><td>逐决策离策略回报（状态）</td><td>control variate \((1-\rho_t)V_{h-1}(S_t)\)；\(\rho_t=0\) 时不更新</td></tr>
+<tr><td>(7.14)</td><td>逐决策离策略回报（动作）</td><td>修正项 \(\rho_{t+1}[G_{t+1:h}-Q_{h-1}(\cdot)]\)；期望不变</td></tr>
+<tr><td>(7.15)</td><td>tree backup 一步回报</td><td>即 Expected Sarsa 目标；无重要性采样</td></tr>
+<tr><td>(7.16)</td><td>tree backup n 步递推</td><td>未选动作挂叶、实际动作以 \(\pi\) 概率展开；叶权重和为 1</td></tr>
+<tr><td>(7.17)</td><td>n 步 Q(\(\sigma\)) 回报</td><td>系数 \(\sigma\rho+(1-\sigma)\pi\) 逐格滑动；统一 (7.14) 与 (7.16)</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：目标里估计版本写错（\(V_{t+n-1}\) 不是 \(V_t\)）；忘了更新延迟 \(n\) 步、回合末尾少补最后几个更新；\(t+n\ge T\) 时还加自举项；离策略时 \(\rho\) 乘积范围数错因子（先数目标依赖的动作个数）；(7.13)(7.14)(7.17) 目标内已含比值、更新时又外乘一遍；tree backup 递推方向算反（应从视界倒序）；把 \(\sigma=1\) 同策略说成与 Sarsa 逐条相等（只是期望相等）；以为 \(n\) 越大越好——偏差按 \(\gamma^n\) 降、方差随 \(n\) 涨，离策略时方差还指数涨，最优 \(n\) 几乎总在中间。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch07-n-step-bootstrapping.html">强化学习导论 · 第 7 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

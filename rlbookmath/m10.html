@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>同策略控制与近似 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m10.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-10"><span class="num">10</span> 同策略控制与近似</h1>
+<p>第 9 章把价值估计从表格搬到了参数化函数 \(\hat v(s,\mathbf w)\) 上；这一章把同样的搬法用在<strong>控制</strong>上：近似动作价值 \(\hat q(s,a,\mathbf w)\approx q_*(s,a)\)，其中 \(\mathbf w\in\mathbb R^d\) 是有限维权重向量，动作仍按 \(\varepsilon\)-贪心从 \(\hat q\) 里选。回合制（episodic）情形几乎是直译：把第 6 章 Sarsa 的表格 \(Q(S_t,A_t)\) 换成 \(\hat q(S_t,A_t,\mathbf w)\)，更新从「改一个表项」变成「沿梯度挪 \(\mathbf w\)」，得到半梯度 Sarsa 及其 n 步版（§10.1–10.2）。真正的转折在持续性（continuing）情形：原书主张，一旦有了真正的函数逼近，<strong>折扣设定就必须放弃</strong>，改用平均奖励（average reward）设定与差分价值函数（§10.3–10.5）。理由不是折扣「不好算」，而是它在近似下不再定义一个有意义的策略排序——§10.4 的证明会把这一点算到底。全章编号公式 (10.1)–(10.15)，逐式推导如下；数值例由脚本验算，数字照抄脚本输出。</p>
+<hr>
+<h2 id="s-10-1"><span class="num">10.1</span> 回合制半梯度控制</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-1">原文 §10.1</a></p>
+<p><strong>基础知识。</strong>沿用第 9 章的设定：\(\hat q:\mathcal S\times\mathcal A\times\mathbb R^d\to\mathbb R\) 对 \(\mathbf w\) 可微，\(\alpha&gt;0\) 是步长，\(\gamma\) 是折扣率，终止状态的价值约定为 0。训练样本从第 9 章的 \(S_t\mapsto U_t\) 变成 \((S_t,A_t)\mapsto U_t\)，其中目标 \(U_t\) 是 \(q_\pi(S_t,A_t)\) 的某种近似，可以是蒙特卡洛回报 \(G_t\)，也可以是第 7 章的任一 n 步 Sarsa 回报。预测问题是让 \(\hat q\) 在样本分布上逼近目标。</p>
+<h3 id="s-10-1-1"><span class="num">10.1.1</span> 一般更新 (10.1)：从均方误差到半梯度</h3>
+<p>把目标先当作给定的数，写单样本平方误差 \(\tfrac12\bigl[U_t-\hat q(S_t,A_t,\mathbf w)\bigr]^2\)。对 \(\mathbf w\) 求梯度，链式法则给出 \(-\bigl[U_t-\hat q(S_t,A_t,\mathbf w)\bigr]\nabla\hat q(S_t,A_t,\mathbf w)\)；沿负梯度走一步、步长 \(\alpha\)，就得到</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\Bigl[U_t-\hat q(S_t,A_t,\mathbf w_t)\Bigr]
+\nabla\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">(10.1)</span></div>
+<p>为什么叫<strong>半</strong>梯度：第 9 章已经点明，当 \(U_t\) 本身含 \(\mathbf w_t\)（自举目标）时，真正的梯度还应包括 \(U_t\) 对 \(\mathbf w\) 的导数那一项；半梯度方法把目标当常数、只对被更新的那个 \(\hat q\) 求导。好处是更新形式不变、且在线性情形有收敛与误差界理论；代价是它不是任何一个固定目标函数的真正梯度下降——目标随 \(\mathbf w\) 一起动。读 (10.1) 时把三部分分开看：方括号是误差信号（目标减估计），\(\nabla\hat q\) 是「往哪个方向改 \(\mathbf w\) 才能抬高这个 \((s,a)\) 的估计」，\(\alpha\) 控制步幅。</p>
+<h3 id="s-10-1-2"><span class="num">10.1.2</span> 一步 Sarsa (10.2) 与控制的接法</h3>
+<p>取一步自举目标 \(U_t=R_{t+1}+\gamma\hat q(S_{t+1},A_{t+1},\mathbf w_t)\) 代入 (10.1)，即得回合制半梯度一步 Sarsa：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\Bigl[R_{t+1}
+&+\gamma\hat q(S_{t+1},A_{t+1},\mathbf w_t)\\
+&-\hat q(S_t,A_t,\mathbf w_t)\Bigr]
+\nabla\hat q(S_t,A_t,\mathbf w_t).
+\end{aligned}
+\]
+<span class="eqtag">(10.2)</span></div>
+<p>与表格 Sarsa (6.7) 对比：方括号里是同一个 TD 误差，只是 \(Q\) 换成了 \(\hat q(\cdot,\cdot,\mathbf w_t)\)；差别全在括号外——表格版把误差按比例 \(\alpha\) 加到唯一表项 \(Q(S_t,A_t)\) 上，这里把误差乘上梯度向量加到全部权重上，于是所有与 \((S_t,A_t)\) 共享特征的 \((s,a)\) 的估计被一起改动，这正是泛化的来源、也是干扰的来源。\(S_{t+1}\) 终止时目标退化为 \(R_{t+1}\)（后继项取 0），与表格版同一约定。</p>
+<p><strong>从预测到控制。</strong>预测固定 \(\pi\) 时，(10.2) 与第 9 章 TD(0) 同理收敛，误差界同为 (9.14) 那种形式（渐近误差不超过最佳线性逼近误差的 \(1/\sqrt{1-\gamma}\) 倍量级）。控制则按广义策略迭代（GPI）的老套路接：动作集合离散且不大时，对每个候选动作算 \(\hat q(S_{t+1},a,\mathbf w)\)，贪心动作是 \(\arg\max_a\hat q(S_{t+1},a,\mathbf w)\)，行为策略取它的软化版——\(\varepsilon\)-贪心；选出的 \(A_{t+1}\) 既是下一步实际执行的动作，也进 (10.2) 的目标，所以是同策略方法。连续动作或巨大离散动作集上如何做这一步，原书明说尚无定论（第 13 章的策略参数化是另一条路）。注意顺序与表格 Sarsa 相同：先按当前 \(\mathbf w\) 选 \(A'\)，再用 (10.2) 更新 \(\mathbf w\)，然后 \(S\leftarrow S',A\leftarrow A'\)。</p>
+<h3 id="s-10-1-3"><span class="num">10.1.3</span> 线性情形 (10.3) 与山地车</h3>
+<p>山地车（Example 10.1）用的是线性 \(\hat q\)：状态是连续的位置与速度，三个动作（全油门前进 \(+1\)、全油门倒车 \(-1\)、不踩油门 \(0\)），每步奖励 \(-1\) 直到冲上右端山顶终止。用 8 层瓦片编码（tile coding，§9.5.4）把 \((s,a)\) 变成二值特征向量 \(\mathbf x(s,a)\)，再线性组合：</p>
+<div class="math">
+\[
+\hat q(s,a,\mathbf w)\doteq\mathbf w^\top\mathbf x(s,a)
+=\sum_{i=1}^{d}w_i\,x_i(s,a).
+\]
+<span class="eqtag">(10.3)</span></div>
+<p>线性情形梯度就是特征本身，\(\nabla\hat q(s,a,\mathbf w)=\mathbf x(s,a)\)，(10.2) 变成 \(\mathbf w\leftarrow\mathbf w+\alpha\delta_t\mathbf x(S_t,A_t)\)：只有被激活的瓦片权重被改。8 层瓦片意味着每个 \((s,a)\) 恰有 8 个特征为 1、\(\|\mathbf x\|^2=8\)，于是这一步让 \(\hat q(S_t,A_t)\) 本身改变 \(\alpha\delta_t\|\mathbf x\|^2=8\alpha\delta_t\)。这就是原书步长都写成 \(\alpha/8\) 形式（如 \(0.5/8\)）的原因：除以层数后，\(\alpha\) 才表示「朝目标挪动的比例」。<strong>脚本验算：</strong>\(\alpha=0.5/8=0.0625\)、\(\delta_t=-1\) 时，每个被激活权重改 \(-0.0625\)，而 \(\hat q\) 本身改 \(0.0625\times(-1)\times8=-0.5\)，恰为误差的一半——与表格版 \(\alpha=0.5\) 的效果对齐。忘了除以层数、直接用 \(\alpha=0.5\)，等效步长是 4 倍，足以发散，这是瓦片编码最常见的实现坑。</p>
+<p>山地车的动力学值得一提，因为它解释了任务为何难：位置与速度按 \(x_{t+1}=\mathrm{bound}[x_t+\dot x_{t+1}]\)、\(\dot x_{t+1}=\mathrm{bound}[\dot x_t+0.001A_t-0.0025\cos(3x_t)]\) 更新，引擎推力 \(0.001\) 小于重力分量最大值 \(0.0025\)，全油门也爬不上右坡，必须先倒车上左坡攒动量——局面要先变差才能变好。初始 \(\hat q\equiv0\) 而真值全为负（每步 \(-1\)），这是乐观初始化：即使 \(\varepsilon=0\)，没去过的地方看起来都比去过的地方好，智能体被持续推向未探索区域，直到撞见终点。原书图 10.1 中第 428 步时一个回合都还没完成、车已在谷底来回振荡，正是这个机制；图 10.2 的学习曲线显示 \(\alpha=0.5/8\) 明显优于 \(0.1/8\)。还有一个读图提醒：图 10.1 的数据其实来自第 12 章的半梯度 Sarsa(\(\lambda\))，原书脚注说明一步版行为类似，不要把曲线细节当一步版的精确结果。</p>
+<div class="warn"><span class="tag">坑</span><p>三处易错：其一，(10.2) 的目标与梯度都用更新前的 \(\mathbf w_t\)，实现时先算 \(\delta_t\) 再改 \(\mathbf w\)，不要边改边算后继项；其二，瓦片编码的步长要除以层数（或更一般地意识到 \(\hat q\) 的实际改变量是 \(\alpha\delta_t\|\mathbf x\|^2\)）；其三，乐观初始化带来的探索依赖真值符号——奖励全负时零初始化是乐观的，奖励全正时零初始化反而是悲观的、会抑制探索。</p></div>
+<hr>
+<h2 id="s-10-2"><span class="num">10.2</span> 半梯度 n 步 Sarsa</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-2">原文 §10.2</a></p>
+<p><strong>基础知识。</strong>第 7 章的 n 步方法在「等几步再更新」上插值：目标里前 n 步用真实奖励、之后用估计自举。本节把 n 步回报的目标换成 \(\hat q\) 版，更新仍走 (10.1) 的半梯度形式。</p>
+<h3 id="s-10-2-1"><span class="num">10.2.1</span> n 步回报 (10.4) 的来历</h3>
+<p>从一步目标出发逐层展开：\(U_t=R_{t+1}+\gamma\hat q(S_{t+1},A_{t+1})\) 是「一步真实 + 自举」；把其中的 \(\hat q(S_{t+1},A_{t+1})\) 再换成它的一步目标 \(R_{t+2}+\gamma\hat q(S_{t+2},A_{t+2})\)，得两步目标 \(R_{t+1}+\gamma R_{t+2}+\gamma^2\hat q(S_{t+2},A_{t+2})\)。如此展开 n 次，真实奖励攒满 n 步、自举项被推到 \(t+n\) 时刻：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq R_{t+1}&+\gamma R_{t+2}+\cdots
++\gamma^{n-1}R_{t+n}\\
+&+\gamma^n\hat q(S_{t+n},A_{t+n},\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">(10.4)</span></div>
+<p>适用于 \(t+n&lt;T\)（\(T\) 为终止时刻）；若 \(t+n\ge T\)，回合已结束，\(G_{t:t+n}=G_t\) 即完整蒙特卡洛回报，自举项消失。两个下标细节要看清：自举用的是 \(\mathbf w_{t+n-1}\)——到 \(t+n\) 时刻为止最新的一版权重，因为更新 \((S_t,A_t)\) 的动作发生在 \(t+n\) 时刻、手边只有这一版；奖励的折扣指数从 0 到 \(n-1\)，自举项是 \(\gamma^n\)，与第 7 章表格版 (7.4) 完全平行，只是 \(Q\) 换成 \(\hat q\) 并带上权重下标。</p>
+<h3 id="s-10-2-2"><span class="num">10.2.2</span> n 步更新 (10.5) 与延迟</h3>
+<p>把 (10.4) 作为目标 \(U_t\) 代入 (10.1)，并注意更新发生在 \(t+n\) 时刻、把左端下标写成 \(\mathbf w_{t+n}\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+n}=\mathbf w_{t+n-1}
++\alpha\Bigl[G_{t:t+n}
+&-\hat q(S_t,A_t,\mathbf w_{t+n-1})\Bigr]\\
+&\times\nabla\hat q(S_t,A_t,\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">(10.5)</span></div>
+<p>对 \(0\le t&lt;T\) 成立。伪代码里用 \(\tau=t-n+1\) 表示「此刻正在更新的那个时刻」，存储下标对 \(n+1\) 取模、循环复用缓冲区。n 的作用与第 7 章一致：n 大则目标里真实奖励多、自举偏差小，但方差大且更新延迟 n 步（策略在此期间还在变，目标里的动作序列来自旧策略——同策略下这是可接受的近似，\(\alpha\) 越小越无害）；n 小则相反。山地车上的实测（图 10.3、10.4）：\(n=8\)（配 \(\alpha=0.3/8\)）比 \(n=1\)（配 \(\alpha=0.5/8\)）学得更快、渐近更好；扫 \(\alpha\) 与 n 的细查显示前 50 个回合的平均步数在中间的 \(n=4\) 附近最优，大 n 的标准误也更大（习题 10.3：目标含更多步的随机奖励与动作选择，方差随 n 增长）。「中间程度的自举最好」是全书反复出现的经验规律，这里在函数逼近下依然成立。</p>
+<p>习题 10.1 与 10.2 顺手点破：蒙特卡洛版就是 (10.1) 取 \(U_t=G_t\)、回合结束才更新，不给伪代码是因为它只是 n 步版在 \(n\to\infty\)（或 \(n\) 大于回合长）时的特例，且在山地车上要等整个回合走完才学、初期回合极长，表现必然差得多；Expected Sarsa 版是把 (10.2) 目标里的 \(\hat q(S_{t+1},A_{t+1},\mathbf w_t)\) 换成 \(\sum_a\pi(a\mid S_{t+1})\hat q(S_{t+1},a,\mathbf w_t)\)，其余不变。</p>
+<div class="key"><span class="tag">结果</span><p>回合制部分没有新思想，只有替换：表格 \(Q\) 换成 \(\hat q(\cdot,\cdot,\mathbf w)\)，改表项换成沿 \(\nabla\hat q\) 改 \(\mathbf w\)。一步版 (10.2)、n 步版 (10.5) 都是 (10.1) 换目标。真正的困难不在这里，而在持续性任务里「目标到底该定义成什么」——下一节起换设定。</p></div>
+<hr>
+<h2 id="s-10-3"><span class="num">10.3</span> 平均奖励：持续性任务的新设定</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-3">原文 §10.3</a></p>
+<p><strong>基础知识。</strong>持续性任务没有终止、没有回合，交互无限进行。折扣设定用 \(\gamma&lt;1\) 让无穷回报收敛；平均奖励设定则干脆不折扣——延迟的奖励与即时奖励同等重要——改用「每步平均能拿多少」来评判策略。这是继回合制、折扣制之后的第三种经典设定，在动态规划的经典理论里是主流之一，在强化学习里较少用；本章引入它，是因为折扣设定与函数逼近相冲突（§10.4 证明）。</p>
+<h3 id="s-10-3-1"><span class="num">10.3.1</span> 平均奖励 \(r(\pi)\)：(10.6)–(10.8)</h3>
+<p>策略 \(\pi\) 的质量定义为长期平均每步奖励：</p>
+<div class="math">
+\[
+\begin{aligned}
+r(\pi)&\doteq\lim_{h\to\infty}\frac1h\sum_{t=1}^{h}
+\mathbb E\bigl[R_t\mid S_0,A_{0:t-1}\sim\pi\bigr]\\
+&=\lim_{t\to\infty}
+\mathbb E\bigl[R_t\mid S_0,A_{0:t-1}\sim\pi\bigr]\\
+&=\sum_s\mu_\pi(s)\sum_a\pi(a\mid s)
+\sum_{s',r}p(s',r\mid s,a)\,r .
+\end{aligned}
+\]
+<span class="eqtag">(10.6)(10.7)</span></div>
+<p>第一行是 (10.6)：先对每步奖励取期望、再对时间取平均、最后令时域 \(h\to\infty\)。第二、三行是 (10.7)，成立需要稳态分布 \(\mu_\pi(s)=\lim_{t\to\infty}\Pr\{S_t=s\mid A_{0:t-1}\sim\pi\}\) 存在且与初始状态 \(S_0\) 无关，即 MDP 是遍历的（ergodic）。推导分两步：若 \(\mathbb E[R_t]\) 本身收敛到某个极限，时间平均收敛到同一极限（Cesàro 平均的初等性质：数列收敛则其算术平均收敛到同值），这给出第二行；再把 \(\mathbb E[R_t]\) 按 \(S_{t-1}=s,A_{t-1}=a\) 条件展开、令 \(t\to\infty\) 使 \(\Pr\{S_{t-1}=s\}\to\mu_\pi(s)\)，就得到第三行——\(r(\pi)\) 是稳态分布下单步期望奖励。遍历性是充分而非必要条件：(10.6) 的极限可以在 \(\mu_\pi\) 不存在时仍然存在，习题 10.6 的周期例子就是如此（奖励 \(+1,0,+1,0,\cdots\)，\(r(\pi)=1/2\)，但状态分布永远振荡、(10.7) 的第二行不存在）。最优策略定义为使 \(r(\pi)\) 最大的策略；原书提醒，无折扣持续情形下「最优」有更细的区分（例如平均奖励相同但暂态表现不同），但多数实际场合按 \(r(\pi)\) 排序已足够。</p>
+<p>稳态分布的刻画是「在 \(\mu_\pi\) 下按 \(\pi\) 走一步，分布不变」：</p>
+<div class="math">
+\[
+\sum_s\mu_\pi(s)\sum_a\pi(a\mid s)\,p(s'\mid s,a)
+=\mu_\pi(s').
+\]
+<span class="eqtag">(10.8)</span></div>
+<p>左端是 \(S_t\sim\mu_\pi\) 时 \(S_{t+1}=s'\) 的概率（对 \(s\) 按 \(\mu_\pi\)、对 \(a\) 按 \(\pi\)、对转移按 \(p\) 逐层求和），右端要求它等于 \(\mu_\pi(s')\)。这组方程加上 \(\sum_s\mu_\pi(s)=1\) 决定 \(\mu_\pi\)；§10.4 的证明关键一步正是用 (10.8) 把一层求和消掉。</p>
+<p><strong>数值例（脚本验算）。</strong>两状态 MDP，固定策略下转移矩阵 \(P=\begin{pmatrix}0.7&amp;0.3\\0.2&amp;0.8\end{pmatrix}\)，两状态的单步期望奖励为 \(1\) 与 \(-0.5\)。解 (10.8) 得 \(\mu_\pi=(0.4,0.6)\)（验算 \(\mu_\pi P-\mu_\pi=0\)），于是 \(r(\pi)=0.4\times1+0.6\times(-0.5)=0.1\)。注意权重是稳态占用率而非均匀的 \(1/2,1/2\)：状态 1 停留更久（自环 0.8），把平均奖励从均匀平均的 \(0.25\) 拉低到 \(0.1\)。这也是同策略分布 \(\mu_\pi\) 在第 9 章加权误差里反复出现的原因——长期来看，状态的重要性就是它被访问的频率。</p>
+<h3 id="s-10-3-2"><span class="num">10.3.2</span> 差分回报 (10.9) 与差分价值方程</h3>
+<p>无折扣时普通回报 \(\sum_kR_{t+k}\) 一般发散到 \(\pm\infty\)，没法当价值。修法是每步先减去平均奖励再求和：</p>
+<div class="math">
+\[
+G_t\doteq R_{t+1}-r(\pi)+R_{t+2}-r(\pi)
++R_{t+3}-r(\pi)+\cdots .
+\]
+<span class="eqtag">(10.9)</span></div>
+<p>这叫<strong>差分回报</strong>，对应的价值叫差分价值，记号仍用 \(v_\pi(s)=\mathbb E_\pi[G_t\mid S_t=s]\)、\(q_\pi(s,a)=\mathbb E_\pi[G_t\mid S_t=s,A_t=a]\)（\(v_*,q_*\) 类似）。直觉是：\(r(\pi)\) 是「背景速率」，差分价值只记相对于背景的盈亏——一个状态的差分价值为正，意思是「从这里出发，未来一段时间的奖励会高于平均速率，总盈余这么多」；暂态效应过去后每步盈亏期望趋于 0，总和才有机会收敛。严格说样本级数 (10.9) 未必收敛（习题 10.6 的周期例子里部分和永远振荡），其期望在遍历情形下收敛；(10.13) 给出一个更稳健的定义，见 §10.3.4。</p>
+<p>差分价值的 Bellman 方程由折扣版「删去所有 \(\gamma\)、奖励换成 \(R-r(\pi)\)」得到。以 \(v_\pi\) 为例推导：把 (10.9) 的第一项拆出，\(G_t=\bigl[R_{t+1}-r(\pi)\bigr]+G_{t+1}\)，对 \(S_t=s\) 取期望并按 \(a,s',r\) 条件展开、内层 \(\mathbb E_\pi[G_{t+1}\mid S_{t+1}=s']=v_\pi(s')\)，得</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)&=\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[r-r(\pi)+v_\pi(s')\bigr],\\
+q_\pi(s,a)&=\sum_{s',r}p(s',r\mid s,a)
+\Bigl[r-r(\pi)
++\sum_{a'}\pi(a'\mid s')q_\pi(s',a')\Bigr].
+\end{aligned}
+\]
+</div>
+<p>最优版把 \(\pi\) 换成贪心、\(r(\pi)\) 换成 \(\max_\pi r(\pi)\)：\(v_*(s)=\max_a\sum_{s',r}p(s',r\mid s,a)\bigl[r-\max_\pi r(\pi)+v_*(s')\bigr]\)，\(q_*\) 类似地在后继处取 \(\max_{a'}q_*(s',a')\)。与第 3 章 (3.14)、(3.19)、(3.20) 逐项对照即可，结构没有变。</p>
+<p><strong>差分价值只定到加常数。</strong>这是本节最重要的代数事实：若 \(v_\pi\) 满足上式，把每个状态的价值同加常数 \(c\)，右端也同加 \(c\)（因为 \(\sum_{s'}p=1\)），等式仍成立。所以差分 Bellman 方程的解不唯一，差一个任意整体偏移；有意义的只是价值之差。线性代数上，方程 \((I-P^\pi)v=\bar r-r(\pi)\mathbf 1\) 的系数矩阵 \(I-P^\pi\) 奇异（\(P^\pi\) 有特征值 1），而右端与左零空间正交（\(\mu_\pi^\top(\bar r-r(\pi)\mathbf1)=r(\pi)-r(\pi)=0\)）保证有解、解差一个常数向量。<strong>脚本验算</strong>（续 §10.3.1 的两状态例）：\(\det(I-P)\approx0\)、秩为 1；锚定 \(v_0=0\) 解得 \(v=(0,-3)\)，残差为 0；\(v+7\) 的残差同样为 0。真正被方程决定的是差值 \(v_0-v_1=3\)：在状态 0 出发比在状态 1 出发，未来总盈余多 3。做控制时偏移无关紧要——\(\varepsilon\)-贪心只比较同一状态下各动作的 \(\hat q\)，整体偏移在比较中消掉。</p>
+<h3 id="s-10-3-3"><span class="num">10.3.3</span> 差分 TD 误差 (10.10)(10.11) 与更新 (10.12)</h3>
+<p>把 TD 误差里的 \(\gamma\) 删去、奖励减去平均奖励的当前估计 \(\bar R_t\)（真值 \(r(\pi)\) 未知，只能在线估计），得差分版 TD 误差：</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}-\bar R_t
++\hat v(S_{t+1},\mathbf w_t)-\hat v(S_t,\mathbf w_t),
+\]
+<span class="eqtag">(10.10)</span></div>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}-\bar R_t
++\hat q(S_{t+1},A_{t+1},\mathbf w_t)
+-\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">(10.11)</span></div>
+<p>半梯度 Sarsa 的更新形式不变，只是 \(\delta_t\) 换成 (10.11)：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\,\delta_t\,\nabla\hat q(S_t,A_t,\mathbf w_t),
+\]
+<span class="eqtag">(10.12)</span></div>
+<p>再配上平均奖励估计自己的更新 \(\bar R\leftarrow\bar R+\beta\delta_t\)（\(\beta&gt;0\) 是第二个步长），就是差分半梯度 Sarsa 的完整伪代码：每步执行 \(A\) 得 \((R,S')\)，\(\varepsilon\)-贪心选 \(A'\)，算 \(\delta=R-\bar R+\hat q(S',A',\mathbf w)-\hat q(S,A,\mathbf w)\)，然后 \(\bar R\leftarrow\bar R+\beta\delta\)、\(\mathbf w\leftarrow\mathbf w+\alpha\delta\nabla\hat q(S,A,\mathbf w)\)，\(S\leftarrow S',A\leftarrow A'\)。没有回合、没有终止处理，循环永远进行。原书指出一个局限：它收敛到的不是差分价值本身，而是差分价值加任意偏移（与 §10.3.2 的不唯一性同源），偏移在实践中通常无害，如何消除是开放问题。</p>
+<p><strong>为什么 \(\bar R\) 用 \(\delta_t\) 更新、而不是用 \(R_{t+1}-\bar R_t\)？</strong>两者期望都指向 \(r(\pi)-\bar R_t\)（因为稳态下 \(\mathbb E[\hat q(S_{t+1},A_{t+1})-\hat q(S_t,A_t)]=0\)，望远镜式地平均掉），但方差天差地别。\(\delta_t\) 多出的价值差项相当于提前把「这一步奖励偏低、但走到了好状态」这类可预测的波动记了账，剩下的才是真正的意外。习题 10.8 的三状态环把账算得最干净：状态 A→B→C→A 确定性轮转，到达 A 得奖励 1、其余 0，故 \(r(\pi)=1/3\)。锚定 \(v(A)=0\) 解差分方程得 \(v=(0,\tfrac13,\tfrac23)\)（脚本验算残差为 0，\(v+5\) 残差亦为 0）。若 \(\bar R\) 已等于真值 \(1/3\) 并冻结：误差 \(R_{t+1}-\bar R\) 依次是 \(-\tfrac13,-\tfrac13,+\tfrac23\) 循环，均方为 \(2/9\approx0.222\)，拿它更新 \(\bar R\) 会让估计永远被这组周期噪声推来推去；而 \(\delta_t\)（用 (10.10) 与精确 \(v\)）<strong>恒为 0</strong>——价值差恰好抵消奖励的周期波动。若 \(\bar R\) 偏高了 \(0.2\)，\(\delta_t\) 恒为 \(-0.2\)，是纯粹的纠偏信号、毫无噪声。用 \(\delta_t\) 更新 \(\bar R\)，等于让价值函数先解释掉可预测部分，\(\bar R\) 只对剩余的系统性偏差作出反应。</p>
+<p><strong>为什么是双时间尺度？</strong>\(\mathbf w\) 与 \(\bar R\) 互相耦合：\(\delta_t\) 同时依赖两者，\(\bar R\) 错了会把所有价值的水平一起拖偏，\(\mathbf w\) 没学好又会污染喂给 \(\bar R\) 的 \(\delta_t\)。解耦的办法是让两者以不同速度动——这正是随机逼近里双时间尺度的标准图景。\(\beta\) 取小（习题 10.9 明说 \(\beta\) 需要相当小），\(\bar R\) 是慢变量：它对 \(\delta_t\) 做长时间平均，得到的是长期平均奖励的稳定估计，不被单步噪声左右；在 \(\mathbf w\) 看来，\(\bar R\) 在自己收敛的时间尺度上近似常数，于是 (10.12) 近似为「目标固定」的半梯度更新，可以先收敛到与当前 \(\bar R\)、当前策略相配的差分价值（差一个偏移）。反过来在 \(\bar R\) 的慢尺度上，\(\mathbf w\) 近似已处在平衡，\(\delta_t\) 的平均只反映 \(\bar R\) 与 \(r(\pi)\) 的差距，纠偏方向干净。若 \(\beta\) 与 \(\alpha\) 同量级甚至更大，\(\bar R\) 追着噪声跑、目标水平乱晃，\(\mathbf w\) 永远在追一个移动的靶子，偏移还会随机游走。代价在另一头：\(\beta\) 太小则 \(\bar R\) 长时间带着初值偏差（初值常取 0），早期 \(\delta_t\) 系统性偏向一侧、价值水平整体错位；习题 10.9 建议用习题 2.7 的无偏常步长技巧（步长先大后衰减到常数）来兼顾。策略本身也在 \(\varepsilon\)-贪心下缓慢变化、\(r(\pi)\) 随之漂移，所以 \(\bar R\) 不能用样本平均那种步长趋于 0 的估法，必须保留常步长的跟踪能力——慢，但不能停。</p>
+<h3 id="s-10-3-4"><span class="num">10.3.4</span> 差分价值的稳健定义 (10.13)</h3>
+<p>周期例子里 (10.9) 的级数不收敛，需要修补。习题 10.6 给出的定义是先折扣、再令 \(\gamma\to1\)：</p>
+<div class="math">
+\[
+v_\pi(s)\doteq\lim_{\gamma\to1}\lim_{h\to\infty}
+\sum_{t=0}^{h}\gamma^t
+\Bigl(\mathbb E_\pi[R_{t+1}\mid S_0=s]-r(\pi)\Bigr).
+\]
+<span class="eqtag">(10.13)</span></div>
+<p>内层是折扣化的差分回报期望，外层去掉折扣。周期奖励 \(+1,0\) 交替、\(r(\pi)=1/2\)：从 A 出发（先得 \(+1\)）级数是 \(\tfrac12-\tfrac12\gamma+\tfrac12\gamma^2-\cdots=\tfrac{1}{2(1+\gamma)}\to\tfrac14\)；从 B 出发（先得 \(0\)）得 \(-\tfrac{1}{2(1+\gamma)}\to-\tfrac14\)（脚本验算）。两者之差 \(1/2\) 正是「先拿 1 还是先拿 0」的一步之差。(10.13) 还顺带选定了 §10.3.2 里任意的偏移：它给出的解满足 \(\mu_\pi^\top v_\pi=0\)。三状态环按 (10.13) 的值是 \((-\tfrac13,0,\tfrac13)\)，即锚定解 \((0,\tfrac13,\tfrac23)\) 减去其均值 \(\tfrac13\)；两状态例是 \((1.8,-1.2)\)，即 \((0,-3)\) 加 \(1.8\) 使 \(\mu_\pi^\top v=0.4\times1.8+0.6\times(-1.2)=0\)（脚本验算）。这与折扣价值的极限一致：\(\gamma\to1\) 时 \(v_\gamma-\frac{r(\pi)}{1-\gamma}\) 收敛到 (10.13) 的差分价值——§10.4 还会用到这个分解。</p>
+<h3 id="s-10-3-5"><span class="num">10.3.5</span> 例：接入控制排队（Example 10.2）</h3>
+<p>10 台服务器、四种优先级（奖励 1、2、4、8，均匀随机到达）的顾客排队：每步决定接受队首顾客（占一台空闲服务器、立即得对应奖励）或拒绝（得 0）；无空闲服务器时只能拒绝。每台忙碌服务器每步以概率 \(p=0.06\) 变空闲。状态是（空闲服务器数，队首优先级），共 \(11\times4\) 个状态、2 个动作，原书用表格版差分半梯度 Sarsa（\(\alpha=\beta=0.01\)、\(\varepsilon=0.1\)）跑 200 万步，学得 \(\bar R\approx2.31\)，策略形态是：优先级越高越值得接受，空闲服务器越少越挑剔——本质是机会成本的定价，占一台服务器平均 \(1/0.06\approx16.7\) 步，期间可能错过高优先级顾客。</p>
+<p><strong>简化账（脚本验算）。</strong>先算容量上限：10 台服务器全忙时完成率至多 \(10\times0.06=0.6\) 个/步；盲目全接受时平均每单奖励 \((1+2+4+8)/4=3.75\)，但到达率 1/步远超容量，服务器将长期全满、大量顾客被迫拒绝。只接受优先级 \(\ge4\) 的顾客：到达率 \(0.5\)/步、平均奖励 6，若全接受平均忙碌 \(0.5/0.06\approx8.33\) 台，接近满载、仍有阻塞；只接受优先级 8：奖励率上限 \(0.25\times8=2.0\)，低于原书学得的 2.31，说明最优策略必然也接一部分低优先级顾客来填空闲。再用相对价值迭代精确解这个平均奖励 MDP（脚本按「接受后忙碌服务器各自以 0.06 概率释放、下一顾客优先级均匀」的时序约定）：最优平均奖励 \(r^*\approx2.748\)，最优策略为优先级 4、8 只要有空闲就接受，优先级 2 在空闲 \(\ge4\) 台时接受，优先级 1 永不接受（空闲 10 台时接受的优势也只有 \(-0.003\)，几乎无差异）。对最优价值做 \(\varepsilon=0.1\) 贪心的策略，精确平均奖励为 \(2.546\)；原书学得的 \(\bar R\approx2.31\) 还在其下，与原书自注「图右侧下降大概是数据不足、许多状态从未经历」一致——200 万步、常步长、\(\varepsilon\) 探索下 \(\bar R\) 仍在爬升途中，不应把 2.31 当最优值。差分价值的形态也对得上：脚本中优先级 8 的最优动作差分价值随空闲数从 0 到 10 单调上升（锚定在空闲 10 台处为 0 时，空闲 0 台处约为 \(-25.5\)），空闲服务器本身就是「未来盈余」的载体。</p>
+<div class="warn"><span class="tag">坑</span><p>平均奖励设定三处易错：其一，\(r(\pi)\) 是稳态占用加权的平均，不是状态上均匀平均，更不是某条轨迹的有限时平均的期望之外的东西；其二，差分价值的绝对水平无意义，比较不同运行、不同算法的 \(\hat q\) 水平前必须先对齐偏移，只比差值；其三，\(\bar R\) 与 \(\mathbf w\) 的步长不能同等对待——\(\beta\) 要小到让 \(\bar R\) 成为慢变量，但又不能衰减到 0，否则跟不上策略改善带来的 \(r(\pi)\) 漂移。</p></div>
+<hr>
+<h2 id="s-10-4"><span class="num">10.4</span> 折扣设定的退场</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-4">原文 §10.4</a></p>
+<p>这一节没有编号公式，它证明本章最反直觉的论断：<strong>在持续性任务 + 函数逼近下，折扣率对问题定义毫无作用</strong>。先想极端情形：特征向量全都相同，状态之间毫无区别，手里只有奖励序列（和动作）。此时评判策略只能靠对奖励做某种平均。平均奖励设定是直接对奖励取时间平均；折扣设定则是对每个时刻算折扣回报、再对时刻平均（没有特殊时刻，只能如此）。关键观察是：每个奖励 \(R_t\) 会在各个回报里各出现一次——在 \(G_{t-1}\) 里不折扣、在 \(G_{t-2}\) 里折扣一次、在 \(G_{t-1000}\) 里折扣 999 次——总权重 \(1+\gamma+\gamma^2+\cdots=1/(1-\gamma)\)，与 \(t\) 无关。于是折扣回报的时间平均恰是平均奖励的 \(1/(1-\gamma)\) 倍，两种设定给出的策略排序完全相同，\(\gamma\) 取何值（甚至取 0）都不影响排序。</p>
+<h3 id="s-10-4-1"><span class="num">10.4.1</span> 一般证明：\(J(\pi)=r(\pi)/(1-\gamma)\)</h3>
+<p>把上述对称性论证写成一般形式。设想用同策略分布加权的折扣价值来定义目标（\(v_\pi\) 此处是折扣价值）：\(J(\pi)=\sum_s\mu_\pi(s)v_\pi(s)\)。逐步展开：</p>
+<div class="math">
+\[
+\begin{aligned}
+J(\pi)
+&=\sum_s\mu_\pi(s)\sum_a\pi(a\mid s)
+\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_\pi(s')\bigr]
+&&\text{(Bellman 方程)}\\
+&=r(\pi)+\gamma\sum_{s'}\mu_\pi(s')v_\pi(s')
+&&\text{(由 (10.7)(10.8))}\\
+&=r(\pi)+\gamma J(\pi).
+\end{aligned}
+\]
+</div>
+<p>第二步是全证的枢纽，分两半：奖励部分 \(\sum_s\mu_\pi(s)\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)r\) 正是 (10.7) 的 \(r(\pi)\)；价值部分先把 \(\sum_rp(s',r\mid s,a)\) 合并为 \(p(s'\mid s,a)\)，再交换求和次序，内层 \(\sum_s\mu_\pi(s)\sum_a\pi(a\mid s)p(s'\mid s,a)\) 由稳态方程 (10.8) 等于 \(\mu_\pi(s')\)，于是价值部分塌缩回 \(\gamma\sum_{s'}\mu_\pi(s')v_\pi(s')=\gamma J(\pi)\)。解出 \(J(\pi)=r(\pi)+\gamma J(\pi)\)，即</p>
+<div class="math">
+\[
+J(\pi)=\frac{r(\pi)}{1-\gamma}
+=r(\pi)+\gamma r(\pi)+\gamma^2r(\pi)+\cdots .
+\]
+</div>
+<p>所以按 \(J(\pi)\) 排序与按 \(r(\pi)\) 排序恒等，折扣率不影响排序。<strong>脚本验算</strong>（两状态例，\(r(\pi)=0.1\)）：\(\gamma=0.9\) 时折扣价值 \(v_\gamma\approx(2.636,-0.091)\)，\(\mu_\pi^\top v_\gamma=1.000=r(\pi)/(1-\gamma)\)；\(\gamma=0.99\) 时 \(v_\gamma\approx(11.782,8.812)\)，加权平均 \(10.000\)；\(\gamma=0.999\) 时为 \(100.000\)。同时 \(v_\gamma-\frac{r(\pi)}{1-\gamma}\) 随 \(\gamma\to1\) 趋于 \((1.8,-1.2)\)，正是 §10.3.4 的差分价值——折扣价值 = 一个与状态无关的爆炸项 \(\frac{r(\pi)}{1-\gamma}\) 加差分价值。状态之间真正的区别全在差分部分，折扣只是给所有状态同加一个大常数。</p>
+<h3 id="s-10-4-2"><span class="num">10.4.2</span> 后果：\(\gamma\) 从问题参数降为算法参数</h3>
+<p>证明的杀伤力在于：函数逼近下我们能优化的至多是同策略分布上的加权误差，而那个目标对 \(\gamma\) 完全不敏感。于是折扣不再定义「想要什么」，它至多是解法内部的一个旋钮（影响自举的偏差—方差、有效时域 \(1/(1-\gamma)\)），从问题参数降格为算法参数。更糟的是，折扣版半梯度算法优化的并不是 \(J(\pi)\) 本身（它找的是投影 Bellman 方程的不动点），所以连「优化 \(J\) 等于优化 \(r(\pi)\)」的保证也拿不到——用折扣算法解持续性问题，没有任何保证它在优化平均奖励。</p>
+<p>根源在策略改进定理的丧失。表格情形下（§4.2），对 \(q_\pi\) 贪心化保证新策略处处不差，这是全部控制理论的支柱；函数逼近下 \(\hat q\) 只是近似，对它贪心化只保证在被采样、被表示到的地方看起来变好，整体策略可能变差。原书直言：这不只是折扣设定的毛病，回合制与平均奖励设定同样没有局部改进保证，\(\varepsilon\)-贪心化甚至可能让策略在几个好策略之间来回跳动（chattering）而不收敛。这是动作价值类方法至今的理论空缺；第 13 章的策略梯度定理是参数化策略一侧的对应物。实践含义很具体：持续性任务里若仍用折扣版 Sarsa/Q-learning 加函数逼近（很多深度 RL 实现正是如此），\(\gamma\) 应被理解为控制自举时域的超参数、按效果调，而不是「任务的折扣率」；想要与问题定义对齐的保证，就用本章的差分版。</p>
+<div class="key"><span class="tag">结果</span><p>\(J(\pi)=r(\pi)/(1-\gamma)\)：同策略分布下平均的折扣价值与平均奖励只差常数倍，\(\gamma\) 不改变策略排序。折扣在持续性 + 近似下定义不了问题，只能当算法旋钮；问题定义改由 \(r(\pi)\) 承担，价值改由差分价值承担。</p></div>
+<hr>
+<h2 id="s-10-5"><span class="num">10.5</span> 差分半梯度 n 步 Sarsa</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-5">原文 §10.5</a></p>
+<p><strong>基础知识。</strong>把 §10.2 的 n 步构造搬到差分设定：n 步回报里每步奖励减去 \(\bar R\)、不折扣、自举项是差分 \(\hat q\)。持续性任务没有终止时刻 \(T\)，伪代码相应简化。</p>
+<p>n 步差分回报定义为</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq{}&R_{t+1}-\bar R_{t+n-1}
++\cdots+R_{t+n}-\bar R_{t+n-1}\\
+&+\hat q(S_{t+n},A_{t+n},\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">(10.14)</span></div>
+<p>与 (10.4) 对照读：\(\gamma\) 的幂全部消失，每步奖励多减一个 \(\bar R\)。下标细节：n 步里减的都是同一个 \(\bar R_{t+n-1}\)——更新发生在 \(t+n\) 时刻、手边最新的一版估计，而不是各步当时那版 \(\bar R_{t+k}\)。这样写的好处是 \(\delta_t\) 对 \(\bar R\) 的依赖干净：\(G_{t:t+n}\) 里 \(\bar R\) 共出现 n 次，\(\bar R\) 偏高 \(e\) 就让目标偏低 \(ne\)，纠偏信号随 n 放大（这也是 \(\beta\) 在大 n 时更要小的原因之一）。形式上原书仍写 \(t+n&lt;T\) 与 \(t+n\ge T\) 时 \(G_{t:t+n}=G_t\) 的约定，但持续性任务里 \(T=\infty\)，后一支永不触发。</p>
+<p>n 步 TD 误差随之定义为目标减当前估计：</p>
+<div class="math">
+\[
+\delta_t\doteq G_{t:t+n}-\hat q(S_t,A_t,\mathbf w),
+\]
+<span class="eqtag">(10.15)</span></div>
+<p>然后照常套用 (10.12) 的半梯度更新 \(\mathbf w\leftarrow\mathbf w+\alpha\delta_t\nabla\hat q(S_t,A_t,\mathbf w)\)，并用同一个 \(\delta_t\) 更新 \(\bar R\leftarrow\bar R+\beta\delta_t\)。伪代码与 §10.2 同构：存储下标对 \(n+1\) 取模，\(\tau=t-n+1\) 为正在更新的时刻，\(\delta\) 写成 \(\sum_{i=\tau+1}^{\tau+n}(R_i-\bar R)+\hat q(S_{\tau+n},A_{\tau+n},\mathbf w)-\hat q(S_\tau,A_\tau,\mathbf w)\)。一步版是 \(n=1\) 的特例，此时 (10.14)(10.15) 退回 (10.11)。n 的取舍与回合制相同：大 n 自举偏差小、方差与延迟大；差分设定多一条，n 步里每步的 \(-\bar R\) 使 \(\bar R\) 的估计误差被放大 n 倍进 \(\delta_t\)，\(\bar R\) 还没学准的早期，大 n 的目标系统性偏移也更大。习题 10.9 的无偏常步长技巧正是针对 \(\bar R\) 的早期偏差：给 \(\beta\) 配一个随步数衰减到常数的等效步长（形如习题 2.7 的 \(\bar o\) 递推），让 \(\bar R\) 初期快速跟上、后期保持慢变量的稳定与跟踪能力。</p>
+<div class="warn"><span class="tag">坑</span><p>(10.14) 里减的是同一个 \(\bar R_{t+n-1}\) 共 n 次，不是逐步的历史 \(\bar R\)；实现 n 步差分 Sarsa 时若在存奖励的同时存下当时的 \(\bar R\) 并逐步相减，得到的是另一个算法，\(\delta_t\) 对当前 \(\bar R\) 的纠偏强度也随之改变。另一个易错点是把回合制的 \(\gamma^n\) 顺手带进来——差分设定没有折扣，自举项系数是 1。</p></div>
+<hr>
+<h2 id="s-10-6"><span class="num">10.6</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch10-on-policy-control-with-approximation.html#s-10-6">原文 §10.6</a></p>
+<p>全章逻辑链：回合制控制是直译——半梯度更新 (10.1) 换一步目标得 Sarsa (10.2)、换 n 步目标得 (10.5)，线性瓦片编码 (10.3) 在山地车上验证；持续性控制则换了问题定义——策略质量是平均奖励 \(r(\pi)\)（(10.6)(10.7)，稳态分布满足 (10.8)），价值是差分价值（回报 (10.9)、稳健定义 (10.13)），只定到加常数；算法随之差分化，TD 误差 (10.10)(10.11)、更新 (10.12)、n 步版 (10.14)(10.15)，并多出一个慢变量 \(\bar R\) 用 \(\delta_t\) 做双时间尺度更新。换设定的理由是 §10.4 的证明：\(J(\pi)=r(\pi)/(1-\gamma)\)，折扣在近似下不定义排序。接入控制例显示差分 Sarsa 能在无折扣、无回合的任务上学出带机会成本定价的策略（学得 \(\bar R\approx2.31\)，脚本精确解的最优为 \(2.748\)、\(\varepsilon\)-贪心版 \(2.546\)）。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(10.1)</td><td>动作价值的半梯度更新</td><td>目标 \(U_t\) 当常数；一切更新的母式</td></tr>
+<tr><td>(10.2)</td><td>回合制半梯度一步 Sarsa</td><td>同策略 \(\varepsilon\)-贪心；固定 \(\pi\) 时误差界如 (9.14)</td></tr>
+<tr><td>(10.3)</td><td>线性 \(\hat q=\mathbf w^\top\mathbf x(s,a)\)</td><td>梯度即特征；瓦片编码步长除以层数</td></tr>
+<tr><td>(10.4)</td><td>回合制 n 步回报</td><td>自举用 \(\mathbf w_{t+n-1}\)；\(t+n\ge T\) 时为 \(G_t\)</td></tr>
+<tr><td>(10.5)</td><td>半梯度 n 步 Sarsa 更新</td><td>延迟 n 步更新；中间 n 最优</td></tr>
+<tr><td>(10.6)</td><td>\(r(\pi)\) 的时间平均定义</td><td>不要求遍历；策略排序的标尺</td></tr>
+<tr><td>(10.7)</td><td>\(r(\pi)\) 的稳态形式</td><td>需 \(\mu_\pi\) 存在且与 \(S_0\) 无关</td></tr>
+<tr><td>(10.8)</td><td>稳态分布方程</td><td>\(\mu_\pi\) 在 \(\pi\) 下一步不变</td></tr>
+<tr><td>(10.9)</td><td>差分回报</td><td>每步减 \(r(\pi)\)；样本级数未必收敛</td></tr>
+<tr><td>(10.10)</td><td>差分 TD 误差（状态版）</td><td>用估计 \(\bar R_t\) 代 \(r(\pi)\)</td></tr>
+<tr><td>(10.11)</td><td>差分 TD 误差（动作版）</td><td>无折扣；偏移不变</td></tr>
+<tr><td>(10.12)</td><td>差分半梯度 Sarsa 更新</td><td>配 \(\bar R\leftarrow\bar R+\beta\delta_t\)，\(\beta\) 小</td></tr>
+<tr><td>(10.13)</td><td>差分价值的折扣极限定义</td><td>周期情形亦有定义；选定 \(\mu_\pi^\top v_\pi=0\) 的偏移</td></tr>
+<tr><td>(10.14)</td><td>n 步差分回报</td><td>减同一个 \(\bar R_{t+n-1}\) 共 n 次</td></tr>
+<tr><td>(10.15)</td><td>n 步差分 TD 误差</td><td>目标减估计；\(n=1\) 退回 (10.11)</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：瓦片编码忘记步长除以层数；(10.2)(10.5) 里先改 \(\mathbf w\) 再算目标；把持续性任务的 \(\gamma\) 当问题参数调、指望它改变最优策略；比较差分价值的绝对水平而不对齐偏移；\(\bar R\) 用 \(R_{t+1}-\bar R_t\) 更新而非 \(\delta_t\)，把可预测波动当噪声喂给慢变量；\(\beta\) 与 \(\alpha\) 同量级，破坏双时间尺度；\(\beta\) 衰减到 0，跟不上策略改善；(10.14) 逐步减历史 \(\bar R\) 或顺手带上 \(\gamma^n\)；把接入控制学得的 \(2.31\) 当最优平均奖励（精确最优约 \(2.748\)）；把山地车图 10.1 当一步 Sarsa 的数据（实为 Sarsa(\(\lambda\))）。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch10-on-policy-control-with-approximation.html">强化学习导论 · 第 10 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

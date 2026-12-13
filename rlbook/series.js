@@ -8,6 +8,10 @@ window.SERIES = {
     { file: 'ch03-finite-markov-decision-processes.html', num: '3', title: '有限马尔可夫决策过程' },
     { file: 'ch04-dynamic-programming.html', num: '4', title: '动态规划' },
     { file: 'ch05-monte-carlo-methods.html', num: '5', title: '蒙特卡洛方法' },
-    { file: 'ch06-temporal-difference-learning.html', num: '6', title: '时序差分学习' }
+    { file: 'ch06-temporal-difference-learning.html', num: '6', title: '时序差分学习' },
+    { file: 'ch07-n-step-bootstrapping.html', num: '7', title: 'n 步自举' },
+    { file: 'ch08-planning-and-learning-with-tabular-methods.html', num: '8', title: '表格型方法的规划与学习' },
+    { file: 'ch09-on-policy-prediction-with-approximation.html', num: '9', title: '同策略预测与近似' },
+    { file: 'ch10-on-policy-control-with-approximation.html', num: '10', title: '同策略控制与近似' }
   ]
 };

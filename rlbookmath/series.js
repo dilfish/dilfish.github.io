@@ -7,6 +7,10 @@ window.SERIES = {
     { file: 'm03.html', num: '3', title: '有限马尔可夫决策过程' },
     { file: 'm04.html', num: '4', title: '动态规划' },
     { file: 'm05.html', num: '5', title: '蒙特卡洛方法' },
-    { file: 'm06.html', num: '6', title: '时序差分学习' }
+    { file: 'm06.html', num: '6', title: '时序差分学习' },
+    { file: 'm07.html', num: '7', title: 'n 步自举' },
+    { file: 'm08.html', num: '8', title: '表格型方法的规划与学习' },
+    { file: 'm09.html', num: '9', title: '同策略预测与近似' },
+    { file: 'm10.html', num: '10', title: '同策略控制与近似' }
   ]
 };
