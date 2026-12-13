@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>神经科学 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m15.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-15"><span class="num">15</span> 神经科学</h1>
+<p>本章问的是一个对应问题：前面十四章里纯计算的信号——奖励 \(R_t\)、价值 \(V\)、TD 误差 \(\delta\)——在哺乳动物脑里有没有生理对应物？原书的回答是：有，而且对应得最紧的一条是<strong>多巴胺神经元的相位性（phasic）活动对应 TD 误差</strong>，即奖励预测误差（reward prediction error, RPE）假说。本章公式很少：全章编号公式只有 (15.1)–(15.3) 三条，全部出现在 §15.8 的 actor–critic 学习规则里，本伴读逐式推导；其余关键的无编号式（TD 误差的时间下标、多巴胺放电率的编码式、CSC 链上的转移账、actor–critic 更新组、享乐神经元与集体学习的形式化、成瘾模型）由本伴读自编号（伴 1）–（伴 10），带「伴」字的编号不是原书编号，其中（伴 8）–（伴 10）是把原书的文字主张写成方程的重构，会逐处声明。数值例全部由脚本验算，数字照抄脚本输出。没有公式的节（§15.1、§15.5、§15.11 等）只交代与方程有关的事实，不复述原书的实验叙事。</p>
+<p>先把全章的账本预告一句：本章所有现象——未预测奖励引起爆发、反应向最早预测线索转移、完全预测的奖励不再引起反应、奖励省略时活动跌破基线——都只是同一条方程 \(\delta_{t-1}=R_t+\gamma V(S_t)-V(S_{t-1})\) 在 \(V\) 学习前后的四种取值。把这条式子的账算清，实验图就只是它的四张快照。</p>
+<hr>
+<h2 id="s-15-1"><span class="num">15.1</span> 神经科学基础：后面方程要用的四个词</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-1">原文 §15.1</a></p>
+<p><strong>基础知识。</strong>本节无公式，只需四个定义，后文的方程直接用它们。其一，<strong>放电率</strong>：神经元的输出是动作电位（spike）序列，模型里用单位时间平均 spike 数这个非负实数代表它——非负性是 §15.3 编码式（伴 2）必须加基线的原因。其二，<strong>背景活动与相位性活动</strong>：背景活动是与任务无关时的放电水平，相位性活动是刺激驱动的短暂爆发或停顿；RPE 假说说的是相位性成分，背景水平在方程里就是常数项 \(b_t\)。其三，<strong>突触效能</strong>（synaptic efficacy）：一个突触对突触后神经元影响的强弱，它在方程里就是权重 \(w_i\) 或 \(\theta_i\)，学习即改效能。其四，<strong>神经调质</strong>（neuromodulator）：多巴胺这类不做快速兴奋/抑制、而是调节突触可塑性的递质；一小簇细胞体、极广的轴突分支（axonal arbor），使它天然适合广播一个标量信号——在方程里就是同一个 \(\delta_t\) 同时乘进 critic 与 actor 的全部突触更新（§15.8）。</p>
+<hr>
+<h2 id="s-15-2"><span class="num">15.2</span> 四种信号：奖励、强化、价值、预测误差</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-2">原文 §15.2</a></p>
+<p><strong>基础知识。</strong>本节的全部工作是把四个容易混的词钉在方程的不同位置上。<strong>奖励信号</strong> \(R_t\) 定义问题本身；原书强调脑里大概不存在单一的「总奖励信号」，\(R_t\) 是许多子系统评估结果的抽象汇总。<strong>价值信号</strong> \(V\) 或 \(Q\) 是对未来累积奖励的预测。<strong>预测误差</strong>是期望与实际之差，奖励预测误差特指奖励的期望与实际之差。<strong>强化信号</strong>是真正驱动参数改变的量——对 TD 方法它不是 \(R_t\)，而是 TD 误差。本节给出的 TD 误差写法带一个容易读错的时间下标，值得单独编号：</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta_{t-1}
+&=R_t+\gamma V(S_t)-V(S_{t-1}),\\
+\delta_t
+&=R_{t+1}+\gamma V(S_{t+1})-V(S_t).
+\end{aligned}
+\]
+<span class="eqtag">（伴 1）</span></div>
+<p>两行是同一个定义（第 6 章 (6.5)）的两种下标：本书正文的 \(\delta_t\) 要等 \(R_{t+1}\) 与 \(S_{t+1}\) 出现后才可得，所以「时刻 \(t\) 手里能用的 TD 误差」严格说是 \(\delta_{t-1}\)。神经科学文献里写的 \(\delta_t\) 通常就是本书的 \(\delta_{t-1}\)，原书脚注明确提醒了这点。时间步取得很小时这一格平移不重要，但读文献对齐时序时必须先换算，否则会把「对线索的反应」和「对奖励的反应」错位一格。本章的 \(\delta\) 默认<strong>不依赖动作</strong>（状态价值的 TD 误差），不是 Sarsa/Q-learning 里依赖动作的那种；这不是说后者与脑无关，而是已知的对应证据都建立在前者上。</p>
+<p>还有一个区分后面反复用：Rescorla–Wagner 误差（第 14 章 (14.3)）是「实际奖励减预测奖励」的单步误差，只在奖励出现时非零；TD 误差（伴 1）多出 \(\gamma V(S_t)-V(S_{t-1})\) 一项，<strong>没有奖励的转移也能产生误差</strong>——只要新状态的价值与旧状态不同。§15.5 的实验之所以能区分两者，靠的正是这一项：反应能转移到奖励之前的线索上，RW 误差做不到，TD 误差自动做到（§15.6 算账）。</p>
+<div class="warn"><span class="tag">坑</span><p>把多巴胺活动读成 \(R_t\) 是本章要纠正的头号误读。按（伴 1），强化信号是 \(\delta\)：\(R_t\) 只是其中一项，\(V\) 的差分可以把它完全抵消——奖励发生了、\(\delta\) 却为零，是完全预测时的常态，不是例外。</p></div>
+<hr>
+<h2 id="s-15-3"><span class="num">15.3</span> 奖励预测误差假说：编码方程</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-3">原文 §15.3</a></p>
+<p>假说由 Montague、Dayan 与 Sejnowski（1996）明确提出：多巴胺神经元相位性活动的功能之一，是把「新旧未来奖励估计之差」广播到全脑。把它写成方程需要两个建模假设。假设一处理非负性：放电率不能为负，而 \(\delta\) 可以，所以与多巴胺活动对应的量是 \(\delta\) 加背景放电率：</p>
+<div class="math">
+\[
+\begin{aligned}
+\text{放电率}_t
+&=b_t+\delta_{t-1}\\
+&=b_t+R_t+\gamma V(S_t)-V(S_{t-1}).
+\end{aligned}
+\]
+<span class="eqtag">（伴 2）</span></div>
+<p>其中 \(b_t\ge 0\) 是背景放电率。读（伴 2）的方式：\(\delta_{t-1}&gt;0\) 是基线之上的爆发，\(\delta_{t-1}=0\) 是维持基线，\(\delta_{t-1}&lt;0\) 是跌破基线的停顿（pause）。注意一个原书没展开的约束：放电率本身非负，所以（伴 2）作为字面等式要求 \(b_t+\delta_{t-1}\ge 0\)；负误差的幅度若超过 \(b_t\)，编码必然饱和或非线性——这意味着负 RPE 的动态范围被基线水平卡住，正 RPE 没有这个上限。这是编码方式自带的不对称，解读「停顿深度」时不能把它当作与爆发高度对称的量表（此为本伴读由（伴 2）推出的提醒，不是原书结论）。</p>
+<p>假设二处理状态表示：Montague 等人用<strong>完全串行复合（complete serial compound, CSC）表示</strong>——线索之后每个时间步都有一个专属的内部刺激，持续到奖励出现。于是「线索后第 \(k\) 步」是一个独立状态、可以有独立的价值，\(\delta\) 因此对奖励出现的<strong>时机</strong>敏感。若表示里没有时间信息（线索全程同一个状态），\(V\) 就无法区分「奖励还远」与「奖励将至」，时序细节必然对不上——§15.6 末尾的提前奖励失配，根源就在表示而不在 \(\delta\) 的定义。表示选得对不对，决定对应关系的精细程度；这是全章反复出现的方法论要点。</p>
+<p>假说的四条可检验预测，全部是（伴 1）（伴 2）的直接读数：(1) 相位性反应只出现在未预测的奖励事件上；(2) 学习早期中性线索不引起反应，线索获得预测价值后开始引起反应；(3) 若更早的线索可靠地预测已获价值的线索，反应转移到更早的线索、后者处消失；(4) 学习后省略已预测的奖励，活动在预期时刻跌破基线。§15.6 将逐条算出这四种情形下 \(\delta\) 的值。</p>
+<hr>
+<h2 id="s-15-4"><span class="num">15.4</span> 多巴胺：信号是 \(\delta\) 不是 \(R_t\)</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-4">原文 §15.4</a></p>
+<p><strong>基础知识。</strong>多巴胺神经元的胞体主要位于中脑的黑质致密部（SNpc）与腹侧被盖区（VTA），轴突广泛投射到纹状体等结构。旧观点认为多巴胺广播奖励信号，源于 Olds 与 Milner（1954）的电刺激自刺激实验：刺激多巴胺通路是极强的强化物。RPE 假说与旧观点的调和点在方程里一句话说清：相位性反应对应 \(\delta_{t-1}=R_t+\gamma V(S_t)-V(S_{t-1})\) 而非 \(R_t\)；而 \(\delta\) 恰恰是 actor–critic 与经典条件反射 TD 模型里的强化信号，所以「刺激多巴胺通路能强化行为」与「多巴胺信号是预测误差」不矛盾——人工制造的爆发等于人工注入一个正的 \(\delta\)，学习规则照单全收。光遗传学实验正是这样验证的：在奖励被省略、活动本应停顿的时刻人工制造爆发，消退被阻止、本应被阻断（blocking）的学习恢复发生——用方程说，人为把 \(\delta\) 从负值改写成正值，更新方向随之反转。</p>
+<p>同时记住假说的边界：多巴胺参与动机、动作选择、成瘾、精神分裂症与帕金森病等众多过程，厌恶情境中的作用仍有争议，非哺乳动物中功能甚至相反（果蝇中多巴胺爆发起惩罚作用）。（伴 2）描述的是哺乳动物多巴胺相位性活动的一个功能，不是多巴胺的全部。</p>
+<hr>
+<h2 id="s-15-5"><span class="num">15.5</span> 实验证据：反应转移的时序</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-5">原文 §15.5</a></p>
+<p>本节无新公式，作用是给出 §15.6 要对账的实验事实。Schultz 实验室的经典序列（猴，果汁奖励）：训练初期多巴胺神经元对未预测的果汁爆发；训练后对果汁的反应消失、转而对预测果汁的触发线索爆发；在触发线索之前 1 秒加入指令线索并继续训练后，反应再向前转移到指令线索；学习完成后省略果汁，活动在果汁本应出现的时刻跌破基线。注意转移的方向与终点：反应总是停在<strong>最早的可靠预测者</strong>处，且被完全预测的事件处反应为零。用（伴 1）的语言，这就是 \(V\) 沿状态链学满之后，\(\delta\) 只在 \(V\) 跳升的那一步非零——下一节把这句话算成数字。</p>
+<hr>
+<h2 id="s-15-6"><span class="num">15.6</span> TD 误差与多巴胺的对应：转移账</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-6">原文 §15.6</a></p>
+<p><strong>基础知识与设定。</strong>原书把任务理想化为策略评估：动作已学会，只学价值；每回合（trial）状态序列重复，CSC 表示使每个时间步是一个独立状态，问题退化为表格型；TD(0) 学 \(V\)，初值全零；确定性任务，\(\gamma\approx 1\) 忽略不计；奖励只在回合末的奖励状态出现，记为 \(R^*&gt;0\)，其余时刻 \(R_t=0\)；回报只算回合内。于是每个预测状态的真价值都是 \(R^*\)。更新式是第 6 章的 TD(0)，写在链上是：</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta_{t-1}
+&=R_t+V(S_t)-V(S_{t-1}),\\
+V(S_{t-1})
+&\leftarrow V(S_{t-1})+\alpha\,\delta_{t-1}.
+\end{aligned}
+\]
+<span class="eqtag">（伴 3）</span></div>
+<p>四种情形逐一代入（伴 3）。<strong>学习早期</strong> \(V\equiv 0\)：全程 \(\delta_{t-1}=R_t\)，只在奖励处等于 \(R^*\)——对应未预测奖励的爆发。<strong>学习完成</strong> \(V=R^*\) 于一切预测状态、奖励状态（终止）价值为 0：预测状态之间转移 \(\delta=0+R^*-R^*=0\)；最后预测状态到奖励状态 \(\delta=R^*+0-R^*=0\)，奖励被预测完全抵消；唯有进入<strong>最早预测状态</strong>的那一步，前一状态价值低（设为 0），\(\delta=0+R^*-0=R^*\)——爆发转移到最早线索且只剩这一处。<strong>省略奖励</strong>：最后一步 \(R_t=0\)，\(\delta=0+0-R^*=-R^*\)——跌破基线的停顿，幅度与当初的爆发相等。<strong>更早线索加入</strong>：新线索状态的 \(V\) 学满 \(R^*\) 后，它与旧线索之间转移的 \(\delta\) 变为 \(R^*-R^*=0\)，跳升点前移一格——反应随之再转移。这四笔账就是 §15.3 四条预测的全部内容。</p>
+<p>把一回合的 \(\delta\) 沿链加总，有一个守恒律值得单独看。设链为背景状态 \(S_0\)（价值 \(V_0\)）→ 预测状态 \(S_1,\dots,S_n\) → 终止，奖励 \(R^*\) 在最后一步，则在 \(V\) 冻结（同一回合内不更新）的读数下：</p>
+<div class="math">
+\[
+\begin{aligned}
+\sum_{\text{一回合}}\delta
+&=(V_1-V_0)+\sum_{i=1}^{n-1}(V_{i+1}-V_i)\\
+&\qquad+(R^*-V_n)\\
+&=R^*-V_0.
+\end{aligned}
+\]
+<span class="eqtag">（伴 4）</span></div>
+<p>中间项逐项相消（望远镜求和）。（伴 4）说：<strong>一回合 \(\delta\) 的总和恒为 \(R^*-V_0\)，学习不改变总量，只改变它在时间上的分布</strong>。学习前总量全压在奖励时刻；学习后总量全压在进入最早预测状态的那一步；学习中途则摊在链上。所谓「反应转移」，数学上就是这笔守恒量从链尾搬到链头。\(V_0\) 不为零时总量相应减少——背景状态若本身已能预测奖励（过度训练后整个实验情境都成了预测者），连最早线索处的爆发也会缩小，原书用这点解释过度训练后反应减弱、新任务出现时反应重现。</p>
+<p><strong>数值例（脚本验算）：CSC 链的转移账。</strong>背景状态价值冻结为 0，其后 5 个预测状态 \(C_1,\dots,C_5\)，末步奖励 \(R^*=1\)，\(\gamma=1\)，TD(0) 步长 \(\alpha=0.3\)，回合内在线更新（（伴 3）逐转移执行），\(V\) 初值全零。脚本记录每回合三处 \(\delta\)：进入 \(C_1\) 处、\(C_1\to C_2\) 处、奖励处。第 1 回合三者为 \(0,\ 0,\ 1.000000\)，爆发全在奖励处；第 2 回合奖励处降为 \(0.700000\)（\(V(C_5)\) 已学到 \(0.300000\)，\(1-0.3=0.7\)）；第 5 回合奖励处 \(0.240100\)、\(C_1\to C_2\) 处开始出现 \(0.008100\)；第 10 回合进入 \(C_1\) 处 \(0.098809\)、\(C_1\to C_2\) 处 \(0.171532\)、奖励处只剩 \(0.040354\)，总量正摊在链上向链头搬；第 20 回合进入 \(C_1\) 处 \(0.717776\)、奖励处 \(0.001140\)；第 50 回合进入 \(C_1\) 处 \(0.999773\)、其余两处 \(0.000184\) 与 \(0.000000\)。收敛后 \(V(C_1)=\dots=V(C_5)=1.000000\)，省略奖励时奖励处 \(\delta=-1.000000\)，与（伴 3）的手算 \(-R^*\) 一致；收敛回合 \(\delta\) 总和脚本算得 \(1.000000=R^*-V_0\)，与（伴 4）一致。注意转移不是跳变而是波：价值从链尾逐回合向链头回渗，\(\delta\) 的峰随之逆向移动，这正是 TD 自举（bootstrapping）的一步一格特性——\(\lambda&gt;0\) 的资格迹会让回渗更快，原书提到长资格迹能改善与数据的拟合，机制即此。</p>
+<p><strong>失配处。</strong>奖励<strong>提前</strong>到达时，CSC+TD 预测：提前处 \(\delta&gt;0\)（未预测，正确），且原定时刻因省略再出现 \(\delta=-R^*\) 的停顿；实验中多巴胺神经元在原定时刻并不跌破基线（Hollerman 与 Schultz, 1998）。脚本在收敛链上算得提前处（\(C_2\to C_3\) 出现 \(R=1\)）\(\delta=1.000000\)、原定时刻 \(\delta=-1.000000\)，后者正是与数据冲突的那一笔。修法都在表示与参数上：奖励出现即取消先前线索启动的内部序列（Suri 与 Schultz）、用微刺激（microstimulus）表示替代 CSC、引入长资格迹与折扣的精细配合。原书的判断是：这些修正细化假说而不推翻核心——核心即（伴 1）本身。</p>
+<div class="key"><span class="tag">结果</span><p>对应关系的全部数学是（伴 3）加（伴 4）：TD(0) 在 CSC 链上使 \(V\) 从链尾学满，\(\delta\) 的守恒总量 \(R^*-V_0\) 随之从奖励时刻转移到最早预测状态；完全预测时奖励处 \(\delta=0\)，省略时 \(\delta=-R^*\)。爆发、转移、沉默、停顿是同一方程的四种取值。</p></div>
+<hr>
+<h2 id="s-15-7"><span class="num">15.7</span> 神经 actor–critic：同一 \(\delta\) 的双重角色</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-7">原文 §15.7</a></p>
+<p>若 \(\delta\) 是广播的强化信号，自然的问题是：谁在接收它、拿它做什么？原书的候选架构是 actor–critic：critic 用 TD 学当前策略的状态价值并算出 \(\delta\)，actor 按 \(\delta\) 改策略——\(\delta&gt;0\) 说明刚选的动作把自己带到了比预期更好的状态，应提高其概率；\(\delta&lt;0\) 反之。两个解剖学对应点使这个架构对脑特别有吸引力：纹状体的背侧与腹侧分部可分别对应 actor 与 critic；多巴胺轴突同时投射两者，同一信号在两处的作用不同，取决于靶结构自身的学习规则——方程上就是同一个 \(\delta_t\) 乘以两种不同的资格迹（§15.8）。结构上注意信息隔离：actor 不直接接触 \(R_t\)，critic 不直接接触动作；两者只通过 \(\delta\) 耦合。Takahashi、Schoenbaum 与 Niv（2008）的示意把 critic 的价值学习放在腹侧纹状体、actor 放在背侧纹状体，腹侧纹状体把价值信息送往 VTA/SNpc 与奖励信息合成 \(\delta\)，再由多巴胺轴突广播回皮层—纹状体突触。这也再次说明 \(R_t\) 不必是某个单神经元的活动：它可以是汇入多巴胺神经元的多通道奖励相关信息的净效应。</p>
+<hr>
+<h2 id="s-15-8"><span class="num">15.8</span> Actor 与 Critic 的学习规则 (15.1)–(15.3)</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-8">原文 §15.8</a></p>
+<p><strong>基础知识。</strong>本节取 §13.6 持续性问题带资格迹的 actor–critic 为具体规则。记号：折扣 \(\gamma\in[0,1)\)；critic 与 actor 的自举参数 \(\lambda^{\mathbf w},\lambda^{\boldsymbol\theta}\in[0,1]\)；步长 \(\alpha^{\mathbf w}&gt;0\)、\(\alpha^{\boldsymbol\theta}&gt;0\)。每步转移 \(S_t\to S_{t+1}\)、动作 \(A_t\)、奖励 \(R_{t+1}\)，先算 \(\delta_t\) 并更新两条资格迹向量（原书此式无编号）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta_t
+&=R_{t+1}+\hat v(S_{t+1},\mathbf w)-\hat v(S_t,\mathbf w),\\
+\mathbf z^{\mathbf w}_t
+&=\gamma\lambda^{\mathbf w}\mathbf z^{\mathbf w}_{t-1}
++\nabla\hat v(S_t,\mathbf w),\\
+\mathbf z^{\boldsymbol\theta}_t
+&=\gamma\lambda^{\boldsymbol\theta}\mathbf z^{\boldsymbol\theta}_{t-1}
++\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta).
+\end{aligned}
+\]
+<span class="eqtag">（伴 5）</span></div>
+<p>再更新参数（同为原书无编号式）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w
+&\leftarrow\mathbf w+\alpha^{\mathbf w}\delta_t\mathbf z^{\mathbf w}_t,\\
+\boldsymbol\theta
+&\leftarrow\boldsymbol\theta
++\alpha^{\boldsymbol\theta}\delta_t\mathbf z^{\boldsymbol\theta}_t.
+\end{aligned}
+\]
+<span class="eqtag">（伴 6）</span></div>
+<p>注意持续性版本里 \(\delta_t\) 没有 \(\gamma\) 乘在 \(\hat v(S_{t+1},\mathbf w)\) 前、也没有平均奖励 \(\bar R\) 项——这是原书 §15.8 印出的形式（与 §13.6 带 \(\bar R\) 的差分形式不同），本伴读照原书抄录；\(\gamma\) 只出现在迹的衰减里。两条规则的差别<strong>只在资格迹</strong>：critic 的迹累积 \(\nabla\hat v\)，actor 的迹累积 \(\nabla\ln\pi\)。critic 的目标是把 \(|\delta|\) 压到零（预测准），actor 的目标是让 \(\delta\) 尽量为正（效果律，Law of Effect）——同一信号、相反的优化方向，靠迹的定义区分。</p>
+<h3 id="s-15-8-1"><span class="num">15.8.1</span> Critic 单元 (15.1)：线性神经元与非偶联迹</h3>
+<p>把 critic 看成单个线性神经元样单元 \(V\)：特征向量 \(\mathbf x(s)=(x_1(s),\dots,x_n(s))^\top\)，权重 \(\mathbf w=(w_1,\dots,w_n)^\top\)，每个 \(x_i(s)\) 是突触前信号、\(w_i\) 是该突触效能：</p>
+<div class="math">
+\[
+\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s).
+\]
+<span class="eqtag">(15.1)</span></div>
+<p>(15.1) 对 \(\mathbf w\) 求梯度立刻得 \(\nabla\hat v(S_t,\mathbf w)=\mathbf x(S_t)\)，代回（伴 5）（伴 6），critic 的每个突触单独写是：</p>
+<div class="math">
+\[
+\begin{aligned}
+z^{\mathbf w}_{t,i}
+&=\gamma\lambda^{\mathbf w}z^{\mathbf w}_{t-1,i}+x_i(S_t),\\
+\Delta w_i
+&=\alpha^{\mathbf w}\delta_t z^{\mathbf w}_{t,i}.
+\end{aligned}
+\]
+<span class="eqtag">（伴 7）</span></div>
+<p>（伴 7）说：每个突触有自己的资格迹，只累积<strong>突触前活动</strong> \(x_i(S_t)\) 并按 \(\gamma\lambda^{\mathbf w}\) 衰减，与突触后单元当时输出什么无关——原书称之为<strong>非偶联（non-contingent）资格迹</strong>。突触实际改多少，由迹非零期间到达的强化信号 \(\delta_t\)（多巴胺广播）决定。神经科学的说法：这是<strong>两因素</strong>学习规则，相互作用的是强化信号与只依赖突触前活动的迹。这套 critic 与 §14.2 经典条件反射的 TD 模型、以及 Barto、Sutton 与 Anderson（1983）的 actor–critic 网络中的 critic 是同一个东西；单线性单元只是最简起点，是更复杂价值网络的代理。</p>
+<h3 id="s-15-8-2"><span class="num">15.8.2</span> Actor 单元 (15.2)(15.3)：伯努利—逻辑单元</h3>
+<p>Actor 是 \(k\) 个单元的一层网络，每单元接收同一特征 \(\mathbf x(S_t)\)、有自己的权重；单元同构，只看一个。取它为<strong>伯努利—逻辑单元</strong>：输出 \(A_t\in\{0,1\}\)（1 读作发放），加权和 \(\boldsymbol\theta^\top\mathbf x(s)\) 经两动作软最大（(13.2) 的二元情形）决定发放概率。推导：偏好取 \(h(s,1,\boldsymbol\theta)=\boldsymbol\theta^\top\mathbf x(s)\)、\(h(s,0,\boldsymbol\theta)=0\)，代入 (13.2)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\pi(1\mid s,\boldsymbol\theta)
+&=\frac{e^{\boldsymbol\theta^\top\mathbf x(s)}}
+{e^{\boldsymbol\theta^\top\mathbf x(s)}+e^{0}}\\
+&=\frac{1}{1+\exp(-\boldsymbol\theta^\top\mathbf x(s))},\\
+\pi(0\mid s,\boldsymbol\theta)
+&=1-\pi(1\mid s,\boldsymbol\theta).
+\end{aligned}
+\]
+<span class="eqtag">(15.2)</span></div>
+<p>第二行是分子分母同除 \(e^{\boldsymbol\theta^\top\mathbf x(s)}\)，即逻辑函数（sigmoid）。Actor 的资格迹需要 \(\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta)\)（习题 13.5），现在完整求导。记 \(p=\pi(1\mid s,\boldsymbol\theta)\)、\(z=\boldsymbol\theta^\top\mathbf x(s)\)。先对 \(z\) 求导：\(\ln p=-\ln(1+e^{-z})\)，故 \(d\ln p/dz=e^{-z}/(1+e^{-z})=1-p\)；\(\ln(1-p)=-\ln(1+e^{z})\)，故 \(d\ln(1-p)/dz=-e^{z}/(1+e^{z})=-p\)。两种情形可统一写成 \(d\ln\pi(a\mid s,\boldsymbol\theta)/dz=a-p\)（\(a=1\) 给 \(1-p\)，\(a=0\) 给 \(-p\)）。再用链式法则 \(\nabla z=\mathbf x(s)\)，并代入实际发生的 \(A_t,S_t\)：</p>
+<div class="math">
+\[
+\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta)
+=\bigl(A_t-\pi(1\mid S_t,\boldsymbol\theta)\bigr)\mathbf x(S_t).
+\]
+<span class="eqtag">(15.3)</span></div>
+<p>读 (15.3)：括号里是<strong>突触后因子</strong>——发放时为 \(1-p&gt;0\)，未发放时为 \(-p&lt;0\)；\(\mathbf x(S_t)\) 是<strong>突触前因子</strong>。Actor 的迹因此同时依赖突触前与突触后活动，原书称<strong>偶联（contingent）资格迹</strong>；加上 \(\delta_t\) 共三个因素，是<strong>三因素</strong>学习规则。这正是 critic 与 actor 规则的唯一差别：偶联迹记住了「在什么状态做了什么动作」，于是正 \(\delta\) 的功劳、负 \(\delta\) 的过失能按各参数对输出的实际贡献分摊；非偶联迹只记状态出现过，够学预测、不够学控制（§15.10 还会回到这点）。</p>
+<p><strong>数值例（脚本验算）：(15.2)(15.3) 与一步更新。</strong>取 \(\boldsymbol\theta=(0.4,-0.2)\)、\(\mathbf x(S_t)=(1,0.5)\)，则 \(z=0.300000\)，(15.2) 给 \(p=\pi(1\mid S_t,\boldsymbol\theta)=0.574443\)。\(A_t=1\) 时 (15.3) 给 \(\nabla\ln\pi=(0.425557,\ 0.212779)\)，\(A_t=0\) 时给 \((-0.574443,\ -0.287221)\)，脚本有限差分逐分量复核一致（差在 \(10^{-7}\) 量级以内）。取 \(\lambda^{\boldsymbol\theta}=0\)（迹即当前资格向量）、\(\alpha^{\boldsymbol\theta}=0.1\)、\(\delta_t=0.8\)、\(A_t=1\)，（伴 6）给 \(\Delta\boldsymbol\theta=(0.034045,\ 0.017022)\)，\(\boldsymbol\theta\) 变为 \((0.434045,\ -0.182978)\)，发放概率升到 \(0.584811\)——正 \(\delta\) 把刚发放的动作概率推高，幅度约一个百分点。同一步 critic 取 \(\mathbf w=(0.2,0.1)\)，(15.1) 给 \(\hat v=0.250000\)，\(\lambda^{\mathbf w}=0\) 时（伴 7）给 \(\Delta\mathbf w=(0.080000,\ 0.040000)\)。同一 \(\delta_t=0.8\)，critic 改的是预测、actor 改的是发放倾向，方向由各自的迹决定。</p>
+<p><strong>时序细节。</strong>(15.1)(15.2) 假设输入瞬时产生输出，真实突触传递要几十毫秒。偶联迹要正确分摊功劳，突触前因子必须是突触后因子的<strong>原因</strong>，所以真实版偶联迹必须计入激活延迟。尖峰时序依赖可塑性（STDP）——突触前尖峰略早于突触后发放时效能增强、次序反转时减弱——正是计入了这种时序的 Hebb 型规则；其三因素版（奖励调制 STDP）要求多巴胺脉冲在突触前尖峰后一个时间窗内到达（实验中窗可长达 10 秒），与 actor 规则的形状非常接近，且发生地点正是背侧纹状体中型多棘神经元的树突棘。注意两个时间尺度别混：激活延迟是几十毫秒，资格迹要跨越的是强化信号到达的间隔，通常长得多。</p>
+<div class="warn"><span class="tag">坑</span><p>三处易错：其一，\(\delta_t\) 在 §15.8 的持续性规则里不带 \(\gamma\)、不带 \(\bar R\)，照抄 §13.6 的差分形式会与原书本节对不上；其二，把 critic 的两因素规则误用到 actor——去掉 (15.3) 的突触后因子 \(A_t-p\)，迹就不再记动作，控制无从学起；其三，把 \(p=\pi(1\mid s,\boldsymbol\theta)\) 读成发放率——它是单步发放概率，发放率还要乘时间步的倒数并计入不应期等，(15.2) 本身只给概率。</p></div>
+<hr>
+<h2 id="s-15-9"><span class="num">15.9</span> 享乐神经元：单个神经元作为强化学习智能体</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-9">原文 §15.9</a></p>
+<p>Klopf（1972, 1982）的享乐神经元（hedonistic neuron）假说是 actor 单元的思想源头：单个神经元像动物一样被反应偶联的强化训练——它调整突触效能，追求最大化「奖励性输入减惩罚性输入」。规则的文字版：神经元发放时，所有参与促成这次发放的突触变为合格（eligible，Klopf 引入的词）；其后适当时间内奖励增加，合格突触效能增强；惩罚增加则减弱。把文字写成方程（本伴读重构，非原书式）：设突触 \(i\) 的偶联迹 \(e_{t,i}\) 在突触前活动与它参与促成的突触后发放配对时触发、其后衰减，强化信号记为 \(\delta_t\)，则</p>
+<div class="math">
+\[
+\begin{aligned}
+e_{t,i}
+&=\gamma\lambda\,e_{t-1,i}
++\bigl(A_t-\pi(1\mid S_t,\boldsymbol\theta)\bigr)x_i(S_t),\\
+\Delta\theta_i
+&=\alpha\,\delta_t e_{t,i}.
+\end{aligned}
+\]
+<span class="eqtag">（伴 8）</span></div>
+<p>（伴 8）与 §15.8 的 actor 规则同形——原书明确说 Klopf 的规则「本质上就是三因素 actor 规则」。两点差别值得记：Klopf 设想奖励/惩罚经同一突触输入到达（他想避免任何中央训练信号源），现代版把强化角色交给神经调质广播；Klopf 设想迹的形状像神经元所嵌反馈回路时长的直方图——峰值在最常见的回路时长处——而本书的迹是指数衰减的简化占位符，\(\gamma\lambda\) 一个参数定形状。原书举大肠杆菌趋化性（klinokinesis，Selfridge 的「run and twiddle」）说明单细胞趋利避害并不荒谬；神经元与细菌的差别在突触强度保留了试错历史。Klopf 还把假说推广到群体：智能行为是大量自利享乐神经元集体行为的涌现——下一节。</p>
+<hr>
+<h2 id="s-15-10"><span class="num">15.10</span> 集体强化学习：团队问题与结构性信用分配</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-10">原文 §15.10</a></p>
+<p><strong>基础知识。</strong>§15.7 的 actor 是 \(k\) 个单元，动作是向量 \((A_1,\dots,A_k)^\top\)，全部单元接收同一 \(\delta\)。对每个单元而言 \(\delta\) 就是它的奖励信号，于是每个单元都是一个享乐神经元式的智能体；全体最大化共同信号，在多智能体强化学习与博弈论里叫<strong>合作博弈 / 团队问题</strong>。难点是结构性信用分配：共同信号评价的是集体动作，单个单元对它的影响埋在其他 \(k-1\) 个单元造成的噪声里，且每个单元只能部分观测状态。原书引 Williams（1992）的结果：伯努利—逻辑 REINFORCE 单元组成的团队，整体上实现对共同信号平均速率的策略梯度上升；多层互联时同样成立，广播的奖励信号替代了反向传播（慢得多，但神经上更可信）。把这条主张写成每单元的期望更新（本伴读重构，\(J\) 为共同信号的平均速率，\(\boldsymbol\theta_j\) 为单元 \(j\) 的参数）：</p>
+<div class="math">
+\[
+\mathbb E\bigl[\Delta\boldsymbol\theta_j\bigr]
+\;\propto\;
+\nabla_{\boldsymbol\theta_j}J,
+\qquad j=1,\dots,k.
+\]
+<span class="eqtag">（伴 9）</span></div>
+<p>（伴 9）成立需要两个条件，原书逐一强调。其一，<strong>偶联迹不可缺</strong>：单元必须记住自己刚做的动作，才能按随后信号的符号增减该动作概率；非偶联迹不提供动作与信号的相关性，团队里完全学不动——critic 型群体只会人人预测同一个量，不产生分化，这不是团队问题。其二，<strong>持续的动作变异性</strong>：每个单元独立探索，伯努利—逻辑输出的随机性正好提供它；没有变异就没有可归因的相关性。代价也写在方程里：（伴 9）只是期望意义的正比，单步更新的方差随团队规模涨——信用分配的统计相关性要靠许多回合平均出来。</p>
+<hr>
+<h2 id="s-15-11"><span class="num">15.11</span> 脑中的基于模型方法</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-11">原文 §15.11</a></p>
+<p>本节无公式。§15.7 的 actor–critic 是无模型（model-free）方法，对应习惯性行为；目标导向行为需要环境模型（§14.6 的结果贬值实验）。解剖上原书的图景比 §15.7 更细：背外侧纹状体（DLS）失活损害习惯学习、动物转靠目标导向；背内侧纹状体（DMS）失活损害目标导向、转靠习惯——同属背侧纹状体的两个分部，一边无模型、一边基于模型。前额叶尤其眶额皮层（OFC）与主观奖励价值、动作预期奖励的活动相关，可能是模型中奖励分量的所在地；海马与认知地图、规划相关，动物在选择点时海马表征向前扫过可能路径，像模型内的模拟展开（与 §8.2 Dyna 的背景规划呼应）。对本章方程的含义：\(\delta\) 信号本身也能携带基于模型的信息，（伴 1）是无模型分量的方程，不是脑内全部学习信号的方程。</p>
+<hr>
+<h2 id="s-15-12"><span class="num">15.12</span> 成瘾：不能被预测掉的 \(\delta\)</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-12">原文 §15.12</a></p>
+<p>Redish（2004）的成瘾模型建立在 §15.6 的账上：正常奖励的 \(\delta\) 随被预测而减小到零；成瘾药物引起的多巴胺激增使 \(\delta\) 增大，且这一贡献<strong>不随预测形成而减小</strong>——药物奖励不能被「预测掉」。原书的机制表述是：模型阻止药物相关 \(\delta\) 变负，从而取消 TD 学习的纠错功能，相关状态的价值无界增长，导向这些状态的动作被无限偏好。把这段话写成方程需要小心，因为「无界」依赖具体的分解方式（本伴读重构）：设正常预测误差为 \(\delta^{\text{pred}}=R^*-V\)，药物额外贡献一个不随 \(V\) 增大而减小的激增 \(s&gt;0\)，且负的部分被截断，则实际用于更新的误差与价值增长为</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta^{\text{used}}
+&=\max(\delta^{\text{pred}},\,0)+s\;\ge\;s&gt;0,\\
+V_{n+1}
+&=V_n+\alpha\,\delta^{\text{used}}
+\;\ge\;V_n+\alpha s.
+\end{aligned}
+\]
+<span class="eqtag">（伴 10）</span></div>
+<p>于是 \(V_n\) 至少以每回合 \(\alpha s\) 的速度线性增长，无不动点——这才是「无界」的来源：纠错项被截断后，\(\delta\) 有正的下界，更新永不停止。对比两种不够强的版本，脚本验算（单状态、\(R^*=1\)、\(\alpha=0.3\)）：正常 TD 的 \(V\) 在第 1、2、5、10、20 回合为 \(0.300000,\ 0.510000,\ 0.831930,\ 0.971752,\ 0.999202\)，收敛到 1；只加恒定激增 \(\delta^{\text{used}}=\delta^{\text{pred}}+0.5\) 时 \(V\) 收敛到 \(1.498803\)（第 20 回合），不动点只是从 \(R^*\) 抬到 \(R^*+0.5\)，仍有界；只截断负部 \(\delta^{\text{used}}=\max(\delta^{\text{pred}},0)\) 时 \(V\) 从下方逼近 1、\(\delta\) 始终为正但趋于零，同样有界。唯有（伴 10）的组合——激增不被预测抵消<strong>且</strong>负纠错被取消——给出 \(\delta\) 的正下界；脚本取 \(s=0.2\) 时 \(V\) 过 1 后每回合恰增 \(\alpha s=0.060000\)，100 回合后 \(V=6.531930\) 且继续线性增长。读原书「价值无界增长」时，要意识到它押在（伴 10）这类结构假设上，而不是任何多巴胺升高都自动无界。原书同时声明：真实成瘾远比此复杂，多巴胺未必在所有成瘾中起关键作用，模型也不含戒断、耐受与基于模型过程。</p>
+<hr>
+<h2 id="s-15-13"><span class="num">15.13</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch15-neuroscience.html#s-15-13">原文 §15.13</a></p>
+<p>全章逻辑链：四个信号先分清（§15.2），强化信号是 \(\delta\) 不是 \(R_t\)；RPE 假说把多巴胺相位性活动等同于 \(b_t+\delta_{t-1}\)（§15.3），CSC 表示让 \(\delta\) 对时序敏感；实验的爆发—转移—沉默—停顿四象（§15.5）是 TD(0) 在链上使守恒总量 \(R^*-V_0\) 从链尾搬到链头的四张快照（§15.6）；接收广播 \(\delta\) 的架构是 actor–critic（§15.7），critic 与 actor 的规则只差资格迹——非偶联的两因素规则学预测，偶联的三因素规则学控制（§15.8，编号公式 (15.1)–(15.3) 全在此）；单个 actor 单元即 Klopf 的享乐神经元（§15.9），\(k\) 个单元共享 \(\delta\) 构成团队问题，偶联迹加持续变异使集体梯度上升成立（§15.10）；无模型 \(\delta\) 之外还有基于模型的系统（§15.11）；成瘾是 \(\delta\) 纠错功能被取消的病理情形（§15.12）。一句话：本章把第 6 章的一条方程读成了一条神经信号，并把第 13 章的一套更新读成了突触可塑性规则。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(15.1)</td><td>critic 线性单元 \(\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s)\)</td><td>\(\nabla\hat v=\mathbf x\)，迹只累积突触前活动</td></tr>
+<tr><td>(15.2)</td><td>伯努利—逻辑 actor 发放概率</td><td>两动作软最大，\(h(s,0)=0\)</td></tr>
+<tr><td>(15.3)</td><td>actor 资格向量 \((A_t-p)\mathbf x(S_t)\)</td><td>突触后因子乘突触前因子，偶联迹</td></tr>
+<tr><td>（伴 1）</td><td>\(\delta_{t-1}\) 与 \(\delta_t\) 的下标换算</td><td>文献的 \(\delta_t\) 是本书的 \(\delta_{t-1}\)</td></tr>
+<tr><td>（伴 2）</td><td>多巴胺编码：放电率 \(=b_t+\delta_{t-1}\)</td><td>负误差受基线卡住动态范围</td></tr>
+<tr><td>（伴 3）（伴 4）</td><td>CSC 链 TD(0) 更新；\(\delta\) 总量守恒 \(R^*-V_0\)</td><td>转移是分布改变、总量不变</td></tr>
+<tr><td>（伴 5）（伴 6）</td><td>actor–critic 迹更新与参数更新</td><td>同一 \(\delta_t\)，差别只在迹；无 \(\gamma\)、无 \(\bar R\)</td></tr>
+<tr><td>（伴 7）</td><td>critic 逐突触规则 \(\Delta w_i=\alpha^{\mathbf w}\delta_t z^{\mathbf w}_{t,i}\)</td><td>非偶联迹，两因素规则</td></tr>
+<tr><td>（伴 8）（伴 9）</td><td>享乐神经元规则；团队期望梯度（重构）</td><td>偶联迹加持续变异不可缺</td></tr>
+<tr><td>（伴 10）</td><td>成瘾模型 \(\delta^{\text{used}}\ge s&gt;0\)（重构）</td><td>无界增长押在截断加激增的组合上</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：把多巴胺活动读成 \(R_t\) 而非 \(\delta\)；对齐文献时序时忘换算 \(\delta_t\) 与 \(\delta_{t-1}\)；把停顿深度当作与爆发高度对称的量表（负侧被基线 \(b_t\) 卡住）；以为反应转移需要额外机制（它只是（伴 4）的守恒量搬家）；表示里不含时间信息却指望 \(\delta\) 对时序敏感；提前奖励失配归咎于 \(\delta\) 定义而非 CSC 表示；§15.8 的 \(\delta_t\) 误加 \(\gamma\) 或 \(\bar R\)；actor 规则去掉突触后因子 \(A_t-p\)；把发放概率 \(p\) 读成发放率；以为任何多巴胺升高都使价值无界（需要（伴 10）的正下界结构）。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch15-neuroscience.html">强化学习导论 · 第 15 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

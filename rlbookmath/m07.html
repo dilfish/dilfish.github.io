@@ -335,7 +335,7 @@ G_{t:h}\doteq R_{t+1}
 <tr><td>(7.17)</td><td>n 步 Q(\(\sigma\)) 回报</td><td>系数 \(\sigma\rho+(1-\sigma)\pi\) 逐格滑动；统一 (7.14) 与 (7.16)</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：目标里估计版本写错（\(V_{t+n-1}\) 不是 \(V_t\)）；忘了更新延迟 \(n\) 步、回合末尾少补最后几个更新；\(t+n\ge T\) 时还加自举项；离策略时 \(\rho\) 乘积范围数错因子（先数目标依赖的动作个数）；(7.13)(7.14)(7.17) 目标内已含比值、更新时又外乘一遍；tree backup 递推方向算反（应从视界倒序）；把 \(\sigma=1\) 同策略说成与 Sarsa 逐条相等（只是期望相等）；以为 \(n\) 越大越好——偏差按 \(\gamma^n\) 降、方差随 \(n\) 涨，离策略时方差还指数涨，最优 \(n\) 几乎总在中间。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch07-n-step-bootstrapping.html">强化学习导论 · 第 7 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch07-n-step-bootstrapping.html">强化学习导论 · 第 7 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

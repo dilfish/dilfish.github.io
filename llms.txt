@@ -29,8 +29,8 @@
 - [《Large Language Models》公式推导手册](https://dilfish.github.io/thellmmath/)：按章拆成 17 页，每个编号公式给出原书截图、LaTeX 重写、符号表与逐步推导，并与原书小节互链。
 - [大语言模型基础](https://dilfish.github.io/fllm/)：Tong Xiao / Jingbo Zhu《Foundations of Large Language Models》(arXiv:2501.09223v4) 站内转换版：预训练、生成式模型、提示工程、对齐、推理加速与推理模型，公式用 KaTeX 现算、图与表按原书编号。8 篇。
 - [大语言模型的数学（FLLM）](https://dilfish.github.io/fllmmath/)：《大语言模型基础》的数学伴读：原书 313 条编号公式逐条讲清「是什么 / 怎么来的 / 能用来算什么」，编号与原书一致。18 篇。
-- [强化学习导论（Sutton & Barto）](https://dilfish.github.io/rlbook/)：Sutton & Barto《Reinforcement Learning: An Introduction》(2nd ed.) 站内副本：英文原文与公式图、插图保留，从有限 MDP、动态规划、蒙特卡洛、时序差分到函数近似、资格迹与策略梯度。已建 14 篇（扉页与第 1～13 章），其余章节待做。
-- [强化学习的数学](https://dilfish.github.io/rlbookmath/)：《强化学习导论》的数学伴读：编号公式逐步推导，编号与原书一致，数值例经脚本验算。已建 13 篇（第 1～13 章），其余章节待做。
+- [强化学习导论（Sutton & Barto）](https://dilfish.github.io/rlbook/)：Sutton & Barto《Reinforcement Learning: An Introduction》(2nd ed.) 站内副本：英文原文与公式图、插图保留，从有限 MDP、动态规划、蒙特卡洛、时序差分、函数近似、资格迹、策略梯度到心理学、神经科学、应用案例与前沿。20 篇（扉页、第 1～17 章、参考文献与索引）。
+- [强化学习的数学](https://dilfish.github.io/rlbookmath/)：《强化学习导论》的数学伴读：编号公式逐步推导，编号与原书一致，数值例经脚本验算。18 篇（数学预备知识 + 第 1～17 章）。
 
 ## 章节
 
@@ -487,7 +487,7 @@
 
 ### 强化学习导论（Sutton & Barto）
 
-系列目录：<https://dilfish.github.io/rlbook/> · 原书 PDF 转 HTML，公式为图片，可与《强化学习的数学》对照；已建扉页与第 1～13 章，其余待做
+系列目录：<https://dilfish.github.io/rlbook/> · 原书 PDF 转 HTML，公式为图片，可与《强化学习的数学》对照；扉页、第 1～17 章、参考文献与索引共 20 篇
 
 - [扉页与序](https://dilfish.github.io/rlbook/00-front-matter.html)
 - [第 1 章 · 导论](https://dilfish.github.io/rlbook/ch01-introduction.html)
@@ -503,11 +503,18 @@
 - [第 11 章 · 离策略方法与近似](https://dilfish.github.io/rlbook/ch11-off-policy-methods-with-approximation.html)
 - [第 12 章 · 资格迹](https://dilfish.github.io/rlbook/ch12-eligibility-traces.html)
 - [第 13 章 · 策略梯度方法](https://dilfish.github.io/rlbook/ch13-policy-gradient-methods.html)
+- [第 14 章 · 心理学](https://dilfish.github.io/rlbook/ch14-psychology.html)
+- [第 15 章 · 神经科学](https://dilfish.github.io/rlbook/ch15-neuroscience.html)
+- [第 16 章 · 应用与案例研究](https://dilfish.github.io/rlbook/ch16-applications-and-case-studies.html)
+- [第 17 章 · 前沿](https://dilfish.github.io/rlbook/ch17-frontiers.html)
+- [参考文献](https://dilfish.github.io/rlbook/18-references.html)
+- [索引](https://dilfish.github.io/rlbook/19-index.html)
 
 ### 强化学习的数学
 
-系列目录：<https://dilfish.github.io/rlbookmath/> · 每个原书公式标了编号，先给基础知识再给推导；已建第 1～13 章，其余待做
+系列目录：<https://dilfish.github.io/rlbookmath/> · 每个原书公式标了编号，先给基础知识再给推导；数学预备知识 + 第 1～17 章共 18 篇
 
+- [数学预备知识](https://dilfish.github.io/rlbookmath/prereq.html)
 - [第 1 章 · 导论](https://dilfish.github.io/rlbookmath/m01.html)
 - [第 2 章 · 多臂老虎机](https://dilfish.github.io/rlbookmath/m02.html)
 - [第 3 章 · 有限马尔可夫决策过程](https://dilfish.github.io/rlbookmath/m03.html)
@@ -521,6 +528,10 @@
 - [第 11 章 · 离策略方法与近似](https://dilfish.github.io/rlbookmath/m11.html)
 - [第 12 章 · 资格迹](https://dilfish.github.io/rlbookmath/m12.html)
 - [第 13 章 · 策略梯度方法](https://dilfish.github.io/rlbookmath/m13.html)
+- [第 14 章 · 心理学](https://dilfish.github.io/rlbookmath/m14.html)
+- [第 15 章 · 神经科学](https://dilfish.github.io/rlbookmath/m15.html)
+- [第 16 章 · 应用与案例研究](https://dilfish.github.io/rlbookmath/m16.html)
+- [第 17 章 · 前沿](https://dilfish.github.io/rlbookmath/m17.html)
 
 ## 可选
 

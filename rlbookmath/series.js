@@ -2,6 +2,7 @@
 window.SERIES = {
   brand: '强化学习的数学',
   chapters: [
+    { file: 'prereq.html', num: 'P', title: '数学预备知识', label: '数学预备知识' },
     { file: 'm01.html', num: '1', title: '导论' },
     { file: 'm02.html', num: '2', title: '多臂老虎机' },
     { file: 'm03.html', num: '3', title: '有限马尔可夫决策过程' },
@@ -14,6 +15,10 @@ window.SERIES = {
     { file: 'm10.html', num: '10', title: '同策略控制与近似' },
     { file: 'm11.html', num: '11', title: '离策略方法与近似' },
     { file: 'm12.html', num: '12', title: '资格迹' },
-    { file: 'm13.html', num: '13', title: '策略梯度方法' }
+    { file: 'm13.html', num: '13', title: '策略梯度方法' },
+    { file: 'm14.html', num: '14', title: '心理学' },
+    { file: 'm15.html', num: '15', title: '神经科学' },
+    { file: 'm16.html', num: '16', title: '应用与案例研究' },
+    { file: 'm17.html', num: '17', title: '前沿' }
   ]
 };

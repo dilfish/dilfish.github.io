@@ -462,7 +462,7 @@ p(x)\doteq\frac{1}{\sigma\sqrt{2\pi}}
 <tr><td>（伴 11）（伴 12）</td><td>高斯资格向量；伯努利—逻辑资格向量</td><td>习题 13.4、13.5 的结论</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：把 (13.1) 写成梯度下降（符号反）；解读软最大偏好的绝对大小而非差值；把对 \(\hat q\) 的软最大当成 (13.2)；REINFORCE 的 \(G_t\) 误含 \(t\) 之前的奖励；折扣版漏 \(\gamma^t\)；基线依赖动作（或经刚更新的 \(\mathbf w\) 间接依赖本步回报）破坏无偏性；基线取全局平均而非状态相关；actor–critic 中边改 \(\mathbf w\) 边算 \(\delta_t\)、终止状态 \(\hat v\) 不置 0、把 \(\delta_t\) 当无偏优势；critic 学得比 actor 慢，actor 迎合 critic 的偏见；持续性版忘记 \(\bar R\) 是慢变量或误加 \(\gamma^t\)；高斯策略 \(\sigma\) 不做正值化、无下限导致探索熄火与梯度方差爆炸；把高斯密度当概率代入离散公式；混淆 (13.18) 的圆周率 \(\pi\) 与策略 \(\pi\)。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch13-policy-gradient-methods.html">强化学习导论 · 第 13 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch13-policy-gradient-methods.html">强化学习导论 · 第 13 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

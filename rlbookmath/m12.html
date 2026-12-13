@@ -542,7 +542,7 @@ F_t&amp;=\rho_{t-1}\gamma_tF_{t-1}+I_t,
 <tr><td>（伴 10）</td><td>Emphatic TD(λ) 方程组</td><td>强调量 \(M_t\) 入迹</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：(12.2) 在 \(\lambda=1\) 时按无穷和硬算；迹更新与 \(\delta\) 计算顺序颠倒（先并入当前梯度再算误差）；true online 的 \(V_{\mathrm{old}}\) 误存折扣后的 \(\gamma V'\)；把替换迹/荷兰迹用到非线性逼近上；Sarsa(λ) 按状态而非状态-动作对维护迹；(12.17)–(12.20) 的 \(\gamma,\lambda\) 下标取错一格；(12.25) 与 (12.29) 中 \(\rho_t\) 位置记反；把 (12.24)(12.27) 当在线恒等式；Watkins 切迹实现成跳过更新；GTD/GQ 校正项漏 \((1-\lambda_{t+1})\) 或 \(\gamma_{t+1}\) 因子、\(\beta\) 与 \(\alpha\) 设成同量级；把 (12.8) 的界当有限样本性能排序、以为 \(\lambda=1\) 最好；验算等价性时只挑 \(\gamma=1\) 或 \(\lambda=0\) 的参数，掩盖下标错误。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch12-eligibility-traces.html">强化学习导论 · 第 12 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch12-eligibility-traces.html">强化学习导论 · 第 12 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

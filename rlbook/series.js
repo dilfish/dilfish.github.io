@@ -15,6 +15,12 @@ window.SERIES = {
     { file: 'ch10-on-policy-control-with-approximation.html', num: '10', title: '同策略控制与近似' },
     { file: 'ch11-off-policy-methods-with-approximation.html', num: '11', title: '离策略方法与近似' },
     { file: 'ch12-eligibility-traces.html', num: '12', title: '资格迹' },
-    { file: 'ch13-policy-gradient-methods.html', num: '13', title: '策略梯度方法' }
+    { file: 'ch13-policy-gradient-methods.html', num: '13', title: '策略梯度方法' },
+    { file: 'ch14-psychology.html', num: '14', title: '心理学' },
+    { file: 'ch15-neuroscience.html', num: '15', title: '神经科学' },
+    { file: 'ch16-applications-and-case-studies.html', num: '16', title: '应用与案例研究' },
+    { file: 'ch17-frontiers.html', num: '17', title: '前沿' },
+    { file: '18-references.html', num: 'R', title: '参考文献', label: '参考文献' },
+    { file: '19-index.html', num: 'R', title: '索引', label: '索引' }
   ]
 };

@@ -259,7 +259,7 @@ G_{t:t+n}\doteq{}&R_{t+1}-\bar R_{t+n-1}
 <tr><td>(10.15)</td><td>n 步差分 TD 误差</td><td>目标减估计；\(n=1\) 退回 (10.11)</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：瓦片编码忘记步长除以层数；(10.2)(10.5) 里先改 \(\mathbf w\) 再算目标；把持续性任务的 \(\gamma\) 当问题参数调、指望它改变最优策略；比较差分价值的绝对水平而不对齐偏移；\(\bar R\) 用 \(R_{t+1}-\bar R_t\) 更新而非 \(\delta_t\)，把可预测波动当噪声喂给慢变量；\(\beta\) 与 \(\alpha\) 同量级，破坏双时间尺度；\(\beta\) 衰减到 0，跟不上策略改善；(10.14) 逐步减历史 \(\bar R\) 或顺手带上 \(\gamma^n\)；把接入控制学得的 \(2.31\) 当最优平均奖励（精确最优约 \(2.748\)）；把山地车图 10.1 当一步 Sarsa 的数据（实为 Sarsa(\(\lambda\))）。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch10-on-policy-control-with-approximation.html">强化学习导论 · 第 10 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch10-on-policy-control-with-approximation.html">强化学习导论 · 第 10 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

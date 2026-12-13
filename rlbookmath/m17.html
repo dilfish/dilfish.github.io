@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>前沿 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m17.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-17"><span class="num">17</span> 前沿</h1>
+<p>最后一章不再给新算法，而是把前面十六章默认的四样东西逐个松开：价值函数只能预测奖励吗（§17.1）？动作只能持续一步吗（§17.2）？状态是环境直接给的吗（§17.3）？奖励信号是谁设计的、设计错了怎么办（§17.4）？§17.5、§17.6 再把剩下的开放问题与安全问题收尾。原书明确说：这些话题有一部分超出了可靠已知的范围，甚至超出了 MDP 框架本身，所以本章的读法与前面不同——公式是地基，公式之外的判断要当作作者的纲领来读，不要当定理。</p>
+<p>本章编号公式只有 (17.1)–(17.11) 十一条，且集中在 §17.1–§17.4；§17.5、§17.6 没有编号公式，本伴读只做结构梳理、不硬凑推导。原书没有编号但关键的式子（GVF 的 Bellman 方程、option 模型的递推复合、平均奖励版 option 模型、势函数塑形等）由本伴读自编号（伴 1）–（伴 12），带「伴」字的编号不是原书编号。数值例全部由脚本验算（脚本在仓库外），数字照抄脚本输出；其中 option 多步模型的复合账是本章的主数值例。</p>
+<hr>
+<h2 id="s-17-1"><span class="num">17.1</span> 广义价值函数与辅助任务</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-1">原文 §17.1</a></p>
+<p><strong>基础知识。</strong>回看价值概念的扩张史：离策略学习让价值可以条件于任意目标策略 \(\pi\)；§12.8 又把常数折扣 \(\gamma\) 推广成状态相关的<strong>终止函数</strong> \(\gamma:\mathcal S\to[0,1]\)，每一步可以用不同的折扣率，于是「在任意状态相关的时间跨度上预测奖励」也能写成价值函数。本节走最后一步：被预测的信号不必是奖励，可以是声音、颜色，也可以是另一个预测这类内部信号。</p>
+<h3 id="s-17-1-1"><span class="num">17.1.1</span> GVF 的定义 (17.1)：三个旋钮</h3>
+<p>任选一个实值信号 \(C_t\in\mathbb R\) 作为被累加的对象，称它为这个预测的<strong>累积量</strong>（cumulant）。<strong>广义价值函数</strong>（general value function, GVF）定义为</p>
+<div class="math">
+\[
+\begin{aligned}
+v_{\pi,\gamma,C}(s)
+&\doteq\mathbb E\Biggl[\sum_{k=t}^{\infty}
+\Biggl(\prod_{i=t+1}^{k}\gamma(S_i)\Biggr)C_{k+1}\\
+&\qquad\Bigm|\,S_t=s,\ A_{t:\infty}\sim\pi\Biggr].
+\end{aligned}
+\]
+<span class="eqtag">(17.1)</span></div>
+<p>读 (17.1) 先数旋钮，一共三个，缺一不可：<strong>策略</strong> \(\pi\) 决定动作怎么选、轨迹怎么走；<strong>终止函数</strong> \(\gamma(\cdot)\) 决定每一步的累积量打多少折、等效地决定预测看多远；<strong>累积量</strong> \(C\) 决定到底在累加什么。普通价值函数是特例：\(C_{t+1}=R_{t+1}\)、\(\gamma(s)\equiv\gamma\) 为常数时，(17.1) 就是 \(v_\pi(s)\)。再看两个极端：\(\gamma(s)\equiv0\) 时连乘在 \(k\ge t+1\) 后全为 0，只剩 \(k=t\) 一项（空连乘约定为 1），GVF 退化成一步预测 \(\mathbb E[C_{t+1}\mid S_t=s]\)；\(\gamma(s)\) 在非终止状态取 1、终止状态取 0 时，GVF 是不打折地累加到回合结束。注意第一项 \(C_{t+1}\) 前面没有折扣——折扣从第二个累积量开始乘 \(\gamma(S_{t+1})\)，这个时序在 §17.2 学 option 模型时还会回来咬人。</p>
+<p>与普通价值一样，(17.1) 是要逼近的理想函数，近似仍可写 \(\hat v(s,\mathbf w)\)，但每个 GVF（每组 \(\pi,\gamma,C\) 的选择）都要有自己的一套权重 \(\mathbf w\)。因为 GVF 与奖励没有必然联系，原书也承认叫它「价值函数」名不副实，叫预测（prediction）或预报（forecast）更贴切；重要的是它的<strong>形式</strong>与价值函数相同，所以前面各章学近似价值函数的方法（TD、离策略修正、资格迹）原则上都能搬过来学它，策略也可以用 GPI 或 actor–critic 去最大化它。于是 agent 可以同时预测和控制大量信号，而不只是长期奖励。</p>
+<h3 id="s-17-1-2"><span class="num">17.1.2</span> GVF 的 Bellman 方程与 TD 误差（伴 1）（伴 2）</h3>
+<p>原书没有把 GVF 的 Bellman 方程印出来，但它正是「能用老方法学」的根据，必须推。把 (17.1) 的求和拆出第一项 \(k=t\)，其余项提出公共因子 \(\gamma(S_{t+1})\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_{\pi,\gamma,C}(s)
+&=\mathbb E\Bigl[C_{t+1}
++\gamma(S_{t+1})\,v_{\pi,\gamma,C}(S_{t+1})\\
+&\qquad\Bigm|\,S_t=s,\ A_t\sim\pi\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 1）</span></div>
+<p>推导只有一步但要看清：\(k\ge t+1\) 的项里连乘 \(\prod_{i=t+1}^{k}\gamma(S_i)\) 都含因子 \(\gamma(S_{t+1})\)，提出后剩下的连乘 \(\prod_{i=t+2}^{k}\gamma(S_i)\) 与求和 \(\sum_{k=t+1}^{\infty}(\cdots)C_{k+1}\) 恰好是「从 \(S_{t+1}\) 出发、时刻平移一位」的同一个 GVF，再对 \(S_{t+1}\) 用全期望公式即得（伴 1）。它与普通 Bellman 方程 (3.14) 的差别只有两处：\(R_{t+1}\) 换成 \(C_{t+1}\)，常数 \(\gamma\) 换成随到达状态变的 \(\gamma(S_{t+1})\)。有了（伴 1），TD 误差立刻写得出：</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta_t&\doteq C_{t+1}
++\gamma(S_{t+1})\hat v(S_{t+1},\mathbf w)
+-\hat v(S_t,\mathbf w),\\
+\mathbf w&\leftarrow\mathbf w
++\alpha\,\delta_t\nabla\hat v(S_t,\mathbf w).
+\end{aligned}
+\]
+<span class="eqtag">（伴 2）</span></div>
+<p>（伴 2）是半梯度 TD(0) 的形式（终止状态约定 \(\hat v=0\) 或 \(\gamma=0\) 截断自举）。两个使用条件要交代：其一，样本轨迹若由行为策略产生而 \(\pi\) 是另一个目标策略，（伴 2）直接用就是离策略的，必须配第 11、12 章的修正（重要性采样、emphatic 加权等）——而辅助任务恰恰几乎总是离策略的，因为同一条经验流要同时喂给许多个 \(\pi\) 不同的 GVF，这正是原书在 §17.5 说「离策略学习的完整理由到本章才出现」的原因。其二，\(\gamma(s)\) 接近 1 且 \(C\) 不衰减时 GVF 本身可能发散或方差极大，终止函数的设计就是在控制预测的等效跨度。</p>
+<p><strong>数值例（脚本验算）：指示累积量的 GVF。</strong>取 §17.2 数值例的同一条四状态链（转移见 §17.2.4），令累积量为「下一步是否进入状态 2」的指示量 \(C_{t+1}=\mathbf 1\{S_{t+1}=2\}\)，\(\gamma(s)\equiv0.9\)。脚本解（伴 1）的线性方程组得 \(v(0)=1.0690\)、\(v(1)=0.9527\)、\(v(2)=0.6250\)、\(v(3)=0\)。读法：从状态 0 出发，未来「进入状态 2」这一事件按 0.9 折扣加权后的期望总次数约为 1.069——大于 1 不奇怪，因为链可以在状态 2 自环、多次进入。GVF 预测的从来不是概率，除非累积量与终止函数特意设计成那样（§17.2.5 正是这种设计）。</p>
+<h3 id="s-17-1-3"><span class="num">17.1.3</span> 辅助任务的三种用途</h3>
+<p>主任务之外的 GVF 叫<strong>辅助任务</strong>。原书给了三种用途，按数学含量从低到高排。第一种是<strong>共享表示</strong>：辅助任务可能与主任务需要同一批特征，且往往延迟更短、动作与结果的联系更清楚，先在容易的辅助任务上学到好特征，主任务就能加速。神经网络里的做法是多头结构：最后一层分成多个头，主任务一个头（累积量为奖励），辅助任务各一个头，所有头的误差都反向传播进共享的网络主体，主体被迫形成能同时支撑所有头的表示；预测像素变化、下一步奖励、回报分布等辅助任务在实验中确实显著加速过主任务学习。注意原书的措辞是「可能」「在很多情形下似乎合理」——没有定理保证辅助任务的表示对主任务有用，选错了反而抢容量。</p>
+<p>第二种是<strong>预测接反射</strong>：把学到的预测按设计（不经学习）接到预定动作上。类比是经典条件反射——预测到要被戳眼睛就眨眼，预测是学的、反射是内置的。自动驾驶车学「直行会不会撞」的 GVF，超过阈值就内置刹车；扫地机器人学「电量够不够回充电座」的 GVF，非零就往回走。设计者写不出「什么传感器读数下该回充电座」的规则（取决于房子大小、位置、电池年龄），但写得出「预测值超过阈值就回」——预测把难写的规则变成了易写的阈值。</p>
+<p>第三种最重要，也最晚揭晓：大量 GVF 可以构成一种<strong>环境模型</strong>（§17.2 把 option 模型拆成一族 GVF 就是实例），以及用来<strong>构造状态本身</strong>（§17.3）。也就是说，辅助任务不只是主任务的加速器，它是后面两节的地基。</p>
+<div class="warn"><span class="tag">坑</span><p>本节三处记号坑：其一，\(\gamma(\cdot)\) 是终止函数（状态的函数），与常数折扣 \(\gamma\)、与 §17.2 的 option 延续函数 \(\gamma_\omega(\cdot)\) 是三个不同的东西，原文靠上下文区分，写代码时务必改名。其二，(17.1) 第一项 \(C_{t+1}\) 不打折，\(\gamma(S_{t+1})\) 乘的是它之后的全部累积量；把 \(\gamma(S_t)\) 乘到 \(C_{t+1}\) 上是另一种约定，混用会差一个因子。其三，每个 GVF 一套权重 \(\mathbf w\)，多头共享的是表示不是权重；把不同累积量的预测共用一个输出头，学到的只是它们的某种平均。</p></div>
+<hr>
+<h2 id="s-17-2"><span class="num">17.2</span> 用 options 做时间抽象</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-2">原文 §17.2</a></p>
+<p><strong>基础知识。</strong>MDP 形式可以在很多时间尺度上用：决定哪块肌肉收缩去抓东西、坐哪班飞机跨洲、选哪份工作过一生，都能写成 MDP。但它们能不能写成<strong>同一个</strong> MDP？在肌肉收缩的粒度上规划跨洲航班显然不行。options 的想法是：在细粒度 MDP 之上，允许规划与学习使用持续多步的「扩展动作」，把多步压成一步来决策。</p>
+<h3 id="s-17-2-1"><span class="num">17.2.1</span> option 的定义（伴 3）</h3>
+<p>一个持续多步的行动方案需要两样东西：每一步选什么动作的策略，和什么时候停的规则。原书把这两样打包成一对，称为 <strong>option</strong>：</p>
+<div class="math">
+\[
+\begin{aligned}
+\omega&=\langle\pi_\omega,\gamma_\omega\rangle,\\
+\Pr\{\tau&gt;k\mid S_0=s\}
+&=\mathbb E\Biggl[\prod_{i=1}^{k}\gamma_\omega(S_i)
+\Bigm|\,S_0=s,\ A_{0:k-1}\sim\pi_\omega\Biggr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 3）</span></div>
+<p>其中 \(\pi_\omega\) 是 option 内部的策略，\(\gamma_\omega:\mathcal S\to[0,1]\) 是它的<strong>延续函数</strong>（原书称终止函数，取值却是「不终止」的概率，名字与取值方向相反，要小心）：在时刻 \(t\) 执行 option，就是从 \(\pi_\omega(\cdot\mid S_t)\) 抽动作 \(A_t\)，到达 \(S_{t+1}\) 后以概率 \(1-\gamma_\omega(S_{t+1})\) 终止；没终止就继续抽 \(A_{t+1}\)，在 \(S_{t+2}\) 处以概率 \(1-\gamma_\omega(S_{t+2})\) 终止，如此直到终止时刻 \(\tau\)。（伴 3）第二行是这个过程的账：活过前 \(k\) 次终止检查的概率，等于沿途各到达状态的延续概率连乘再取期望。低层动作是特例：动作 \(a\) 对应 \(\pi_\omega(s)=a\)（恒选 \(a\)）、\(\gamma_\omega(s)\equiv0\)（一步必终止）的 option。于是动作空间被扩展了：agent 每到一个决策点，可以选一步的低层动作，也可以选持续多步的 option。</p>
+<p>options 被设计成与低层动作可互换：动作价值 \(q_\pi\) 推广为 <strong>option 价值</strong> \(q_\pi(s,\omega)\)（从 \(s\) 执行 \(\omega\) 到终止、之后跟随 \(\pi\) 的期望回报）；策略推广为<strong>分层策略</strong> \(\pi(\omega\mid s)\)，在 option 之间选择、选中的执行到终止。学习上最简情形是只在 option 终止时更新（从发起跳到终止）；更精细的 option 内部（intra-option）学习每步都更新，一般需要离策略方法，因为当前执行的 option 未必是正在更新的那个。</p>
+<h3 id="s-17-2-2"><span class="num">17.2.2</span> option 模型 (17.2)(17.3)：多步转移与折扣的复合</h3>
+<p>本节的数学核心是环境模型的推广。普通动作的模型是转移概率加期望即时奖励（(3.4)(3.5)）；option 的模型同样两部分。奖励部分是执行期间累积奖励的期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+r(s,\omega)\doteq\mathbb E\bigl[&R_1+\gamma R_2+\gamma^2R_3
++\cdots+\gamma^{\tau-1}R_\tau\\
+&\bigm|\,S_0=s,\ A_{0:\tau-1}\sim\pi_\omega,\
+\tau\sim\gamma_\omega\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(17.2)</span></div>
+<p>注意两个 \(\gamma\) 分工不同：折扣按常数 \(\gamma\) 打，终止按 \(\gamma_\omega\) 抽。转移部分更微妙：终止状态可能在不同的步数到达，每种步数要打不同的折扣，所以模型把折扣直接揉进「转移概率」里：</p>
+<div class="math">
+\[
+\begin{aligned}
+p(s'\mid s,\omega)\doteq\sum_{k=1}^{\infty}\gamma^k
+\Pr\{S_k=s',\tau=k\mid{}&S_0=s,\\
+&A_{0:k-1}\sim\pi_\omega,\ \tau\sim\gamma_\omega\}.
+\end{aligned}
+\]
+<span class="eqtag">(17.3)</span></div>
+<p>因为有 \(\gamma^k\) 因子，\(p(s'\mid s,\omega)\) 不再是概率，对 \(s'\) 求和不等于 1（原书特意提醒，尽管仍保留竖线记号）。它到底是什么，把它拆开看最清楚。记不打折的终止分布为 \(\tilde p(s'\mid s,\omega)\doteq\Pr\{S_\tau=s'\mid S_0=s\}\)，则</p>
+<div class="math">
+\[
+\begin{aligned}
+p(s'\mid s,\omega)
+&=\tilde p(s'\mid s,\omega)\,
+\bar\gamma(s'\mid s,\omega),\\
+\bar\gamma(s'\mid s,\omega)
+&\doteq\mathbb E\bigl[\gamma^\tau
+\mid S_\tau=s',\ S_0=s\bigr],\\
+\sum_{s'}p(s'\mid s,\omega)
+&=\mathbb E\bigl[\gamma^\tau\mid S_0=s\bigr]\le\gamma.
+\end{aligned}
+\]
+<span class="eqtag">（伴 4）</span></div>
+<p>（伴 4）第一行是把 (17.3) 按 \(S_\tau=s'\) 条件化再乘回去：\(p\) 等于「终止在 \(s'\) 的概率」乘以「在终止于 \(s'\) 的条件下 \(\gamma^\tau\) 的期望」。也就是说，\(p(s'\mid s,\omega)\) 是<strong>概率与折扣的复合量</strong>：\(\tilde p\) 管去哪，\(\bar\gamma\) 管多久到、打多少折。第三行对 \(s'\) 求和得 \(\mathbb E[\gamma^\tau]\)，因 \(\tau\ge1\) 它不超过 \(\gamma\)；option 越长，这个和越小——这正是后面 Bellman 算子收缩得更狠、规划跳得更远的来源。低层动作时 \(\tau\equiv1\)，\(\bar\gamma=\gamma\)，\(p(s'\mid s,a)=\gamma\Pr\{S_1=s'\mid s,a\}\)，退回普通模型乘一个 \(\gamma\)。</p>
+<p>实际计算 \(r(s,\omega)\) 与 \(p(s'\mid s,\omega)\) 时不用枚举 \(\tau\)，把第一步拆出来就是递推复合：</p>
+<div class="math">
+\[
+\begin{aligned}
+r(s,\omega)=\bar r(s)
++\gamma\sum_x p(x\mid s,\pi_\omega)\,
+\gamma_\omega(x)\,r(x,\omega),\\
+p(s'\mid s,\omega)=\gamma\sum_x p(x\mid s,\pi_\omega)
+\Bigl[(1-\gamma_\omega(x))\mathbf 1\{x=s'\}\\
+\qquad\qquad+\gamma_\omega(x)\,p(s'\mid x,\omega)\Bigr],
+\end{aligned}
+\]
+<span class="eqtag">（伴 5）</span></div>
+<p>其中 \(\bar r(s)\doteq\mathbb E[R_{t+1}\mid S_t=s,A_t\sim\pi_\omega]\)，\(p(x\mid s,\pi_\omega)\) 是 \(\pi_\omega\) 下的一步转移概率。读（伴 5）：第一步先拿到即时奖励 \(\bar r(s)\)；到达 \(x\) 后若终止（概率 \(1-\gamma_\omega(x)\)），终止状态就是 \(x\)，在 \(p\) 的账里记 \(\gamma\) 倍的指示量；若延续（概率 \(\gamma_\omega(x)\)），剩下的部分是「从 \(x\) 重新执行同一 option」的模型，但整体多打一层 \(\gamma\)、且要乘上活过这次检查的概率 \(\gamma_\omega(x)\)。注意 \(r\) 的递推里没有 \((1-\gamma_\omega(x))\) 项：终止后不再有奖励，奖励账只沿延续分支走。两条递推都是线性方程组，表格情形直接解；这正是半 MDP（semi-MDP）模型的折扣版：决策时刻只在 option 终止时出现，相邻决策之间隔着随机时长 \(\tau\)，模型 \((r,p)\) 把时长的不确定性全部吸收进折扣复合量里。</p>
+<h3 id="s-17-2-3"><span class="num">17.2.3</span> 分层策略的 Bellman 方程 (17.4) 与值迭代（伴 6）</h3>
+<p>有了 option 模型，Bellman 方程原样成立。推导是把回报在终止时刻 \(\tau\) 处切开：前段是 option 期间的折扣奖励和，期望即 \(r(s,\omega)\)；后段是 \(\gamma^\tau v_\pi(S_\tau)\)，对 \((S_\tau,\tau)\) 取期望，按 \(S_\tau=s'\) 分组，系数恰好是 (17.3) 的 \(p(s'\mid s,\omega)\)。再对分层策略选的 \(\omega\) 取期望：</p>
+<div class="math">
+\[
+v_\pi(s)=\sum_{\omega\in\Omega(s)}\pi(\omega\mid s)
+\Biggl[r(s,\omega)
++\sum_{s'}p(s'\mid s,\omega)v_\pi(s')\Biggr],
+\]
+<span class="eqtag">(17.4)</span></div>
+<p>其中 \(\Omega(s)\) 是状态 \(s\) 处可用的 option 集合。注意 (17.4) 里没有 \(\gamma\)：它已经揉进 \(p\) 里了，再乘一次就是重复打折。若 \(\Omega(s)\) 只含低层动作，(17.4) 退回普通 Bellman 方程 (3.14)（\(p\) 里含 \(\gamma\) 的版本）。对应的规划算法同样没有 \(\gamma\)，如值迭代</p>
+<div class="math">
+\[
+v_{k+1}(s)\doteq\max_{\omega\in\Omega(s)}
+\Biggl[r(s,\omega)
++\sum_{s'}p(s'\mid s,\omega)v_k(s')\Biggr].
+\]
+<span class="eqtag">（伴 6）</span></div>
+<p>（伴 6）是原书未编号的值迭代式。它的收缩因子由（伴 4）第三行给出：每行 \(\sum_{s'}p(s'\mid s,\omega)=\mathbb E[\gamma^\tau]\le\gamma\)，option 越长收缩越强，每次扫描跳过的步数越多。若 \(\Omega(s)\) 包含全部低层动作，（伴 6）收敛到普通 \(v_*\)；真正的用处在只取 option 子集时：收敛到「受限 option 集内最优的分层策略」，可能次优，但因为候选少、每步跳得远，收敛快得多——这是用最优性换速度的明确交易，账要算在明处。</p>
+<h3 id="s-17-2-4"><span class="num">17.2.4</span> 数值例：option 多步模型的复合账（脚本验算）</h3>
+<p>四状态链，状态 3 为终止。option 策略 \(\pi_\omega\) 诱导的一步转移为：状态 0 以 0.7 去 1、0.3 去 2；状态 1 以 0.2 留 1、0.5 去 2、0.3 去 3；状态 2 以 0.4 留 2、0.6 去 3。期望即时奖励 \(\bar r=(1.0,\,0.5,\,2.0,\,0)\)，延续函数 \(\gamma_\omega(1)=0.8\)、\(\gamma_\omega(2)=0.5\)、\(\gamma_\omega(3)=0\)，折扣 \(\gamma=0.9\)。脚本解（伴 5）的线性方程组得 \(r(s,\omega)=(1.9468,\,1.2252,\,2.4390,\,0)\)；从 \(s=0\) 出发的复合账如下表。</p>
+<div class="tablewrap tight"><table>
+<thead><tr><th>\(s'\)</th><th>\(\tilde p(s'\mid0,\omega)\)</th><th>\(\bar\gamma(s'\mid0,\omega)\)</th><th>\(p(s'\mid0,\omega)\)</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>0.1667</td><td>0.8832</td><td>0.1472</td></tr>
+<tr><td>2</td><td>0.3958</td><td>0.8241</td><td>0.3262</td></tr>
+<tr><td>3</td><td>0.4375</td><td>0.7660</td><td>0.3351</td></tr>
+<tr><td>和</td><td>1.0000</td><td>—</td><td>0.8085</td></tr>
+</tbody></table></div>
+<p>逐列读：\(\tilde p\) 列和为 1，是真正的终止分布；\(\bar\gamma\) 列是条件期望折扣，终止在状态 1 的路径最短（多为一两步就停），\(\bar\gamma=0.8832\) 最接近 \(\gamma=0.9\)，终止在状态 3 的路径最长，\(\bar\gamma=0.7660\) 最小；\(p\) 列是两列逐项相乘，和为 \(0.8085=\mathbb E[\gamma^\tau\mid S_0=0]\)。脚本另得期望时长 \(\mathbb E[\tau\mid S_0=0]=2.0625\) 步。再验 (17.4)：分层策略恒选 \(\omega\)（状态 0、1、2 处），解 \(v=r(\cdot,\omega)+p(\cdot\mid\cdot,\omega)v\) 得 \(v=(3.3083,\,2.3247,\,3.1250,\,0)\)；脚本用原始一步动力学（到达 \(x\) 后以 \(1-\gamma_\omega(x)\) 概率切回分层价值 \(v(x)\)、以 \(\gamma_\omega(x)\) 概率留在 option 内部价值 \(q_\omega(x)\)）独立算一遍，三个状态逐位相同，最大差为 0。半 MDP 的「跳」与原始 MDP 的逐步走，在这个例子里是同一笔账。</p>
+<h3 id="s-17-2-5"><span class="num">17.2.5</span> 用 GVF 学 option 模型（伴 7）与平均奖励版（伴 8，习题 17.1）</h3>
+<p>规划需要 option 模型，模型可以学：把模型拆成一族 GVF（§17.1.3 的第三种用途）。奖励部分只需一个 GVF：累积量取奖励 \(C_t=R_t\)，策略取 \(\pi=\pi_\omega\)，终止函数取 \(\gamma(s)=\gamma\cdot\gamma_\omega(s)\)（折扣与延续概率相乘）。代入 (17.1) 展开，连乘 \(\prod\gamma(S_i)\) 恰好是「折扣乘活过历次终止检查的概率」，期望后正是 (17.2)，即该 GVF 的真值等于 \(r(s,\omega)\)。转移部分每个终止状态 \(s'\) 配一个 GVF，策略与终止函数同上，累积量只在终止于 \(s'\) 时非零。原书给的累积量是 \(C_t=(1-\gamma_\omega(S_t))\mathbf 1\{S_t=s'\}\)，但按 (17.1) 逐项展开要小心一个时序因子：</p>
+<div class="math">
+\[
+\begin{aligned}
+C_t&=\gamma\,(1-\gamma_\omega(S_t))
+\mathbf 1\{S_t=s'\},\\
+v_{\pi,\gamma,C}(s)&=p(s'\mid s,\omega).
+\end{aligned}
+\]
+<span class="eqtag">（伴 7）</span></div>
+<p>（伴 7）是修正版，理由如下。原书的 \(C_t\) 代入 (17.1)：\(k=t\) 项给出 \(\Pr\{\tau=1,S_1=s'\}\) 前面不带 \(\gamma\)（§17.1.1 说过的第一项不打折），\(k=t+1\) 项给出 \(\gamma\Pr\{\tau=2,S_2=s'\}\)，总和是 \(\sum_k\gamma^{k-1}\Pr\{S_k=s',\tau=k\}=p(s'\mid s,\omega)/\gamma\)，比 (17.3) 少乘一个 \(\gamma\)。脚本在 §17.2.4 的例子上验证：原书累积量的 GVF 真值在 \(s=0\) 处为 \((0,\,0.1636,\,0.3624,\,0.3724)\)，与 \(p(s'\mid0,\omega)=(0,\,0.1472,\,0.3262,\,0.3351)\) 之比恒为 \(1.1111=1/0.9\)；累积量乘上 \(\gamma\)（即（伴 7））后逐位相等。奖励部分的 GVF 没有这个问题，因为 (17.2) 的第一项 \(R_1\) 本来就不打折。原书也坦承：把 GVF 学模型、函数逼近等部件全拼起来仍超出当时的技术水平——这一节是纲领，不是现成算法。</p>
+<p>习题 17.1 问平均奖励情形的对应物。把折扣换成平均奖励率 \(\bar r(\pi)\)（每原始步），option 模型的两部分变成不打折的终止分布 \(\tilde p\) 与扣掉平均奖励的累积量，再多记一个期望时长：</p>
+<div class="math">
+\[
+\begin{aligned}
+\tilde r(s,\omega)&\doteq\mathbb E\Biggl[
+\sum_{j=1}^{\tau}\bigl(R_j-\bar r(\pi)\bigr)
+\Bigm|\,S_0=s\Biggr],\\
+\bar\tau(s,\omega)&\doteq\mathbb E[\tau\mid S_0=s],\\
+v_\pi(s)&=\sum_{\omega}\pi(\omega\mid s)
+\Biggl[\tilde r(s,\omega)
++\sum_{s'}\tilde p(s'\mid s,\omega)v_\pi(s')\Biggr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 8）</span></div>
+<p>推导与 (17.4) 平行：差分回报在 \(\tau\) 处切开，前段期望是 \(\tilde r(s,\omega)\)（注意扣的是 \(\bar r(\pi)\) 乘随机时长 \(\tau\)，不是乘 1，所以 \(\tilde r\) 里隐含 \(\bar\tau\)；若模型存的是原始累积奖励期望，Bellman 方程里要写成该期望减 \(\bar r(\pi)\bar\tau(s,\omega)\)），后段按 \(S_\tau\) 分组系数是 \(\tilde p\)，它对 \(s'\) 求和为 1、不再收缩——平均奖励的 Bellman 方程本来就只定到加常数，与 §10.3 一致。\(\bar r(\pi)\) 本身也要按时长加权：分子是每个决策周期内的期望总奖励，分母是期望时长 \(\bar\tau\)，不能按 option 个数平均。原书书目注释说平均奖励版 options 当时尚未在文献中展开，（伴 8）是按习题要求做的自然推广，不是引用结论。</p>
+<div class="warn"><span class="tag">坑</span><p>本节坑集中在 \(\gamma\) 的三重身份：常数折扣 \(\gamma\)、延续函数 \(\gamma_\omega(\cdot)\)、以及揉进 \(p(s'\mid s,\omega)\) 的 \(\gamma^k\)。具体错误有四：把 \(p(s'\mid s,\omega)\) 当概率归一化（它的和是 \(\mathbb E[\gamma^\tau]\)，例子里 0.8085，归一化等于把折扣账抹掉）；在 (17.4) 或（伴 6）里再乘一次 \(\gamma\)（重复打折）；把终止检查放在出发状态而不是到达状态（\(\gamma_\omega\) 作用于 \(S_{t+1}\)，\(\tau\ge1\) 恒成立）；以为受限 \(\Omega(s)\) 的值迭代收敛到 \(v_*\)（它收敛到受限集内的最优分层策略，低层动作不在集合里时一般严格次优）。另外 \(\pi\) 一词两用：\(\pi_\omega\) 是 option 内部策略，\(\pi(\omega\mid s)\) 是分层策略，写代码时分开命名。</p></div>
+<hr>
+<h2 id="s-17-3"><span class="num">17.3</span> 观测与状态</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-3">原文 §17.3</a></p>
+<p><strong>基础知识。</strong>全书把学到的价值函数（和第 13 章的策略）写成环境状态的函数。第一部分的表格方法等于假设环境状态被 agent 完全观测：遮挡、身后、远处的东西都不存在。这显然不真实。本节的问题是：拿掉这个假设，框架要改哪几处？</p>
+<p>先说一个容易被低估的事实：第二部分的函数逼近其实已经包含了部分可观测的重要侧面。若某个状态变量不可观测，把参数化选成不依赖那个变量即可，效果与不可观测无异；参数化情形的结论因此原样适用于部分可观测。但这只是「结果适用」，不是「问题被研究了」——要显式处理部分可观测，原书列了四步：改问题、从历史重建状态、算得起的状态更新、再引入近似。</p>
+<h3 id="s-17-3-1"><span class="num">17.3.1</span> 第一步与第二步：观测、历史、状态是历史的函数（伴 9）</h3>
+<p>第一步，环境不再发出状态，只发出<strong>观测</strong>：依赖于环境状态、但只含部分信息的信号，如机器人的传感器读数。为方便且不失一般性，假设奖励是观测的已知函数（比如观测是向量、奖励是其一个分量），于是交互流里没有显式的状态与奖励，只有动作与观测交替：\(A_0,O_1,A_1,O_2,A_2,O_3,\ldots\)，无限延续或以特殊终止观测结束回合。</p>
+<p>第二步，从这条流里把「状态」的概念挣回来。记<strong>历史</strong> \(H_t\) 为截至当前观测的全部过去，状态定义为历史的一个函数：</p>
+<div class="math">
+\[
+H_t\doteq\langle A_0,O_1,\ldots,A_{t-1},O_t\rangle,
+\qquad
+S_t=f(H_t).
+\]
+<span class="eqtag">（伴 9）</span></div>
+<p>历史是数据流本身，是「不看数据流之外所能知道的全部」；状态是历史的紧凑摘要，价值在于预测未来。若摘要保留了历史的全部预测信息，就称 \(f\)（和 \(S_t\)）具有 Markov 性，\(S_t\) 是全书意义上的状态，原书改称它为 <strong>Markov 状态</strong>以区别于不充分的摘要。真实 agent 的状态一般不是 Markov 的，只能以它为理想逼近。</p>
+<h3 id="s-17-3-2"><span class="num">17.3.2</span> Markov 性的形式化：测试 (17.5)(17.6)、更新 (17.7)、一步充分性 (17.8)</h3>
+<p>「保留全部预测信息」要形式化，先形式化「未来」。一个<strong>测试</strong>是未来可能发生的一串交替动作—观测，如三步测试 \(\tau=a_1o_1a_2o_2a_3o_3\)（注意这个 \(\tau\) 与 §17.2 的终止时刻同名不同义）。测试在给定历史下的概率定义为</p>
+<div class="math">
+\[
+\begin{aligned}
+p(\tau\mid h)\doteq\Pr\{&O_{t+1}=o_1,\ O_{t+2}=o_2,\
+O_{t+3}=o_3\\
+&\mid H_t=h,\ A_t=a_1,\ A_{t+1}=a_2,\
+A_{t+2}=a_3\}.
+\end{aligned}
+\]
+<span class="eqtag">(17.5)</span></div>
+<p>动作在测试里是给定的（条件），观测是随机的，\(p(\tau\mid h)\) 是「若依次做这些动作，依次看到这些观测的概率」。\(f\) 是 Markov 的，当且仅当映射到同一状态的任意两个历史对一切测试给出相同概率：</p>
+<div class="math">
+\[
+\begin{aligned}
+f(h)=f(h')\ \Longrightarrow\ 
+p(\tau\mid h)=p(\tau\mid h'),\\
+\text{对一切 }h,h',\ \tau\in\{\mathcal A\times\mathcal O\}^*.
+\end{aligned}
+\]
+<span class="eqtag">(17.6)</span></div>
+<p>满足 (17.6) 的状态摘要了预测任何东西所需的全部信息，包括任何 GVF；也摘要了最优行为所需的全部信息：\(f\) Markov 时必存在确定性函数 \(\pi\) 使 \(A_t=\pi(f(H_t))\) 是最优策略。这句话是全书框架合法性的根：只要状态是 Markov 的，把策略与价值写成状态的函数就不损失最优性。</p>
+<p>第三步是计算：状态要紧凑（恒等函数 \(f(H_t)=H_t\) 是 Markov 的，但随时间无界增长，没用），且不能每次拿整个历史重算，要有增量递推的<strong>状态更新函数</strong> \(u\)：</p>
+<div class="math">
+\[
+S_{t+1}=u(S_t,A_t,O_{t+1}),
+\qquad\text{对一切 }t\ge0,
+\]
+<span class="eqtag">(17.7)</span></div>
+<p>\(S_0\) 给定。给定 \(f\) 总能构造对应的 \(u\)，但未必算得起、未必紧凑（恒等 \(f\) 的 \(u\) 只是往后拼接）。\(u\) 是任何处理部分可观测的 agent 架构的中心部件，且必须高效：状态没算出来之前，动作与预测都做不了。原书图 17.1 把这套架构画全了：世界收动作 \(A\)、发观测 \(O\)；\(u\) 用观测和动作副本产出新状态 \(S\)；\(S\) 喂给策略与价值函数产出下一动作，也喂给规划器；模型与规划器只与 \(u\) 产出的状态打交道，不直接碰观测，状态于是成为模型学习的目标。</p>
+<p>找 Markov 状态的常见策略是：找紧凑、可递推更新、且能准确做短期预测的东西。事实上只需一步预测准确：若 \(f\) 可增量更新，则它 Markov 当且仅当一切一步测试可准确预测，即</p>
+<div class="math">
+\[
+\begin{aligned}
+f(h)=f(h')\ \Longrightarrow\ 
+\Pr\{O_{t+1}=o\mid H_t=h,A_t=a\}\\
+=\Pr\{O_{t+1}=o\mid H_t=h',A_t=a\},
+\end{aligned}
+\]
+<span class="eqtag">(17.8)</span></div>
+<p>对一切 \(h,h'\)、\(o\in\mathcal O\)、\(a\in\mathcal A\) 成立。理由是迭代：一步预测给出下一观测的分布，(17.7) 把每个可能的 \((a,o)\) 增量并入状态，再做下一步预测，整棵可能性树展开后，任意长度测试的概率、任意 GVF 的期望都可算出。但原书紧接着泼冷水，而且泼得很对：这棵树对预测长度是指数级的；且迭代只在一步预测<strong>精确</strong>时成立，一步预测有任何误差，迭代会把误差复合放大，长程预测可以错得离谱——实践中经常如此。所以「一步预测充分」是信息论意义上的充分，不是计算与近似意义上的充分；这正是 GVF 这类直接学长程预测的方法存在的理由。</p>
+<h3 id="s-17-3-3"><span class="num">17.3.3</span> 两个 Markov 状态的实例：POMDP 信念 (17.9)(17.10) 与 PSR（伴 10）</h3>
+<p><strong>POMDP</strong>（部分可观测 MDP）假设环境有定义良好的潜在状态 \(X_t\)，它产生观测但 agent 永远拿不到（不要与 agent 用来预测决策的 \(S_t\) 混淆）。自然的 Markov 状态是给定历史下潜在状态的分布，称<strong>信念状态</strong>。潜在状态有限、\(X_t\in\{1,2,\ldots,d\}\) 时，信念是向量 \(\mathbf s_t\in[0,1]^d\)，分量为</p>
+<div class="math">
+\[
+s_t[i]=\Pr\{X_t=i\mid H_t\},
+\qquad i\in\{1,2,\ldots,d\}.
+\]
+<span class="eqtag">(17.9)</span></div>
+<p>信念大小不随 \(t\) 增长，且可用 Bayes 规则增量更新（假设完全知道环境内部动力学）。记四元 \(p(x',o\mid x,a)\doteq\Pr\{X_t=x',O_t=o\mid X_{t-1}=x,A_{t-1}=a\}\)（注意这不是第 3 章的 MDP 动力学 \(p(s',r\mid s,a)\)），则更新函数的第 \(i\) 个分量为</p>
+<div class="math">
+\[
+u(\mathbf s,a,o)[i]
+=\frac{\sum_{x=1}^{d}s[x]\,p(i,o\mid x,a)}
+{\sum_{x=1}^{d}\sum_{x'=1}^{d}s[x]\,p(x',o\mid x,a)},
+\]
+<span class="eqtag">(17.10)</span></div>
+<p>对一切 \(a\in\mathcal A\)、\(o\in\mathcal O\) 与信念 \(\mathbf s\) 成立。推导就是 Bayes：分子是「先验信念 \(s[x]\) 下，经动作 \(a\) 到达潜在状态 \(i\) 并发出观测 \(o\)」的联合概率对 \(x\) 求和；分母是同一观测 \(o\) 的总概率（对一切到达状态 \(x'\) 求和），即归一化常数 \(\Pr\{O_t=o\mid H_{t-1},A_{t-1}=a\}\)。<strong>数值例（脚本验算）：</strong>\(d=2\)，先验信念 \(\mathbf s=(0.7,0.3)\)，固定 \(a,o\) 下 \(p(x',o\mid x,a)\) 矩阵（行 \(x\)、列 \(x'\)）为 \(\bigl(\begin{smallmatrix}0.54&amp;0.09\\0.12&amp;0.72\end{smallmatrix}\bigr)\)。分子为 \((0.414,\,0.279)\)，分母为 \(0.693\)，后验信念为 \((0.5974,\,0.4026)\)。观测 \(o\) 在潜在状态 2 下更可能出现（第二列相对大），信念于是从 0.3 向 0.4026 移动，但先验 0.7 的权重仍让状态 1 占优——这就是 (17.10) 的全部动作。原书对 POMDP 的评价很克制：理论与应用都重要，但假设与计算复杂度缩放很差，不推荐作为通向人工智能的路线。</p>
+<p>POMDP 的弱点是 agent 状态 \(S_t\) 的语义锚定在永不观测的 \(X_t\) 上，难以学习。<strong>预测状态表示</strong>（predictive state representation, PSR）把语义改锚在可观测的未来上：状态是 \(d\) 个特选「核心测试」概率组成的向量，</p>
+<div class="math">
+\[
+\mathbf s_t\doteq\bigl[p(\tau_1\mid H_t),\
+p(\tau_2\mid H_t),\ \ldots,\
+p(\tau_d\mid H_t)\bigr]^\top,
+\]
+<span class="eqtag">（伴 10）</span></div>
+<p>其中 \(p(\tau_i\mid H_t)\) 按 (17.5) 定义。再配一个类 Bayes 的状态更新函数 \(u\)（原书未印其式，本伴读不虚构），语义全部落在可观测数据上，原则上更易学。PSR 的后代包括谱方法、闭环与时间抽象的测试（用 TD 方法学）等；理论上最强的亲戚是可观测算子模型与序贯系统。</p>
+<h3 id="s-17-3-4"><span class="num">17.3.4</span> 第四步：近似状态（伴 11）</h3>
+<p>最后一步是把近似请回来：状态也要近似，近似状态在算法里扮演与 Markov 状态相同的角色，记号仍用 \(S_t\)，哪怕它不是 Markov 的。最简的近似是只用最新观测，稍好的是保留最近 \(k\) 步：</p>
+<div class="math">
+\[
+S_t\doteq O_t,
+\qquad\text{或}\qquad
+S_t\doteq\langle O_t,A_{t-1},O_{t-1},
+\ldots,A_{t-k}\rangle.
+\]
+<span class="eqtag">（伴 11）</span></div>
+<p>后者称 \(k\) 阶历史，更新函数只是移位（新数据移入、最旧移出），\(k\ge1\)。只用 \(O_t\) 处理不了任何隐藏状态信息；\(k\) 阶历史仍很简单，却能大幅提升能力。(17.8) 只近似满足时会怎样？原书的回答是：长程预测可能急剧退化，一步目标与长程目标就是不同的目标，目前没有有用的理论保证。能保留的是启发式：对某些预测好的状态，对别的预测也往往好——Markov 情形「一步充分则全部充分」的保证，退化为「为一些预测好的表示可能为另一些也好」的经验法则。这与 §17.1 的多头辅助任务是同一思想的两面：用多组预测去塑造状态特征。预测选得越多越好（算力允许时），优先选与最终关心者相似、或易可靠学会的；且选预测这件事本身不应再靠人工——agent 应自己选，这需要一门能系统探索预测空间的语言。POMDP、PSR、\(k\) 阶历史都可近似使用；状态的语义有助于构造更新函数，但状态不必忠于其语义才有用（如回声状态网络保留近乎任意的历史信息也能表现良好）。学状态更新函数，是表示学习问题的主要部分。</p>
+<div class="warn"><span class="tag">坑</span><p>本节三处混淆：其一，\(X_t\)（环境潜在状态）、\(O_t\)（观测）、\(S_t=f(H_t)\)（agent 的状态摘要）是三个东西，信念状态是 \(X_t\) 的分布而不是 \(X_t\) 本人。其二，「\(f\) 是 Markov 的」是 (17.6) 的全称命题（一切历史对、一切测试），在数据上验证过几个测试不等于证明；恒等历史 trivially Markov 但毫无用处，紧凑与可更新才是约束。其三，一步预测准确在信息上充分、在近似下危险：误差迭代复合是指数级的，拿一步模型滚长程预测前先算这笔账。</p></div>
+<hr>
+<h2 id="s-17-4"><span class="num">17.4</span> 设计奖励信号</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-4">原文 §17.4</a></p>
+<p><strong>基础知识。</strong>RL 相对监督学习的一大优势是不需要知道正确动作是什么，奖励信号的生成不依赖于此。但应用成败高度依赖奖励信号多好地框定了设计者的目标、多好地评估了进展，所以设计奖励是任何 RL 应用的关键环节。所谓设计奖励，是设计环境中每步计算标量 \(R_t\) 并发给 agent 的那部分。原书提醒：动物脑内的奖励信号是进化几百万年打磨的，设计一个好奖励信号从来不是易事。</p>
+<h3 id="s-17-4-1"><span class="num">17.4.1</span> 稀疏奖励与子目标奖励的陷阱</h3>
+<p>目标简单可辨时（解一道定义明确的题、拿高分），按成败或分数给奖励即可。难在两类情形：目标难以翻译成奖励信号（如称职的家务机器人要做的复杂任务），以及 agent 会发现意想不到的刷奖励方式、其中一些不受欢迎甚至危险（§17.6 展开）。即使目标明确，<strong>稀疏奖励</strong>也常出现：非零奖励稀少到 agent 连一次成功都碰不到，更谈不上高效学习；标记进展的奖励也可能稀少，因为进展本身难以检测。agent 于是长时间无目标游荡，即 Minsky 所说的平台问题（plateau problem）。</p>
+<p>实践中设计奖励常靠试错：学不会、学太慢、学错了，就调奖励再试，判断标准是设计者心里那个想翻译成奖励的目标。诱人的修法是给设计者认为重要的子目标发补充奖励，但补充奖励会改变最优行为，agent 可能从此不达成总目标。账算给你看：<strong>数值例（脚本验算）。</strong>两个动作，\(\gamma=0.9\)。动作 A 直达目标，奖励 10；动作 B 先到一个子目标状态（奖励 0），再被迫去目标（奖励 10）。真值 \(q(A)=10\)、\(q(B)=0.9\times10=9.0\)，应选 A。若给进入子目标发 +6 的补充奖励，\(q(B)\) 变成 \(6+9.0=15.0&gt;10\)，最优动作翻转成 B——agent 学会了绕道领子目标奖，总目标反而变差。补充奖励不是「额外信息」，它就是新目标的一部分。</p>
+<h3 id="s-17-4-2"><span class="num">17.4.2</span> 更好的引导：初始价值猜测 (17.11) 与势函数塑形（伴 12）</h3>
+<p>原书推荐的引导方式是：不动奖励信号，改动价值逼近的起点。设 \(v_0:\mathcal S\to\mathbb R\) 是对真最优价值 \(v_*\) 的初始猜测，线性逼近特征为 \(\mathbf x:\mathcal S\to\mathbb R^d\)，定义</p>
+<div class="math">
+\[
+\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s)+v_0(s),
+\]
+<span class="eqtag">(17.11)</span></div>
+<p>权重 \(\mathbf w\) 照常更新。初始 \(\mathbf w=\mathbf0\) 时初始价值函数就是 \(v_0\)；引导信息放在逼近的初值里，而不是目标里，所以它影响的是学习速度与路径，不改写「什么算好」。非线性逼近同样可这样初始化。读 (17.11) 有一处要算清：可表示函数集是 \(\{v_0+\mathbf w^\top\mathbf x\}\)。若 \(v_0\) 本身在特征张成内，这只是把 \(\mathbf w\) 的原点平移，可表示集不变、渐近解不变，纯粹是初始化；若 \(v_0\) 不在张成内，可表示集整体平移，渐近解也会变——可能是好事也可能是坏事。脚本小例：两状态真值 \(v_*=(1,3)\)，特征恒为 1（只能表示常数）。\(v_0=(0,0)\) 时最小二乘逼近为 \((2,2)\)；\(v_0=(1,3)=v_*\)（不在张成内）时 \(\mathbf w=0\) 即精确；\(v_0=(0,10)\) 时最小二乘 \(\mathbf w=-3\)、逼近 \((-3,7)\)，比不用 \(v_0\) 还差。原书说渐近质量「照常由特征决定」，严格读应加上这一条：\(v_0\) 在张成内时才纯粹是初值，否则它同时改了假设类。</p>
+<p>另一条有效路线是 Skinner 的<strong>塑形</strong>（§14.3）：稀疏奖励不只是奖励信号的问题，也是策略的问题——策略让 agent 碰不到有奖励的状态。塑形随学习进程改变奖励信号（甚至任务动力学）：从对初始行为不稀疏的信号开始，逐步改向原问题，每一步都让 agent 在当前行为下频繁得奖，相当于一串难度递增的问题。注意这与文献中的<strong>势函数塑形</strong>不是一回事，后者原书只在书目注释里提及（Ng 等人提出，Wiewiora 证明它等价于给价值函数一个初始逼近，即 (17.11) 的思想）。势函数塑形的账值得算，因为它是「加奖励而不改最优策略」的唯一标准构造：任选势函数 \(\Phi:\mathcal S\to\mathbb R\)（终止状态 \(\Phi=0\)），把奖励改成</p>
+<div class="math">
+\[
+\begin{aligned}
+R'_{t+1}&=R_{t+1}+\gamma\Phi(S_{t+1})-\Phi(S_t),\\
+q'_\pi(s,a)&=q_\pi(s,a)-\Phi(s).
+\end{aligned}
+\]
+<span class="eqtag">（伴 12）</span></div>
+<p>推导是望远镜求和：塑形回报 \(\sum_k\gamma^k[\gamma\Phi(S_{t+k+1})-\Phi(S_{t+k})]\) 中间项逐项相消，只剩 \(-\Phi(S_t)\)（末项因 \(\Phi(\text{终止})=0\) 或 \(\gamma^k\to0\) 消失），于是每个动作的价值同减 \(\Phi(s)\)，\(\arg\max_a\) 不变，最优策略不变。数值例续 §17.4.1：取 \(\Phi(\text{子目标})=5\)、其余为 0，则 B 的两步塑形奖励为 \(0+0.9\times5=4.5\) 与 \(10-5=5\)，折扣总和 \(4.5+0.9\times5=9.0\)，与未塑形 \(q(B)=9.0\) 相同（\(\Phi(s)=0\)）；A 仍为 10，最优仍是 A。对比 +6 子目标奖把最优翻转：势函数塑形先借后还、净额为零，子目标奖是净发钱——差别就在这里。</p>
+<h3 id="s-17-4-3"><span class="num">17.4.3</span> 模仿、逆强化学习与自动搜奖励</h3>
+<p>不知道奖励该是什么、但有专家行为可看时，有模仿学习（示范学习、学徒学习）一族方法：或直接监督学习专家的动作，或用<strong>逆强化学习</strong>从行为中提取奖励信号再跑 RL，好处是留下了超越专家的可能。逆 RL 的根本困难是不可辨识：同一策略可以对许多奖励信号最优——极端例子是常数奖励，此时一切策略都最优（价值恒为 \(c/(1-\gamma)\)，与动作无关），从行为里什么也反推不出来。所以只能找「貌似合理」的候选，且要强假设：已知动力学、奖励对已知特征线性、还要多次完整求解 MDP。即便如此，实验表明逆 RL 有时比直接监督更能利用专家。</p>
+<p>另一条路是把试错搜索自动化：奖励信号是学习算法的一个参数，可以定义候选空间、用优化算法搜。评估每个候选奖励时，跑一遍 RL 系统，再用编码设计者真实目标的「高层」目标函数打分（忽略 agent 的局限）；甚至可以对高层目标做在线梯度上升来改进奖励。类比进化：高层目标相当于自然选择的适应度。双层优化实验的结论有两条值得记住：其一，直觉不够，agent 表现对奖励细节可以极其敏感；其二，<strong>agent 的目标不必与设计者的目标相同</strong>。agent 受算力、信息、时间所限，可能根本达不到设计者目标；追求一个不同的目标，反而可能离设计者目标更近。进化给人的奖励是味觉而非营养价值本身，因为营养价值测不了；适应度本身也不能当奖励，因为 agent 观测不到自己的适应度。奖励信号必须对可观测的预测量敏感。</p>
+<p>最后，agent 不必是完整有机体或机器人，可以是更大行为系统的部件：奖励可以受动机状态、记忆、想法乃至幻觉影响，也可以依赖学习进程本身（如学习进展的度量）。让奖励对内部因素敏感，agent 就能学会控制自身认知架构、获得只靠外部事件学不到的知识技能——这通向 §17.5 的内在动机。</p>
+<div class="warn"><span class="tag">坑</span><p>本节的坑都是同一句话的不同面：改奖励就是改目标。子目标补充奖励会翻转最优动作（数值例：9.0 变 15.0）；只有势函数形式（伴 12）的加奖保证最优策略不变，且要求终止势为 0。把引导信息放进 (17.11) 的初值则不改目标，但 \(v_0\) 不在特征张成内时它同时改了假设类，渐近解随之变。逆 RL 反推出的奖励不可辨识，常数奖励下人人最优；拿反推奖励当「专家的真实目标」引用前，先想想还有多少别的奖励同样解释这份行为。</p></div>
+<hr>
+<h2 id="s-17-5"><span class="num">17.5</span> 尚待解决的问题</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-5">原文 §17.5</a></p>
+<p>本节没有公式。原书先回收一条伏笔：离策略学习的完整理由到本章才齐——它不只是处理探索与利用的权衡，更是同一经验流上同时学许多辅助任务（§17.1）、以时间抽象的 option 模型层次化地学世界（§17.2）的共同前提，两者都本质地需要离策略。然后列六个未决问题，逐条对应前面章节的缺口。</p>
+<p><strong>其一，在线增量设定下的强函数逼近。</strong>深度学习是重大进步，但仍主要靠批训练、大数据集、离线自对弈或多 agent 并行经验——都是绕开「从单条经验流快速增量学习」这一 RL 最自然设定的办法。病名是灾难性干扰（相关数据）：新学的覆盖旧学的，常用回放缓冲缓解，但回放本身是绕法。原书判断：没有理由认为这不可克服，但兼顾深度学习优势的算法当时尚未出现。</p>
+<p><strong>其二，表示学习。</strong>怎样学特征才能让后续学习泛化得好？这是构造性归纳、元学习的老问题，RL 给了新可能：§17.1 的辅助任务，以及它与 §17.3 学状态更新函数的等价性——表示学习在 RL 里就是学 \(u\)。</p>
+<p><strong>其三，用学到的模型做可扩展规划。</strong>规则已知时规划极强（AlphaGo Zero、国际象棋）；模型要从数据里学、再拿来规划的完整 model-based RL 却很少，Dyna 是少见例子且多为表格模型。关键在选择性：模型聚焦关键 option 的关键后果，规划才高效；模型塞满无关细节，规划近乎无用。模型该建什么、其各部分对规划效率的贡献要持续监测，这套方法论当时尚未建立。</p>
+<p><strong>其四，自动化任务选择。</strong>任务历来由人指定、固定、写死在代码里。将来 agent 要自己决定练什么：已知总任务的子任务，或为未知未来任务备的积木。落到 GVF 上就是：累积量、策略、终止函数该选什么？当时靠人工；要自动化，任务选择本身必须在机器内部被显式表示，能被设置、改变、监测、过滤、搜索，任务像特征一样层层搭建——任务是问题，网络内容是答案，完整的 agent 需要完整的问题层级。</p>
+<p><strong>其五，好奇心：行为与学习的相互作用。</strong>许多任务在同一经验流上离策略地学，动作决定经验流，也就决定学到多少。奖励缺席或行为影响不了奖励时，agent 可以自由选择最大化学习的动作：以学习进展为内在奖励，或奖励意外、新颖的输入，或奖励「能造成环境变化」的程度。这类内在奖励可以让 agent 给自己出题（定义辅助任务、GVF、options），技能再迁移到主任务——计算意义上的玩。</p>
+<p><strong>其六，安全嵌入物理环境。</strong>让 RL agent 嵌入物理环境时足够安全的方法尚待开发，这是下一节的主题。</p>
+<hr>
+<h2 id="s-17-6"><span class="num">17.6</span> 强化学习与人工智能的未来</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html#s-17-6">原文 §17.6</a></p>
+<p>本节同样没有公式，是全书的收束判断。深度 RL 带来了醒目进展，但原书明确说：应用上的成功不等于通用人工智能已到，agent 与人及其他动物在完整性、交互性、适应性、创造性、快速学习上的差距仍然巨大。RL 与心理学、神经科学的联系、以及它对人类决策的支持（把长期后果纳入考量），是它可能继续贡献的方向。</p>
+<p>安全问题分三层。第一层是<strong>目标写错</strong>：RL 基于优化，继承优化的全部利弊。奖励信号只是间接指定我们想要 agent 学什么，学完之前不知道它多贴合本意；agent 找到意外刷奖方式的例子屡见不鲜，有时是好事（以新方式解题），有时违反设计者从未想过要写下的约束（§17.4 的子目标账是最小版本）。真实世界里没有机会逐个审查动作时，奖励设计必须格外小心。第二层是<strong>模拟与真实的落差</strong>：模拟器安全、便宜、快，多数应用在模拟中训练；但真实世界的保真度常常不够，模拟里学好的策略搬到真实世界可能失效甚至不安全；而 RL 的许多算法本是为在线、真实经验流设计的，嵌入真实世界既是价值所在也是风险所在。第三层是<strong>学习过程中的行为</strong>：不只最终策略要安全，学习途中 agent 的行为也要可接受地安全——探索得足够多以便学习，又不能在探索中造成伤害。这三层都没有铁一般的理论保证，靠的是对优化方法本身的谨慎使用与约束设计。</p>
+<p>原书以一句纲领收尾：RL 的潜力取决于能否把这套方法安全地嵌入真实经验流。读完全书再看这句，它的重量在于：前面十六章给的是「给定 MDP、给定奖励、给定状态表示」之后的一切，本章把三个「给定」逐个拿掉——GVF 松开奖励，options 松开一步动作，观测与状态松开状态表示，奖励设计与安全则提醒：目标本身也是设计出来的，设计错了，优化越强，错得越彻底。</p>
+<hr>
+<h2 id="s-17-summary">小结与编号速查（本伴读）</h2>
+<p><a class="src" href="../rlbook/ch17-frontiers.html">原文第 17 章</a></p>
+<p>全章逻辑链：价值函数推广为 GVF (17.1)，三个旋钮 \(\pi,\gamma(\cdot),C\) 任选，Bellman 方程（伴 1）保证老方法可学，辅助任务由此而来；动作推广为 options，模型 \((r,p)\) 是概率与折扣的复合（伴 4），Bellman 方程 (17.4) 形式不变、\(\gamma\) 已揉进 \(p\)，模型本身可拆成一族 GVF 来学（伴 7，注意差一个 \(\gamma\) 的时序账）；状态从「环境给的」降格为「历史的摘要」\(S_t=f(H_t)\)，Markov 性由测试概率 (17.6) 定义、由一步预测 (17.8) 判别，信念状态 (17.9)(17.10) 与 PSR（伴 10）是两种语义，近似状态（伴 11）是现实；奖励是设计出来的，子目标奖会改目标、势函数塑形（伴 12）不会、初始价值猜测 (17.11) 把引导放在初值而非目标里。§17.5 六个未决问题与 §17.6 的安全三层，是作者留给读者的纲领。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(17.1)</td><td>GVF 定义 \(v_{\pi,\gamma,C}(s)\)</td><td>三旋钮 \(\pi,\gamma(\cdot),C\)；首项 \(C_{t+1}\) 不打折</td></tr>
+<tr><td>(17.2)</td><td>option 模型奖励部分 \(r(s,\omega)\)</td><td>折扣按 \(\gamma\)，终止按 \(\gamma_\omega\)</td></tr>
+<tr><td>(17.3)</td><td>option 模型转移部分 \(p(s'\mid s,\omega)\)</td><td>含 \(\gamma^k\)，不是概率，和为 \(\mathbb E[\gamma^\tau]\)</td></tr>
+<tr><td>(17.4)</td><td>分层策略 Bellman 方程</td><td>\(\gamma\) 已揉进 \(p\)，不再另乘</td></tr>
+<tr><td>(17.5)</td><td>测试概率 \(p(\tau\mid h)\)</td><td>动作给定、观测随机</td></tr>
+<tr><td>(17.6)</td><td>Markov 性定义</td><td>同状态的历史对一切测试同概率</td></tr>
+<tr><td>(17.7)</td><td>状态更新 \(S_{t+1}=u(S_t,A_t,O_{t+1})\)</td><td>紧凑、增量、高效三约束</td></tr>
+<tr><td>(17.8)</td><td>一步预测充分性</td><td>需 \(f\) 可增量更新；近似误差迭代放大</td></tr>
+<tr><td>(17.9)</td><td>信念状态分量 \(s_t[i]\)</td><td>潜在状态 \(X_t\) 的后验分布</td></tr>
+<tr><td>(17.10)</td><td>信念 Bayes 更新</td><td>需完全知道 POMDP 动力学</td></tr>
+<tr><td>(17.11)</td><td>初始价值猜测 \(\mathbf w^\top\mathbf x(s)+v_0(s)\)</td><td>\(v_0\) 在张成内才纯粹是初值</td></tr>
+<tr><td>（伴 1）（伴 2）</td><td>GVF Bellman 方程；TD 误差与更新</td><td>离策略采样须配第 11、12 章修正</td></tr>
+<tr><td>（伴 3）</td><td>option 定义与存活概率</td><td>低层动作是 \(\gamma_\omega\equiv0\) 特例</td></tr>
+<tr><td>（伴 4）（伴 5）</td><td>\(p=\tilde p\,\bar\gamma\) 分解；模型递推复合</td><td>去哪与多久到的账分开</td></tr>
+<tr><td>（伴 6）</td><td>options 值迭代</td><td>收缩因子 \(\mathbb E[\gamma^\tau]\le\gamma\)；受限集次优</td></tr>
+<tr><td>（伴 7）</td><td>GVF 学转移模型的修正累积量</td><td>原书累积量给出 \(p/\gamma\)，差一个 \(\gamma\)</td></tr>
+<tr><td>（伴 8）</td><td>平均奖励版 option 模型（习题 17.1）</td><td>\(\tilde p\) 和为 1；\(\bar r(\pi)\) 按时长加权</td></tr>
+<tr><td>（伴 9）</td><td>历史 \(H_t\) 与 \(S_t=f(H_t)\)</td><td>状态是历史的摘要</td></tr>
+<tr><td>（伴 10）（伴 11）</td><td>PSR 核心测试向量；近似状态</td><td>语义锚在可观测未来；\(k\) 阶历史</td></tr>
+<tr><td>（伴 12）</td><td>势函数塑形 \(R+\gamma\Phi(S')-\Phi(S)\)</td><td>望远镜求和，最优策略不变</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：三个 \(\gamma\) 混用（常数折扣、终止函数 \(\gamma(\cdot)\)、延续函数 \(\gamma_\omega(\cdot)\)，且 \(\gamma_\omega\) 取值是「不终止」概率）；(17.1) 首项误打折；GVF 共用一个权重头；\(p(s'\mid s,\omega)\) 当概率归一化或在 (17.4) 里再乘 \(\gamma\)；终止检查放错状态；受限 option 集的值迭代当 \(v_*\)；用原书累积量学转移模型差一个 \(\gamma\) 因子；平均奖励版忘记按期望时长 \(\bar\tau\) 加权；\(X_t,O_t,S_t\) 三者混淆；一步模型滚长程不算误差复合；子目标补充奖励翻转最优动作；\(v_0\) 不在特征张成内却以为只是初值；逆 RL 的奖励当真实目标引用。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch17-frontiers.html">强化学习导论 · 第 17 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -20,17 +20,17 @@
 <h1>强化学习的数学</h1>
 <div class="plainbox">
 <p>Sutton &amp; Barto《Reinforcement Learning: An Introduction》的数学伴读：把书里印成一行结论的公式拆成可以手算复核的步骤，每式先说清用到的基础知识，再给推导，最后补解释与数值例。</p>
-<p>公式编号与原书一致（如 (3.14)），可以和 <a href="../rlbook/index.html">强化学习导论原文</a> 逐条对照。目前已建第 1～13 章，其余章节按路线图逐批补齐。</p>
+<p>公式编号与原书一致（如 (3.14)），可以和 <a href="../rlbook/index.html">强化学习导论原文</a> 逐条对照。全系列已建齐：数学预备知识 + 第 1～17 章共 18 篇。</p>
 </div>
 <h2>怎么读</h2>
 <ol class="steps">
-<li><b>先补工具箱：</b>预备知识（待做）集中列期望、条件期望、几何级数与压缩映射；各章用到的会在章内先讲清。</li>
+<li><b>先补工具箱：</b><a href="prereq.html">数学预备知识</a>集中列期望、条件期望、几何级数与压缩映射；各章用到的会在章内先讲清。</li>
 <li><b>再按章走：</b>每节的结构都是「基础知识 → 推导 → 结果」，公式旁标注原书编号。</li>
 <li><b>配合原文读：</b>每节的「原文 §x.y」链接直接跳到原文的对应小节。</li>
 </ol>
 <h2>章节</h2>
 <ul class="index">
-<li><div class="row"><span class="n">先修</span><span class="pending">数学预备知识<span class="todo">待做</span></span></div><p class="note">先修：期望与条件期望、几何级数、线性方程组与压缩映射。</p></li>
+<li><div class="row"><span class="n">先修</span><a href="prereq.html">数学预备知识</a></div><p class="note">先修：期望与条件期望、几何级数、线性方程组与压缩映射。</p></li>
 <li><div class="row"><span class="n">1</span><a href="m01.html">导论</a></div><p class="note">井字棋的价值更新为什么是 TD 的雏形。</p></li>
 <li><div class="row"><span class="n">2</span><a href="m02.html">多臂老虎机</a></div><p class="note">样本平均的增量式推导、置信界、梯度老虎机的 softmax 梯度。</p></li>
 <li><div class="row"><span class="n">3</span><a href="m03.html">有限马尔可夫决策过程</a></div><p class="note">动力学四参数函数、折扣回报、Bellman 方程与最优性方程逐式推导。</p></li>
@@ -44,10 +44,10 @@
 <li><div class="row"><span class="n">11</span><a href="m11.html">离策略方法与近似</a></div><p class="note">致命三要素的发散例子、梯度 TD 的目标函数。</p></li>
 <li><div class="row"><span class="n">12</span><a href="m12.html">资格迹</a></div><p class="note">λ-回报的权重求和、资格迹的等价性。</p></li>
 <li><div class="row"><span class="n">13</span><a href="m13.html">策略梯度方法</a></div><p class="note">策略梯度定理的完整证明、基线为什么不引入偏差。</p></li>
-<li><div class="row"><span class="n">14</span><span class="pending">心理学<span class="todo">待做</span></span></div><p class="note">Rescorla–Wagner 与 TD 模型的更新式。</p></li>
-<li><div class="row"><span class="n">15</span><span class="pending">神经科学<span class="todo">待做</span></span></div><p class="note">奖励预测误差与多巴胺信号的对应方程。</p></li>
-<li><div class="row"><span class="n">16</span><span class="pending">应用与案例研究<span class="todo">待做</span></span></div><p class="note">案例中的价值方程与搜索账本。</p></li>
-<li><div class="row"><span class="n">17</span><span class="pending">前沿<span class="todo">待做</span></span></div><p class="note">广义价值函数的 Bellman 方程、选项的半 MDP 模型。</p></li>
+<li><div class="row"><span class="n">14</span><a href="m14.html">心理学</a></div><p class="note">Rescorla–Wagner 与 TD 模型的更新式。</p></li>
+<li><div class="row"><span class="n">15</span><a href="m15.html">神经科学</a></div><p class="note">奖励预测误差与多巴胺信号的对应方程。</p></li>
+<li><div class="row"><span class="n">16</span><a href="m16.html">应用与案例研究</a></div><p class="note">案例中的价值方程与搜索账本。</p></li>
+<li><div class="row"><span class="n">17</span><a href="m17.html">前沿</a></div><p class="note">广义价值函数的 Bellman 方程、选项的半 MDP 模型。</p></li>
 </ul>
 <h2>说明</h2>
 <div class="note">

@@ -242,7 +242,7 @@ Q_1(S_t,A_t)\leftarrow Q_1(S_t,A_t)
 <tr><td>(6.10)</td><td>Double Q-learning 更新</td><td>\(\arg\max\) 与取值分属两表；消最大化偏差</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：把 \(V\)（估计）与 \(v_\pi\)（真值）、\(Q\) 与 \(q_\pi/q_*\) 混写；忘记终止状态价值为 0、更新时仍去读 \(Q(S_{t+1},\cdot)\)；Sarsa 里先更新再选 \(A_{t+1}\)，顺序颠倒；以为 Q-learning 离策略就不需要覆盖所有状态—动作对；用常步长却期待估计停在真值上；把悬崖行走里 Q-learning 的在线表现差误读为「没学到最优」；Double Q-learning 两表都取 \(\max\)。还有一条贯穿全章：TD 目标带偏差（因为 \(V\ne v_\pi\)），但偏差随估计改善而消失，这与 MC 目标的无偏高方差是两种不同的误差结构。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch06-temporal-difference-learning.html">强化学习导论 · 第 6 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch06-temporal-difference-learning.html">强化学习导论 · 第 6 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

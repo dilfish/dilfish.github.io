@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>数学预备知识 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="prereq.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-p"><span class="num">P</span> 数学预备知识</h1>
+<p>这一页不是概率论与线性代数的百科，而是把伴读 m01–m17 真正反复用到的工具集中在一处：期望与条件期望、方差与无偏、几何级数、Markov 链与平稳分布、线性方程组、收缩映射与不动点、梯度与随机逼近、重要性采样、投影与最小二乘、软最大与对数导数。每节先给定义和能手算复核的推导，再标注它在哪些伴读章里出现；读某一章卡在「这一步凭什么」时，回来查对应一节即可，不必从头读完。</p>
+<p>本页公式由本伴读自编号（预 1）–（预 20），带「预」字的编号不是原书编号，与各章的（伴 N）也互不相干。记号尽量与各章一致：随机变量用大写字母（\(S_t,A_t,R_{t+1},G_t\)），它们的取值用小写字母（\(s,a,r\)）；策略是 \(\pi\)，折扣是 \(\gamma\)，步长是 \(\alpha\)，同策略状态分布是 \(\mu\)。数值例全部由脚本验算，数字照抄脚本输出；同一个两状态例子会贯穿 §P.5–P.7，把平稳分布、线性方程组和收缩迭代算在同一组数字上对账。</p>
+<div class="key"><span class="tag">读法</span><p>只想快速过一遍：读每节的第一条编号公式和节末的「结果」框。想查某个工具的来历：按 §P.12 的速查表从伴读章反查到本页小节。所有工具的共同点是<strong>先把随机量变成期望，再对期望做代数</strong>——强化学习的公式几乎都是这个套路的不同实例。</p></div>
+<hr>
+<h2 id="s-p-1"><span class="num">P.1</span> 随机变量、分布与期望</h2>
+<p><strong>在 <a href="m02.html">m02</a>、<a href="m03.html">m03</a>、<a href="m05.html">m05</a>、<a href="m13.html">m13</a> 用到。</strong>m02 的动作价值是奖励分布的期望，m03 的动力学函数是联合分布，m05 的蒙特卡洛预测是「用样本平均估期望」，m13 的梯度估计是「期望正比于真梯度的随机量」。</p>
+<p><strong>基础知识。</strong>随机变量是「结果未定、但每个结果有多大概率已知」的量。离散情形下，分布就是一张概率表：\(X\) 取值 \(x\) 的概率记 \(\Pr\{X=x\}\)，所有概率非负且求和为 1。期望是按概率加权的平均：</p>
+<div class="math">
+\[
+\mathbb E[X]\doteq\sum_x x\,\Pr\{X=x\}.
+\]
+<span class="eqtag">（预 1）</span></div>
+<p>三条马上要用的性质，全部由（预 1）直接展开。第一，<strong>线性性</strong>：\(\mathbb E[aX+bY+c]=a\mathbb E[X]+b\mathbb E[Y]+c\)，不需要 \(X,Y\) 独立——回报 \(G_t=R_{t+1}+\gamma R_{t+2}+\cdots\) 的期望能逐项拆开，靠的就是它。第二，<strong>函数的期望</strong>：\(\mathbb E[f(X)]=\sum_x f(x)\Pr\{X=x\}\)，一般 \(\mathbb E[f(X)]\ne f(\mathbb E[X])\)，差多少由 §P.3 的 Jensen 不等式管。第三，<strong>指示变量</strong>：事件 \(B\) 的指示量 \(\mathbf 1\{B\}\) 取 1 或 0，其期望恰是概率，\(\mathbb E[\mathbf 1\{B\}]=\Pr\{B\}\)；访问次数、计数型估计量都是指示量求和。</p>
+<p>连续情形把求和换成积分、概率表换成密度 \(f(x)\)：\(\mathbb E[X]=\int x f(x)\,dx\)，而 \(\Pr\{X\in[a,b]\}=\int_a^b f(x)\,dx\)。密度本身不是概率，可以大于 1（m13 高斯策略 \(\sigma\) 很小时峰值密度 \(1/(\sigma\sqrt{2\pi})\) 远大于 1）；只有面积是概率。离散与连续在伴读里写法相同，都是 \(\mathbb E[\cdot]\)，区别只在求和还是积分。</p>
+<p>两个随机变量的<strong>联合分布</strong> \(\Pr\{X=x,Y=y\}\) 决定一切：边缘分布是把另一个变量求和消掉，\(\Pr\{X=x\}=\sum_y\Pr\{X=x,Y=y\}\)；<strong>独立</strong>指联合分布恰好分解为边缘之积，此时 \(\mathbb E[XY]=\mathbb E[X]\mathbb E[Y]\)。m03 的动力学函数 \(p(s',r\mid s,a)\) 本质就是「给定 \((s,a)\) 时 \((S_{t+1},R_{t+1})\) 的联合分布」，后面所有 Bellman 方程都是对这张表做加权平均。</p>
+<div class="warn"><span class="tag">坑</span><p>期望是对<strong>分布</strong>取的，不是对样本取的；样本平均只是它的估计（§P.3）。把 \(\mathbb E_\pi[\cdot]\) 的下标 \(\pi\) 丢掉是最常见的读错：同一个量在不同策略下分布不同、期望不同，离策略方法的全部困难都源于此（§P.9）。</p></div>
+<hr>
+<h2 id="s-p-2"><span class="num">P.2</span> 条件期望与全期望公式</h2>
+<p><strong>在 <a href="m03.html">m03</a>、<a href="m05.html">m05</a>、<a href="m06.html">m06</a>、<a href="m07.html">m07</a>、<a href="m13.html">m13</a> 用到。</strong>Bellman 方程就是条件期望的展开；TD 误差期望为零、\(n\) 步回报的期望等于真价值、基线不引入偏差，证明骨架都是本节三条规则。</p>
+<p><strong>基础知识。</strong>条件概率 \(\Pr\{X=x\mid Y=y\}=\Pr\{X=x,Y=y\}/\Pr\{Y=y\}\) 是「已知 \(Y=y\) 后重算的概率表」。条件期望就是对这张新表取期望：</p>
+<div class="math">
+\[
+\mathbb E[X\mid Y=y]
+\doteq\sum_x x\,\Pr\{X=x\mid Y=y\}.
+\]
+<span class="eqtag">（预 2）</span></div>
+<p>注意 \(\mathbb E[X\mid Y]\)（不写取值）本身是一个<strong>随机变量</strong>：它随 \(Y\) 的实际取值而变，是 \(Y\) 的函数。伴读里 \(v_\pi(s)=\mathbb E_\pi[G_t\mid S_t=s]\) 是数值（条件已固定为 \(s\)），而 \(\mathbb E_\pi[G_t\mid S_t]\) 是随 \(S_t\) 变的随机量，两者不要混。</p>
+<p>三条规则构成全书的推导引擎。其一，<strong>全期望公式</strong>（塔式法则）：先按 \(Y\) 分组求条件期望，再对 \(Y\) 平均，等于直接求期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E[X]
+&=\mathbb E\bigl[\mathbb E[X\mid Y]\bigr]\\
+&=\sum_y\Pr\{Y=y\}\,\mathbb E[X\mid Y=y].
+\end{aligned}
+\]
+<span class="eqtag">（预 3）</span></div>
+<p>证明就是把（预 2）代入右端、约掉分母 \(\Pr\{Y=y\}\)，剩下的正是（预 1）的联合展开。Bellman 方程 \(v_\pi(s)=\sum_a\pi(a\mid s)q_\pi(s,a)\) 是（预 3）取 \(Y=A_t\) 的特例；\(q_\pi(s,a)=\sum_{s',r}p(s',r\mid s,a)[r+\gamma v_\pi(s')]\) 是取 \(Y=(S_{t+1},R_{t+1})\) 再用 Markov 性（§P.5）的特例。</p>
+<p>其二，<strong>已知量可以提出条件期望</strong>：若 \(Z\) 是 \(Y\) 的函数（在条件 \(Y\) 下已确定），则 \(\mathbb E[ZX\mid Y]=Z\,\mathbb E[X\mid Y]\)。基线无偏性靠它：基线 \(b(S_t)\) 在条件 \(S_t\) 下是常数，乘上零均值的对数导数后期望仍为零（§P.11）。其三，<strong>独立量可以去掉条件</strong>：若 \(X\) 与 \(Y\) 独立，则 \(\mathbb E[X\mid Y]=\mathbb E[X]\)；更一般地，若给定 \(Y\) 后 \(X\) 与 \(Z\) 条件独立，则 \(\mathbb E[X\mid Y,Z]=\mathbb E[X\mid Y]\)——Markov 性正是这条在时间序列上的版本。</p>
+<p><strong>数值例（脚本验算）：全期望与方差分解对账。</strong>设状态 \(S\) 以概率 \(0.3,0.7\) 取两值，给定 \(S\) 时 \(X\) 的条件均值分别为 \(2,5\)，条件方差分别为 \(1,4\)。由（预 3），\(\mathbb E[X]=0.3\times2+0.7\times5=4.1000\)。方差可以同样按组拆（§P.3 的全方差公式）：组内方差的平均 \(\mathbb E[\operatorname{Var}(X\mid S)]=3.1000\)，组间均值的方差 \(\operatorname{Var}(\mathbb E[X\mid S])=1.8900\)，合计 \(\operatorname{Var}(X)=4.9900\)。读法：总不确定性 = 「知道状态后还剩多少」加「状态本身带来的均值漂移」；TD 用一步条件期望替换完整回报，省掉的正是后一部分的采样噪声。</p>
+<div class="key"><span class="tag">结果</span><p>条件期望三规则：全期望公式（预 3）负责「分组再平均不变」，已知量提出负责「基线/常数不引入偏差」，条件独立负责「Markov 性砍掉历史」。m03–m13 几乎每条期望恒等式都是这三条的组合。</p></div>
+<hr>
+<h2 id="s-p-3"><span class="num">P.3</span> 方差、协方差、无偏与样本平均</h2>
+<p><strong>在 <a href="m02.html">m02</a>、<a href="m05.html">m05</a>、<a href="m06.html">m06</a>、<a href="m13.html">m13</a> 用到。</strong>m02 的 UCB 置信界、m05 重要性采样的方差账、m06 的最大化偏差、m13 的基线降方差，都在算本节的量。</p>
+<p><strong>基础知识。</strong>方差度量随机量围绕均值的散布，协方差度量两个量同涨同落的程度：</p>
+<div class="math">
+\[
+\begin{aligned}
+\operatorname{Var}(X)
+&\doteq\mathbb E\bigl[(X-\mathbb E[X])^2\bigr]
+=\mathbb E[X^2]-\mathbb E[X]^2,\\
+\operatorname{Cov}(X,Y)
+&\doteq\mathbb E[XY]-\mathbb E[X]\mathbb E[Y].
+\end{aligned}
+\]
+<span class="eqtag">（预 4）</span></div>
+<p>标准差是方差的平方根，与 \(X\) 同量纲。常用变形：\(\operatorname{Var}(aX+b)=a^2\operatorname{Var}(X)\)（平移不改变散布，缩放按平方放大）；独立时 \(\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)\)，不独立时多一项 \(2\operatorname{Cov}(X,Y)\)。全方差公式是（预 3）的二阶版：</p>
+<div class="math">
+\[
+\operatorname{Var}(X)
+=\mathbb E[\operatorname{Var}(X\mid Y)]
++\operatorname{Var}(\mathbb E[X\mid Y]).
+\]
+<span class="eqtag">（预 5）</span></div>
+<p>估计量 \(\hat\theta\) 称为<strong>无偏</strong>，若 \(\mathbb E[\hat\theta]=\theta\)；偏差是 \(\mathbb E[\hat\theta]-\theta\)。均方误差分解为偏差平方加方差，\(\mathbb E[(\hat\theta-\theta)^2]=(\text{偏差})^2+\operatorname{Var}(\hat\theta)\)，这是全书「偏差–方差权衡」的账本：自举（TD、actor–critic）用偏差换方差，蒙特卡洛无偏但方差大。</p>
+<p><strong>样本平均</strong>是最基本的估计量：\(X_1,\dots,X_N\) 独立同分布、均值 \(m\)、方差 \(\sigma^2\) 时，\(\bar X_N=\frac1N\sum_iX_i\) 无偏，且</p>
+<div class="math">
+\[
+\operatorname{Var}(\bar X_N)=\frac{\sigma^2}{N},
+\qquad
+\text{标准误}=\frac{\sigma}{\sqrt N}.
+\]
+<span class="eqtag">（预 6）</span></div>
+<p>脚本验算的量级：\(1/\sqrt N\) 在 \(N=1,10,100,10000\) 时依次是 \(1.0000,0.3162,0.1000,0.0100\)——精度每提高 10 倍，样本要多 100 倍。大数定律说 \(\bar X_N\to m\)（\(N\to\infty\)），中心极限定理说误差近似正态、尺度正是标准误；m02 的 UCB 加成 \(c\sqrt{\ln t/N_t(a)}\) 就是「估计加若干倍标准误」的启发式版本。样本平均的增量式写法 \(Q_{n+1}=Q_n+\frac1n[R_n-Q_n]\) 是 §P.8 随机逼近的原型。</p>
+<p><strong>Jensen 不等式</strong>：凸函数 \(f\) 满足 \(\mathbb E[f(X)]\ge f(\mathbb E[X])\)。\(\max\) 是凸函数，于是 \(\mathbb E[\max_a\hat q(a)]\ge\max_a\mathbb E[\hat q(a)]\)：对噪声估计取最大，期望系统性偏高，这就是 m06 的最大化偏差。<strong>数值例（脚本验算）：</strong>两个动作真值都是 1，估计各自独立地以概率 \(1/2\) 取 0 或 2（无偏）。最大值以概率 \(0.25\) 取 0、以概率 \(0.75\) 取 2，期望 \(1.5000\)，偏差 \(+0.5\)——估计无偏、取最大后有偏，Double Q-learning 把「选动作」与「估价值」拆到两套估计上，正是为了切断这条 Jensen 通道。</p>
+<div class="warn"><span class="tag">坑</span><p>无偏不等于好用：m05 的普通重要性采样无偏但方差可以大到毫无信息量（§P.9 的数值例方差 \(225\) 对 \(25\)）；加权重要性采样有偏但方差小得多。比较估计量要看均方误差，不要只看偏差是否为零。</p></div>
+<hr>
+<h2 id="s-p-4"><span class="num">P.4</span> 几何级数与折扣求和</h2>
+<p><strong>在 <a href="m02.html">m02</a>、<a href="m03.html">m03</a>、<a href="m07.html">m07</a>、<a href="m12.html">m12</a> 用到。</strong>m03 的折扣回报为何有限、m02 常步长的指数加权平均、m12 的 \(\lambda\)-回报权重归一化，都是同一条级数。</p>
+<p><strong>基础知识。</strong>比值 \(0\le\gamma&lt;1\) 的几何级数部分和有闭式：错位相减，\((1-\gamma)\sum_{k=0}^{n-1}\gamma^k=1-\gamma^n\)，于是</p>
+<div class="math">
+\[
+\sum_{k=0}^{n-1}\gamma^k=\frac{1-\gamma^n}{1-\gamma},
+\qquad
+\sum_{k=0}^{\infty}\gamma^k=\frac{1}{1-\gamma}.
+\]
+<span class="eqtag">（预 7）</span></div>
+<p>三处直接应用。其一，<strong>折扣回报有界</strong>：每步奖励 \(|R|\le R_{\max}\) 时 \(|G_t|\le R_{\max}/(1-\gamma)\)，持续性任务也因此有有限价值；\(\gamma\to1\) 时上界爆炸，这正是 \(\gamma=1\) 只许用于回合制的原因。其二，<strong>有效时域</strong>：权重 \(\gamma^k\) 衰减到可忽略的步数约为 \(1/(1-\gamma)\)——\(\gamma=0.9\) 时约 10 步，\(\gamma=0.99\) 时约 100 步，选 \(\gamma\) 本质是选「看多远」。其三，<strong>指数加权平均</strong>：常步长更新 \(Q_{n+1}=Q_n+\alpha[R_n-Q_n]\) 展开后，旧奖励的权重是 \(\alpha(1-\alpha)^k\)，由（预 7）权重和恰为 1（初值权重 \((1-\alpha)^n\) 随 \(n\) 消失），所以它仍是加权平均，只是遗忘旧数据。</p>
+<p><strong>数值例（脚本验算）：</strong>\(\gamma=0.9\) 时无穷和为 \(10.0000\)；部分和在 \(n=1,2,5,10,20,50\) 项时依次是 \(1.0000,1.9000,4.0951,6.5132,8.7842,9.9485\)，尾巴（剩余权重）依次是 \(9.0000,8.1000,5.9049,3.4868,1.2158,0.0515\)。常数奖励每步 \(2\) 的折扣回报是 \(2/(1-0.9)=20.0000\)。读法：截断到 10 步只拿到总权重的约 65%，\(n\) 步方法（m07）截断回报时丢掉的正是这条尾巴，靠自举的价值估计补回来。</p>
+<p>\(\lambda\)-回报（m12）的权重同理：\(n\) 步回报的权重 \((1-\lambda)\lambda^{n-1}\)（\(n=1,2,\dots\)）由（预 7）求和为 1，所以 \(\lambda\)-回报是各 \(n\) 步回报的凸组合（权重非负、和为 1），期望与方差都夹在两端之间。脚本验算 \(\lambda=0.8\) 时前六个权重是 \(0.2000,0.1600,0.1280,0.1024,0.0819,0.0655\)。资格迹的衰减因子 \(\gamma\lambda\) 也是同一个几何衰减，只是比值换成了乘积。</p>
+<div class="key"><span class="tag">结果</span><p>凡是「权重按固定比值衰减」的场合——折扣、指数加权、\(\lambda\) 权重、迹衰减——总权重与尾巴都由（预 7）给出：总和 \(1/(1-\text{比值})\)，\(n\) 项之后的尾巴占比是比值的 \(n\) 次方。</p></div>
+<hr>
+<h2 id="s-p-5"><span class="num">P.5</span> Markov 链、转移矩阵与平稳分布</h2>
+<p><strong>在 <a href="m03.html">m03</a>、<a href="m09.html">m09</a>、<a href="m10.html">m10</a>、<a href="m11.html">m11</a>、<a href="m13.html">m13</a>、<a href="m17.html">m17</a> 用到。</strong>m03 的状态转移、m09–m11 的同策略分布 \(\mu\)、m10 与 m13 的平均奖励、m17 的广义价值函数与选项，底层都是本节的链。</p>
+<p><strong>基础知识。</strong>Markov 性是条件独立的时间版：给定当前状态，未来与过去独立，</p>
+<div class="math">
+\[
+\Pr\{S_{t+1}=s'\mid S_t=s,\text{更早历史}\}
+=\Pr\{S_{t+1}=s'\mid S_t=s\}.
+\]
+<span class="eqtag">（预 8）</span></div>
+<p>固定策略 \(\pi\) 后，状态序列成为一条 Markov 链，转移概率排成矩阵 \(P_\pi\)，第 \(s\) 行是「从 \(s\) 出发下一步到各状态的概率」，每行非负、行和为 1（这种矩阵叫随机矩阵）。分布写成行向量 \(\mathbf d_t^\top\)（各分量是 \(\Pr\{S_t=s\}\)），则一步演化是矩阵乘法 \(\mathbf d_{t+1}^\top=\mathbf d_t^\top P_\pi\)，\(k\) 步是 \(\mathbf d_t^\top P_\pi^k\)。注意方向：分布是<strong>行</strong>向量左乘 \(P\)，价值是<strong>列</strong>向量被 \(P\) 左乘（§P.6），两者互为转置，写反是常见错误。</p>
+<p><strong>平稳分布</strong> \(\boldsymbol\mu\) 是演化下不变的分布：</p>
+<div class="math">
+\[
+\boldsymbol\mu^\top P_\pi=\boldsymbol\mu^\top,
+\qquad
+\sum_s\mu(s)=1,\quad \mu(s)\ge0.
+\]
+<span class="eqtag">（预 9）</span></div>
+<p>链<strong>遍历</strong>（每个状态都能到达每个状态、且无周期性）时平稳分布唯一，且从任何起点出发 \(\mathbf d_t\to\boldsymbol\mu\)；\(\mu(s)\) 同时是长期停留在 \(s\) 的时间比例。伴读的同策略分布就是它（持续性情形），回合制情形则用期望访问次数 \(\eta(s)=\sum_{k\ge0}\Pr\{s_0\to s,k,\pi\}\) 归一化得到 \(\mu(s)=\eta(s)/\sum_{s'}\eta(s')\)。平均奖励率随之是 \(r(\pi)=\sum_s\mu(s)\bar r(s)\)，其中 \(\bar r(s)\) 是在 \(s\) 的期望即时奖励。吸收状态（终止状态）是 \(P\) 中自环概率为 1 的行，回合制问题把终止后的价值约定为 0，链在那里停住。</p>
+<p><strong>数值例（脚本验算）：两状态链。</strong>取 \(P=\bigl(\begin{smallmatrix}0.8&amp;0.2\\0.3&amp;0.7\end{smallmatrix}\bigr)\)，两状态的期望即时奖励 \(\mathbf r=(1,0)^\top\)。解（预 9）：\(\mu_1=0.8\mu_1+0.3\mu_2\) 与 \(\mu_1+\mu_2=1\) 联立得 \(\boldsymbol\mu=(0.6,0.4)\)，脚本验算 \(\boldsymbol\mu^\top P=(0.6000,0.4000)\) 不变，平均奖励率 \(r(\pi)=0.6\times1+0.4\times0=0.6000\)。直觉账：状态 1 每步以 \(0.2\) 的概率离开、状态 2 以 \(0.3\) 的概率回来，长期占比之比是 \(0.3:0.2=3:2\)，即 \(0.6:0.4\)。这组 \(P,\mathbf r\) 在 §P.6、§P.7 继续用。</p>
+<div class="warn"><span class="tag">坑</span><p>平稳分布存在不等于从任意起点都收敛到它：周期链（如两状态确定性交替）有平稳分布但 \(\mathbf d_t\) 永远振荡；多连通分量的链平稳分布不唯一、依赖起点。m10、m13 声明的遍历性假设正是为排除这两种情况，引用结论前先确认假设在场。</p></div>
+<hr>
+<h2 id="s-p-6"><span class="num">P.6</span> 线性方程组：价值方程的矩阵写法</h2>
+<p><strong>在 <a href="m03.html">m03</a>、<a href="m04.html">m04</a>、<a href="m09.html">m09</a>、<a href="m11.html">m11</a>、<a href="m13.html">m13</a> 用到。</strong>m03 的 Bellman 方程组、m04 的策略评估、m09 的 LSTD、m11 的发散谱半径判据，都是本节的线性代数。</p>
+<p><strong>基础知识。</strong>把价值排成列向量 \(\mathbf v\)、期望即时奖励排成 \(\mathbf r_\pi\)，Bellman 方程 \(v_\pi(s)=\bar r(s)+\gamma\sum_{s'}p(s'\mid s)v_\pi(s')\) 逐行写下就是线性方程组</p>
+<div class="math">
+\[
+\mathbf v=\mathbf r_\pi+\gamma P_\pi\mathbf v,
+\qquad
+(I-\gamma P_\pi)\mathbf v=\mathbf r_\pi.
+\]
+<span class="eqtag">（预 10）</span></div>
+<p>\(\gamma&lt;1\) 时 \(I-\gamma P_\pi\) 可逆，解唯一：\(\mathbf v=(I-\gamma P_\pi)^{-1}\mathbf r_\pi\)。逆矩阵有级数展开（Neumann 级数），与 §P.4 同源：</p>
+<div class="math">
+\[
+(I-\gamma P_\pi)^{-1}
+=\sum_{k=0}^{\infty}\gamma^kP_\pi^k.
+\]
+<span class="eqtag">（预 11）</span></div>
+<p>读法：\((P_\pi^k\mathbf r_\pi)(s)\) 是「\(k\) 步后那一步的期望奖励」，（预 11）乘 \(\mathbf r_\pi\) 就是把各步折扣奖励加总，正是回报期望的定义——矩阵写法没有新内容，只是把无穷求和打包。\(I-\gamma P_\pi\) 可逆的谱语言：\(P_\pi\) 的特征值模长都不超过 1（随机矩阵的性质），故 \(\gamma P_\pi\) 的谱半径（特征值模长的最大值）不超过 \(\gamma&lt;1\)，\(1\) 不是它的特征值。m11 的发散判据是同一语言的反面：期望更新矩阵谱半径大于 1 时存在放大模态，减小步长只是让谱半径更贴近 1、发散更慢，不会转成收敛。</p>
+<p>向量与矩阵的其余记号只列伴读用到的：内积 \(\mathbf x^\top\mathbf y=\sum_i x_iy_i\)；外积 \(\mathbf x\mathbf y^\top\) 是矩阵；范数 \(\|\mathbf v\|_\infty=\max_s|v(s)|\)（sup 范数，§P.7 用）与加权范数 \(\|\mathbf v\|_\mu^2=\sum_s\mu(s)v(s)^2\)（§P.10 用）；对称矩阵 \(A\) <strong>正定</strong>指 \(\mathbf y^\top A\mathbf y&gt;0\) 对一切 \(\mathbf y\ne\mathbf 0\) 成立，此时 \(A\) 可逆且二次型 \(\mathbf y^\top A\mathbf y\) 只在原点取最小——m09 半梯度 TD 的收敛、m11 的 MSPBE 目标都归结为某个矩阵正定。</p>
+<p><strong>数值例（脚本验算）：接 §P.5 的两状态链。</strong>\(\gamma=0.9\) 时 \(I-\gamma P=\bigl(\begin{smallmatrix}0.28&amp;-0.18\\-0.27&amp;0.37\end{smallmatrix}\bigr)\)，行列式 \(0.0550\)，解（预 10）得 \(\mathbf v^*=(6.7273,4.9091)^\top\)，脚本验算 Bellman 残差 \(\mathbf r+\gamma P\mathbf v^*-\mathbf v^*\) 两分量均为 \(0\)。对照平均奖励账：长期每步平均奖励 \(0.6000\)，折扣总和量级 \(0.6/(1-0.9)=6\)，两状态价值 \(6.73\) 与 \(4.91\) 夹着 \(6\)，从奖励高的状态出发更高，量级对得上。</p>
+<div class="key"><span class="tag">结果</span><p>价值方程是线性方程组（预 10）；\(\gamma&lt;1\) 保证唯一解，解的级数形式（预 11）就是折扣回报本身。状态数大时不直接求逆，改用 §P.7 的迭代或 §P.10 的投影近似。</p></div>
+<hr>
+<h2 id="s-p-7"><span class="num">P.7</span> 收缩映射与 Banach 不动点</h2>
+<p><strong>在 <a href="m04.html">m04</a>、<a href="m07.html">m07</a>、<a href="m08.html">m08</a>、<a href="m09.html">m09</a>、<a href="m11.html">m11</a>、<a href="m12.html">m12</a>、<a href="m17.html">m17</a> 用到。</strong>m04 动态规划的收敛、m09 投影 Bellman 方程的误差界、m12 的 \(\lambda\) 算子收缩模数，证明都是本节定理的直接应用。本站其它页也称它压缩映射，同一概念。</p>
+<p><strong>基础知识。</strong>映射 \(\mathcal T\) 称为模数 \(\kappa&lt;1\) 的<strong>收缩映射</strong>，若它把任意两点的距离至少压缩到原来的 \(\kappa\) 倍：</p>
+<div class="math">
+\[
+\|\mathcal T\mathbf u-\mathcal T\mathbf v\|
+\le\kappa\,\|\mathbf u-\mathbf v\|
+\qquad\text{对一切 }\mathbf u,\mathbf v.
+\]
+<span class="eqtag">（预 12）</span></div>
+<p><strong>Banach 不动点定理</strong>：收缩映射有且只有一个不动点 \(\mathbf v^*=\mathcal T\mathbf v^*\)；从任意初值出发迭代 \(\mathbf v_{k+1}=\mathcal T\mathbf v_k\) 都收敛到它，且误差有显式上界</p>
+<div class="math">
+\[
+\|\mathbf v_k-\mathbf v^*\|
+\le\kappa^k\|\mathbf v_0-\mathbf v^*\|,
+\qquad
+\|\mathbf v_k-\mathbf v^*\|
+\le\frac{\kappa^k}{1-\kappa}
+\|\mathbf v_1-\mathbf v_0\|.
+\]
+<span class="eqtag">（预 13）</span></div>
+<p>第二式只用可观测量（前两步之差）就能估计剩余误差，是迭代停止准则的来源。证明骨架一句话：相邻迭代的距离按 \(\kappa\) 几何衰减（§P.4），故序列是 Cauchy 列、收敛到某点，连续性保证极限是不动点；两个不动点之间距离被压缩又必须不变，只能为零。</p>
+<p>Bellman 算子 \((\mathcal T_\pi\mathbf v)(s)=\bar r(s)+\gamma\sum_{s'}p(s'\mid s)v(s')\) 在 sup 范数下是模数 \(\gamma\) 的收缩：差值里 \(\bar r\) 消掉，剩下 \(\gamma\sum_{s'}p(s'\mid s)[u(s')-v(s')]\)，取绝对值后用三角不等式与行和为 1，得 \(\|\mathcal T_\pi\mathbf u-\mathcal T_\pi\mathbf v\|_\infty\le\gamma\|\mathbf u-\mathbf v\|_\infty\)。最优性算子 \(\mathcal T_*\)（多一层 \(\max_a\)）同样是模数 \(\gamma\) 的收缩，因为 \(|\max_a f(a)-\max_a g(a)|\le\max_a|f(a)-g(a)|\)。于是策略评估迭代、价值迭代的收敛与唯一性一次到位（m04）；\(n\) 步与 \(\lambda\) 算子的模数分别是 \(\gamma^n\) 与 \(\gamma(1-\lambda)/(1-\gamma\lambda)\)，模数越小收敛越快、但每步计算或方差代价越高（m07、m12）。</p>
+<p><strong>数值例（脚本验算）：收缩迭代对账。</strong>接 §P.5、§P.6 的两状态链，\(\gamma=0.9\)，真值 \(\mathbf v^*=(6.7273,4.9091)\)，从 \(\mathbf v_0=(0,0)\) 迭代 \(\mathbf v_{k+1}=\mathbf r+\gamma P\mathbf v_k\)。脚本输出的 sup 误差 \(\|\mathbf v_k-\mathbf v^*\|_\infty\) 与（预 13）两条上界如下（第二式中 \(\|\mathbf v_1-\mathbf v_0\|_\infty=1\)）：</p>
+<div class="tablewrap tight"><table>
+<thead><tr><th>\(k\)</th><th>\(\mathbf v_k\)</th><th>实际误差</th><th>\(\gamma^k\|\mathbf v_0-\mathbf v^*\|_\infty\)</th><th>可观测上界</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>(0.0000, 0.0000)</td><td>6.727273</td><td>6.727273</td><td>10.000000</td></tr>
+<tr><td>1</td><td>(1.0000, 0.0000)</td><td>5.727273</td><td>6.054545</td><td>9.000000</td></tr>
+<tr><td>2</td><td>(1.7200, 0.2700)</td><td>5.007273</td><td>5.449091</td><td>8.100000</td></tr>
+<tr><td>5</td><td>(3.1709, 1.3863)</td><td>3.556360</td><td>3.972387</td><td>5.904900</td></tr>
+<tr><td>10</td><td>(4.6350, 2.8174)</td><td>2.092318</td><td>2.345655</td><td>3.486784</td></tr>
+<tr><td>20</td><td>(5.9978, 4.1796)</td><td>0.729460</td><td>0.817879</td><td>1.215767</td></tr>
+<tr><td>50</td><td>(6.6964, 4.8782)</td><td>0.030923</td><td>0.034671</td><td>0.051538</td></tr>
+</tbody></table></div>
+<p>实际误差始终在上界之下且与之同量级，说明 \(\gamma=0.9\) 的收缩并不快：误差每步只保证乘 \(0.9\)，压到 \(0.031\) 要 50 步。\(\gamma\) 越接近 1，迭代越慢，这与 §P.4 的有效时域 \(1/(1-\gamma)\) 是同一笔账。</p>
+<div class="warn"><span class="tag">坑</span><p>收缩性依赖范数：\(\mathcal T_\pi\) 在 sup 范数与同策略 \(\mu\)-范数下收缩，但在离策略分布的加权范数下未必——m11 的致命三元组发散正是「投影加自举在错误范数下不再收缩」。引用 Banach 前先确认在哪种范数下、模数是多少。</p></div>
+<hr>
+<h2 id="s-p-8"><span class="num">P.8</span> 梯度、随机梯度与随机逼近</h2>
+<p><strong>在 <a href="m02.html">m02</a>、<a href="m09.html">m09</a>、<a href="m10.html">m10</a>、<a href="m11.html">m11</a>、<a href="m13.html">m13</a>、<a href="m14.html">m14</a> 用到。</strong>m02 的梯度老虎机、m09–m11 的半梯度方法、m13 的策略梯度、m14 的 Rescorla–Wagner 更新，骨架都是本节的更新式。</p>
+<p><strong>基础知识。</strong>标量函数 \(f(\mathbf w)\) 的<strong>梯度</strong> \(\nabla f(\mathbf w)\) 是各分量偏导组成的列向量，指向 \(f\) 增长最快的方向。沿负梯度走一小步使 \(f\) 下降（梯度下降），沿正梯度走使 \(f\) 上升；步长 \(\alpha\) 太大则越过极小点振荡甚至发散。二次型 \(f(\mathbf w)=\tfrac12\mathbf w^\top A\mathbf w-\mathbf b^\top\mathbf w\)（\(A\) 对称）的梯度是 \(A\mathbf w-\mathbf b\)，极小点在梯度为零处，即线性方程组 \(A\mathbf w=\mathbf b\)——§P.10 的最小二乘与 m11 的 MSPBE 都是这个形状。</p>
+<p>目标常是期望 \(f(\mathbf w)=\mathbb E[F(\mathbf w,X)]\)，期望算不出但样本可得。<strong>随机梯度</strong>用单个样本的梯度 \(\nabla_{\mathbf w}F(\mathbf w,X_t)\) 代替真梯度：它无偏（期望等于真梯度，前提是求导与期望可交换），代价是每步带噪声。更新式</p>
+<div class="math">
+\[
+\mathbf w_{t+1}
+=\mathbf w_t-\alpha_t\,\widehat{\nabla f(\mathbf w_t)}
+\]
+<span class="eqtag">（预 14）</span></div>
+<p>是全书出现频率最高的式子：m02 的样本平均、m06 的 TD(0)、m09 的半梯度 TD、m13 的 REINFORCE 都是它的实例，区别只在 \(\widehat{\nabla f}\) 估的是什么、是否无偏。<strong>半梯度</strong>是其中的警告标签：目标本身依赖 \(\mathbf w\)（自举）时，更新只对一半求导、把目标当常数，于是它不是任何固定目标函数的真梯度，收敛要靠不动点分析（§P.7、§P.10）而不是下降引理。</p>
+<p>更一般的框架叫<strong>随机逼近</strong>：求方程 \(\mathbb E[h(\mathbf w,X)]=\mathbf 0\) 的根，用带噪观测迭代 \(\mathbf w_{t+1}=\mathbf w_t+\alpha_t h(\mathbf w_t,X_t)\)。步长序列的经典条件是 Robbins–Monro 条件：</p>
+<div class="math">
+\[
+\sum_{t=1}^{\infty}\alpha_t=\infty,
+\qquad
+\sum_{t=1}^{\infty}\alpha_t^2&lt;\infty.
+\]
+<span class="eqtag">（预 15）</span></div>
+<p>第一式保证总路程足够走得到根（不因步长衰减太快半路停住），第二式保证噪声的累积方差有限（最终能停稳）。\(\alpha_t=1/t\) 满足两式：脚本验算前 1000 项和为 \(7.4855\)（调和级数发散、增长如 \(\ln t\)），平方和为 \(1.6439\)，逼近极限 \(\pi^2/6=1.6449\)。常步长 \(\alpha_t\equiv\alpha\) 违反第二式：迭代不收敛到点，而是停在根附近的噪声球里，好处是能跟踪非平稳目标（m02）。</p>
+<p><strong>数值例（脚本验算）：常步长的噪声地板。</strong>标量误差递推 \(e_{t+1}=(1-\alpha)e_t+\alpha\xi_t\)，噪声 \(\xi_t\) 独立、方差 1。平稳方差满足 \(V=(1-\alpha)^2V+\alpha^2\)，解得 \(V=\alpha/(2-\alpha)\)。脚本验算：\(\alpha=0.5,0.1,0.01\) 时平稳方差依次 \(0.333333,0.052632,0.005025\)，标准差 \(0.5774,0.2294,0.0709\)。读法：步长减半，稳态误差只按 \(\sqrt\alpha\) 缩小，同时跟踪速度也减半——常步长没有免费的精度。</p>
+<div class="key"><span class="tag">结果</span><p>更新式（预 14）加步长条件（预 15）是采样型方法的统一骨架；读任何一条新更新时先问三件事：它在估哪个期望的梯度（或哪个方程的根）、估计无偏还是半梯度、步长是衰减还是常数。</p></div>
+<hr>
+<h2 id="s-p-9"><span class="num">P.9</span> 重要性采样恒等式与控制变量</h2>
+<p><strong>在 <a href="m05.html">m05</a>、<a href="m07.html">m07</a>、<a href="m11.html">m11</a>、<a href="m12.html">m12</a>、<a href="m13.html">m13</a> 用到。</strong>m05 的离策略蒙特卡洛、m07 的 \(n\) 步离策略、m12 的离策略迹、m13 的基线降方差，恒等式都出自本节。</p>
+<p><strong>基础知识。</strong>想估目标分布 \(\pi\) 下的期望 \(\mathbb E_\pi[f(X)]\)，但样本只能从行为分布 \(b\) 抽。只要 \(b(x)&gt;0\) 在 \(\pi(x)&gt;0\) 处处成立（覆盖条件），就有恒等式</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E_\pi[f(X)]
+&=\sum_x\pi(x)f(x)\\
+&=\sum_x b(x)\,\frac{\pi(x)}{b(x)}f(x)
+=\mathbb E_b[\rho\, f(X)],
+\end{aligned}
+\]
+<span class="eqtag">（预 16）</span></div>
+<p>其中 \(\rho=\pi(X)/b(X)\) 是<strong>重要性采样比</strong>。证明只是乘除同一个 \(b(x)\)。两个立刻可读的推论：\(\mathbb E_b[\rho]=1\)（取 \(f\equiv1\)）；估计量 \(\rho f(X)\) 无偏，但方差由 \(\mathbb E_b[\rho^2f(X)^2]\) 决定，\(\pi\) 与 \(b\) 差得越远、\(\rho\) 的尾巴越重，方差越大。轨迹情形每步一个比值、连乘成 \(\rho_{t:T}=\prod_k\pi(A_k\mid S_k)/b(A_k\mid S_k)\)，各步独立性使 \(\mathbb E[\rho_{t:T}^2]\) 按步连乘放大——方差随轨迹长度指数爆炸的来源（m05、m07）。</p>
+<p><strong>数值例（脚本验算）：无偏但没用。</strong>两个动作，行为分布 \(b=(0.9,0.1)\)，目标分布 \(\pi=(0.5,0.5)\)，\(f=(0,10)\)，真期望 \(\mathbb E_\pi[f]=5.0000\)。重要性采样估计量在动作 1 处取 \((0.5/0.9)\times0=0\)（概率 \(0.9\)），在动作 2 处取 \((0.5/0.1)\times10=50.0000\)（概率 \(0.1\)）；脚本验算其期望 \(5.0000\) 无偏，但方差 \(225.0000\)、标准差 \(15.0000\)，是同策略直接采样方差 \(25.0000\)、标准差 \(5.0000\) 的 9 倍。连乘账更吓人：单步 \(\mathbb E_b[\rho^2]=2.7778\)，5 步连乘的二阶矩 \(165.3817\)，10 步 \(27351.1123\)。这就是 m05 加权重要性采样（自归一化、引入小偏差换方差）、m07 逐决策与截断比值、m12 树备份绕开比值连乘的共同动机。</p>
+<p><strong>控制变量</strong>是降方差的另一条路：若随机量 \(Z\) 期望已知（常为 0）且与估计量相关，则 \(\hat\theta-c(Z-\mathbb E[Z])\) 仍无偏，选 \(c\) 使方差最小。m07 的逐决策方法、m12 的带控制变量离策略迹、m13 的状态基线都是这个思想：基线项 \(b(S_t)\nabla\ln\pi(A_t\mid S_t)\) 的条件期望为零（§P.11），减掉它不改梯度期望、只削方差。判别一条「修正项」是否合法，只需验算它的（条件）期望是否为零。</p>
+<div class="warn"><span class="tag">坑</span><p>覆盖条件不可省：\(b(x)=0\) 而 \(\pi(x)f(x)\ne0\) 时（预 16）右端漏掉那部分质量，估计量有偏且样本再多也不修复——离策略学习要求行为策略对目标策略的每个动作都留有正概率，贪心行为策略因此不能直接配重要性采样。</p></div>
+<hr>
+<h2 id="s-p-10"><span class="num">P.10</span> 投影、最小二乘与正规方程</h2>
+<p><strong>在 <a href="m09.html">m09</a>、<a href="m11.html">m11</a> 用到。</strong>m09 的 TD 不动点与 LSTD、m11 的线性价值几何与梯度 TD，几何语言全部来自本节。</p>
+<p><strong>基础知识。</strong>函数逼近把价值限制在特征张成的子空间 \(\{X\mathbf w:\mathbf w\in\mathbb R^d\}\) 里（\(X\) 是状态×特征矩阵）。给定权重分布 \(\mu\)，加权范数 \(\|\mathbf v\|_\mu^2=\sum_s\mu(s)v(s)^2\) 定义了「误差怎么量」；目标 \(\mathbf y\) 在子空间中的<strong>投影</strong> \(\Pi\mathbf y\) 是子空间里离 \(\mathbf y\) 最近的点，即最小二乘问题</p>
+<div class="math">
+\[
+\min_{\mathbf w}\ \|\mathbf y-X\mathbf w\|_\mu^2,
+\qquad
+\Pi\mathbf y=X\mathbf w^*.
+\]
+<span class="eqtag">（预 17）</span></div>
+<p>对 \(\mathbf w\) 求梯度并令其为零（§P.8 的二次型），得<strong>正规方程</strong></p>
+<div class="math">
+\[
+X^\top D X\,\mathbf w^*=X^\top D\mathbf y,
+\qquad
+D=\operatorname{diag}(\mu).
+\]
+<span class="eqtag">（预 18）</span></div>
+<p>几何读法：残差 \(\mathbf y-\Pi\mathbf y\) 与子空间正交（在 \(\mu\)-内积下），即 \(X^\top D(\mathbf y-X\mathbf w^*)=\mathbf 0\)。\(X\) 列满秩且 \(\mu(s)&gt;0\) 处处成立时 \(X^\top DX\) 正定（§P.6），解唯一。投影是非扩张的：\(\|\Pi\mathbf u-\Pi\mathbf v\|_\mu\le\|\mathbf u-\mathbf v\|_\mu\)——这是 m09 误差界的关键一步：投影 Bellman 算子 \(\Pi\mathcal T_\pi\) 是「非扩张 \(\circ\) \(\gamma\)-收缩」，仍是模数 \(\gamma\) 的收缩（§P.7），故 TD 不动点存在唯一，且误差至多是最佳逼近误差的 \(1/\sqrt{1-\gamma^2}\) 倍量级。注意这条链要求投影的权重 \(\mu\) 与 \(\mathcal T_\pi\) 的收缩范数<strong>同一个</strong>：同策略时成立，离策略时断裂（m11）。</p>
+<p><strong>数值例（脚本验算）：一维特征的投影。</strong>三状态，特征 \(\mathbf x=(1,2,3)^\top\)，目标 \(\mathbf y=(1,2,4)^\top\)，均匀权重。最小二乘解 \(w^*=(\mathbf x^\top\mathbf y)/(\mathbf x^\top\mathbf x)=17/14=1.2143\)，投影 \(Xw^*=(1.2143,2.4286,3.6429)^\top\)，残差 \((-0.2143,-0.4286,0.3571)^\top\)。脚本验算正交性 \(\mathbf x^\top(\mathbf y-Xw^*)\approx0\)（量级 \(10^{-15}\)），平方误差和 \(0.3571\)，均方误差 \(0.1190\)。读法：投影不追求逐点相等，只保证残差与特征方向正交；TD 不动点把目标 \(\mathbf y\) 换成自举目标 \(\mathcal T_\pi X\mathbf w\) 本身，正规方程随之变成 m09 的 LSTD 线性方程组 \(A\mathbf w=\mathbf b\)。</p>
+<div class="key"><span class="tag">结果</span><p>投影 = 加权最小二乘（预 17），解由正规方程（预 18）给出，残差正交是它的几何签名。逼近误差、TD 不动点、LSTD、MSPBE 的区别只在目标 \(\mathbf y\) 选什么、权重 \(\mu\) 是谁的分布。</p></div>
+<hr>
+<h2 id="s-p-11"><span class="num">P.11</span> 软最大、对数导数与高斯密度</h2>
+<p><strong>在 <a href="m02.html">m02</a>、<a href="m13.html">m13</a> 用到。</strong>m02 的梯度老虎机与 m13 的策略参数化共用软最大；对数导数恒等式是策略梯度定理采样形式与基线无偏性的根。</p>
+<p><strong>基础知识。</strong>偏好 \(h_a\) 经<strong>软最大</strong>变成概率 \(\pi_a=e^{h_a}/\sum_b e^{h_b}\)：恒在 \((0,1)\) 内、和为 1、整体平移偏好不改变概率（只有差值有意义）。对偏好求导得雅可比 \(\partial\pi_a/\partial h_b=\pi_a(\delta_{ab}-\pi_b)\)，其中 \(\delta_{ab}\) 是 Kronecker 记号（\(a=b\) 时 1、否则 0）。</p>
+<p>更关键的是<strong>对数导数恒等式</strong>（score function 技巧）：对参数 \(\boldsymbol\theta\) 求导时，\(\nabla\pi=\pi\,\nabla\ln\pi\)，于是含 \(\nabla\pi\) 的期望可以改写成对 \(\pi\) 采样、乘 \(\nabla\ln\pi\) 的期望：</p>
+<div class="math">
+\[
+\sum_a q(a)\nabla\pi(a\mid s,\boldsymbol\theta)
+=\mathbb E_{A\sim\pi(\cdot\mid s,\boldsymbol\theta)}
+\bigl[q(A)\,\nabla\ln\pi(A\mid s,\boldsymbol\theta)\bigr].
+\]
+<span class="eqtag">（预 19）</span></div>
+<p>取 \(q\equiv1\) 并注意 \(\sum_a\pi(a\mid s,\boldsymbol\theta)=1\) 求导得零，得到<strong>零均值性</strong></p>
+<div class="math">
+\[
+\mathbb E_{A\sim\pi(\cdot\mid s,\boldsymbol\theta)}
+\bigl[\nabla\ln\pi(A\mid s,\boldsymbol\theta)\bigr]
+=\mathbf 0.
+\]
+<span class="eqtag">（预 20）</span></div>
+<p>（预 20）加 §P.2 的「已知量提出」就是基线无偏性的全部证明：\(b(s)\) 在条件 \(s\) 下是常数，\(\mathbb E[b(s)\nabla\ln\pi\mid s]=b(s)\cdot\mathbf 0=\mathbf 0\)。线性软最大偏好 \(h(s,a,\boldsymbol\theta)=\boldsymbol\theta^\top\mathbf x(s,a)\) 时资格向量有闭式 \(\nabla\ln\pi(a\mid s,\boldsymbol\theta)=\mathbf x(s,a)-\sum_b\pi(b\mid s,\boldsymbol\theta)\mathbf x(s,b)\)，即「所选特征减策略平均特征」。</p>
+<p><strong>数值例（脚本验算）：</strong>偏好 \(\mathbf h=(1,0)\) 时软最大概率 \(\boldsymbol\pi=(0.7311,0.2689)\)；选中动作 1 时 \(\nabla_{\mathbf h}\ln\pi_1=(0.2689,-0.2689)\)，两分量和为零（平移不变性的导数版）；脚本按 \(\boldsymbol\pi\) 加权验算 \(\mathbb E[\nabla\ln\pi]=(0,0)\)，与（预 20）一致。</p>
+<p>连续动作时策略是密度，m13 用高斯密度 \(\pi(a\mid s,\boldsymbol\theta)=\frac{1}{\sigma\sqrt{2\pi}}\exp\bigl(-\frac{(a-\mu)^2}{2\sigma^2}\bigr)\)（此处 \(\pi\) 是圆周率、与策略同名，靠上下文区分）。（预 19）（预 20）对密度同样成立（求和换积分）；\(\sigma\) 必须用指数等正值化参数化保证为正，密度值可以大于 1、不是概率（§P.1）。</p>
+<div class="warn"><span class="tag">坑</span><p>（预 20）要求基线不依赖动作：基线若偷偷用了 \(A_t\)（或用刚被本步回报更新过的权重），「已知量提出」失效，无偏性随之消失。m13 基线一节的全部注意事项都是在守这条边界。</p></div>
+<hr>
+<h2 id="s-p-12"><span class="num">P.12</span> 小结与速查表</h2>
+<p>十一个工具按「先变成期望、再做代数」的顺序排：分布与期望（§P.1）给出对象，条件期望（§P.2）给出拆分规则，方差（§P.3）给出误差账本；几何级数（§P.4）管一切衰减权重，Markov 链（§P.5）管状态分布，线性方程组（§P.6）与收缩映射（§P.7）管价值方程的解与迭代；梯度与随机逼近（§P.8）管采样更新，重要性采样（§P.9）管分布错位，投影（§P.10）管函数逼近的几何，软最大与对数导数（§P.11）管策略参数化。读伴读卡住时，先定位卡的是哪一类，再回对应小节。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>工具</th><th>核心公式</th><th>主要用在</th></tr></thead>
+<tbody>
+<tr><td>期望与线性性</td><td>（预 1）</td><td><a href="m02.html">m02</a> <a href="m03.html">m03</a> <a href="m05.html">m05</a> <a href="m13.html">m13</a></td></tr>
+<tr><td>条件期望与全期望</td><td>（预 2）（预 3）</td><td><a href="m03.html">m03</a> <a href="m05.html">m05</a> <a href="m06.html">m06</a> <a href="m07.html">m07</a> <a href="m13.html">m13</a></td></tr>
+<tr><td>方差、无偏、Jensen</td><td>（预 4）–（预 6）</td><td><a href="m02.html">m02</a> <a href="m05.html">m05</a> <a href="m06.html">m06</a> <a href="m13.html">m13</a></td></tr>
+<tr><td>几何级数</td><td>（预 7）</td><td><a href="m02.html">m02</a> <a href="m03.html">m03</a> <a href="m07.html">m07</a> <a href="m12.html">m12</a></td></tr>
+<tr><td>Markov 链与平稳分布</td><td>（预 8）（预 9）</td><td><a href="m03.html">m03</a> <a href="m09.html">m09</a> <a href="m10.html">m10</a> <a href="m11.html">m11</a> <a href="m13.html">m13</a> <a href="m17.html">m17</a></td></tr>
+<tr><td>线性方程组与谱半径</td><td>（预 10）（预 11）</td><td><a href="m03.html">m03</a> <a href="m04.html">m04</a> <a href="m09.html">m09</a> <a href="m11.html">m11</a> <a href="m13.html">m13</a></td></tr>
+<tr><td>收缩映射与 Banach</td><td>（预 12）（预 13）</td><td><a href="m04.html">m04</a> <a href="m07.html">m07</a> <a href="m08.html">m08</a> <a href="m09.html">m09</a> <a href="m11.html">m11</a> <a href="m12.html">m12</a> <a href="m17.html">m17</a></td></tr>
+<tr><td>梯度与随机逼近</td><td>（预 14）（预 15）</td><td><a href="m02.html">m02</a> <a href="m09.html">m09</a> <a href="m10.html">m10</a> <a href="m11.html">m11</a> <a href="m13.html">m13</a> <a href="m14.html">m14</a></td></tr>
+<tr><td>重要性采样与控制变量</td><td>（预 16）</td><td><a href="m05.html">m05</a> <a href="m07.html">m07</a> <a href="m11.html">m11</a> <a href="m12.html">m12</a> <a href="m13.html">m13</a></td></tr>
+<tr><td>投影与最小二乘</td><td>（预 17）（预 18）</td><td><a href="m09.html">m09</a> <a href="m11.html">m11</a></td></tr>
+<tr><td>软最大与对数导数</td><td>（预 19）（预 20）</td><td><a href="m02.html">m02</a> <a href="m13.html">m13</a></td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>本页只收伴读真正用到的工具：测度论、随机过程的严格构造、凸优化的完整理论都不在内。遇到本页没有的符号，先看所在章的「基础知识」段——各章承诺用到的工具会在章内先讲清，本页是跨章复用的那部分。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="index.html">强化学习的数学 · 系列目录</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

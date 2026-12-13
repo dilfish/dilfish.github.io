@@ -360,7 +360,7 @@ V(s)
 <tr><td>(4.10)</td><td>价值迭代更新</td><td>\(\mathcal T_*\) 压缩；截断评估</td></tr>
 </tbody></table></div>
 <p><strong>常见坑汇总。</strong>一，停机阈值 \(\theta\) 控的是相邻两轮变化 \(\Delta\)，真实误差还要乘 \(\gamma/(1-\gamma)\)，\(\gamma\) 近 1 时差两个数量级。二，价值迭代的中间 \(v_k\) 不是任何策略的价值，中间贪心策略无单调保证。三，\(\gamma=1\) 时压缩性证明失效，收敛靠终止保证，策略可能不终止时评估会发散。四，策略迭代判停要防并列动作横跳，应保留已并列最优的旧动作。五，期望更新对全部后继状态取期望，前提是模型 \(p\) 已知；模型未知时不能把采样到的单个后继状态冒充期望，那是后面章节要解决的问题。六，终止状态价值钉死为 0，不参与更新。</p>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch04-dynamic-programming.html">强化学习导论 · 第 4 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch04-dynamic-programming.html">强化学习导论 · 第 4 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>

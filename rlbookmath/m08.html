@@ -245,7 +245,7 @@ Q(s,a)+c\sqrt{\frac{\ln N(s)}{N(s,a)}}.
 <tr><td>MCTS</td><td>采样</td><td>MC 平均（伴 12）+ UCT（伴 13）</td><td>当前状态的树</td><td>树可部分保留</td></tr>
 </tbody></table></div>
 <div class="warn"><span class="tag">坑</span><p>常见坑汇总：把规划收敛误当对真实环境收敛（只对模型）；采样模型上硬做期望更新；Dyna 规划只抽已历对却忘了未试动作永远进不了模型；探索奖励 \(\kappa\) 与奖励尺度不匹配；优先扫描配小 \(\alpha\) 或阈值 \(\theta\) 过大截断传播；期望更新无步长（\(\alpha=1\)）与采样更新的 \(\alpha\) 混用；把轨迹采样的初期优势当长期优势；RTDP 的相关状态保证脱离其前提引用；决策时刻规划的结果丢弃后又指望它改善全局价值表；UCT 的 \(c\) 不随回报尺度缩放、用 UCT 分数做最终决策。贯穿全章的一条：更新式本身早已学过，本章的增量全在<strong>经验从哪来、更新分给谁、结果留多久</strong>。</p></div>
-<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch08-planning-and-learning-with-tabular-methods.html">强化学习导论 · 第 8 章原文</a>。</p></footer>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch08-planning-and-learning-with-tabular-methods.html">强化学习导论 · 第 8 章原文</a>、<a href="prereq.html">数学预备知识</a>。</p></footer>
 </article>
 </main>
 <script src="../assets/katex/katex.min.js" defer></script>
