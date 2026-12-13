@@ -9,6 +9,7 @@
 ## 系列
 
 - [GPU 编程基础](https://dilfish.github.io/gpu/)：给会 C/C++、没写过 CUDA 的人：SIMT 执行模型、内存层级与合并访问、同步与内存模型、并行模式、矩阵乘与 Tensor Core、主机侧、性能测量。9 章。
+- [GPU 并行程序设计](https://dilfish.github.io/cudabook/)：Kirk / Hwu《Programming Massively Parallel Processors: A Hands-on Approach》(2010) 站内副本：英文正文与全图保留，章名给中文译名；从数据并行、CUDA 线程与存储器、性能模型、浮点到 MRI 重建与分子可视化两个案例，另有 OpenCL 对照与两个附录。15 篇。
 - [inferserver 的数学基础](https://dilfish.github.io/math/)：推理服务里每个公式从头推一遍：softmax、交叉熵 / KL、RMSNorm、线性层、SiLU / SwiGLU、残差、注意力、RoPE、GQA、KV cache、paged attention、采样、批处理、浮点误差，附录是 SVD。18 章。
 - [神经网络的数学基础](https://dilfish.github.io/nn/)：从函数、矩阵和概率推到训练算法：前向、loss、标量与矩阵反向传播、softmax+CE 的梯度、激活、Adam/AdamW、残差（另有一篇把两层残差块算到底）、归一化、初始化与数值稳定性。19 章。
 - [KV Cache 系统：流程、数学与账本](https://dilfish.github.io/kvcache/)：从一次请求出发讲 KV cache：写读时刻、每 token 字节账、合法性、成本、屋顶线、容量、分页、前缀缓存、量化、驱逐、MHA/GQA/MLA 统一账、调度、分布式与误差。18 章，另有 1 篇先修。
@@ -44,6 +45,26 @@
 - [第 6 章 · 主机侧：拷贝、流、事件与多卡](https://dilfish.github.io/gpu/06-host.html)
 - [第 7 章 · 性能测量、数值与常见陷阱](https://dilfish.github.io/gpu/07-perf.html)
 - [附录 A · 速查表](https://dilfish.github.io/gpu/a-cheatsheet.html)
+
+### GPU 并行程序设计
+
+系列目录：<https://dilfish.github.io/cudabook/> · 原书 PDF 转 HTML，英文正文 + 全图 + 代码清单裁图
+
+- [版权与序](https://dilfish.github.io/cudabook/00-front.html)
+- [第 1 章 · 导论](https://dilfish.github.io/cudabook/01-introduction.html)
+- [第 2 章 · GPU 计算简史](https://dilfish.github.io/cudabook/02-history.html)
+- [第 3 章 · CUDA 初步](https://dilfish.github.io/cudabook/03-cuda.html)
+- [第 4 章 · CUDA 线程](https://dilfish.github.io/cudabook/04-threads.html)
+- [第 5 章 · CUDA 存储器](https://dilfish.github.io/cudabook/05-memories.html)
+- [第 6 章 · 性能考量](https://dilfish.github.io/cudabook/06-performance.html)
+- [第 7 章 · 浮点数的考量](https://dilfish.github.io/cudabook/07-floating-point.html)
+- [第 8 章 · 案例：高级 MRI 重建](https://dilfish.github.io/cudabook/08-mri.html)
+- [第 9 章 · 案例：分子可视化与分析](https://dilfish.github.io/cudabook/09-molecular.html)
+- [第 10 章 · 并行编程与计算思维](https://dilfish.github.io/cudabook/10-thinking.html)
+- [第 11 章 · OpenCL 简介](https://dilfish.github.io/cudabook/11-opencl.html)
+- [第 12 章 · 结论与展望](https://dilfish.github.io/cudabook/12-conclusion.html)
+- [附录 A · 矩阵乘法主机版源码](https://dilfish.github.io/cudabook/13-appendix-a.html)
+- [附录 B · GPU 计算能力](https://dilfish.github.io/cudabook/14-appendix-b.html)
 
 ### inferserver 的数学基础
 

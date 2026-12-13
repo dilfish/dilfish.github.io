@@ -16,6 +16,7 @@
 index.html          站点首页（系列入口）
 404.html            404 页
 gpu/                《GPU 编程基础》系列（index.html + 章节 + series.js）
+cudabook/           《GPU 并行程序设计》（PMPP）站内副本（index.html + 章节 + series.js）
 math/               《inferserver 的数学基础》系列（index.html + 章节 + series.js）
 nn/                 《神经网络的数学基础》系列（index.html + 章节 + series.js）
 kvcache/            《KV Cache 系统：流程、数学与账本》系列（index.html + 章节 + series.js）
@@ -48,8 +49,9 @@ assets/
 所有页面用相对路径引用 `assets/`；不要新增顶层资源目录（历史遗留的 `latex_ass/` 已并入
 `assets/`）。系列页的公共结构（顶栏、`<head>`、脚本顺序）以 `math/` 或 `gpu/` 里的现有页面为准。
 
-`rlhf/`、`esl/` 是从原书 PDF 转来的站内副本：正文英文、公式是排版图片（WebP），不经过 KaTeX；
-逐式推导在配套的 `rlhfmath/`、`eslmath/` 里。
+`rlhf/`、`esl/`、`cudabook/` 是从原书 PDF 转来的站内副本：正文英文、公式是排版图片（WebP），不经过 KaTeX
+（`cudabook/` 有少量能可靠还原的式子重打成 KaTeX，图、表与代码清单按原书编号裁图）；逐式推导在配套的
+`rlhfmath/`、`eslmath/` 里。
 
 ## 唯一适配目标（重要）
 

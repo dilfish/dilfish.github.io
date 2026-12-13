@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>附录 A：矩阵乘法主机版源码 · Programming Massively Parallel Processors</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%BB%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="13-appendix-a.html" data-series="cudabook">
+<header class="topbar">
+<a class="btn" href="index.html" title="系列目录">&#9776;</a>
+<a class="brand" href="index.html">GPU 并行程序设计</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="index.html">系列目录</a><span class="sep">/</span><span>附录 A</span></p>
+<h1>附录 A：矩阵乘法主机版源码</h1>
+<p class="orig">Matrix Multiplication Host-Only Version Source Code</p>
+<h2 id="sec-introduction">INTRODUCTION</h2>
+<p>This appendix shows a host-only source code that can be used as the base of your CUDA® matrix multiplication code. We have already inserted timer calls in key places so you can use the measurement to isolate the execution time of the function that actually performs the matrix multiplication. It also has the code that you can use to print out the matrix contents and verify the results.</p>
+<h2 id="sec-a-1-matrixmul-cu">A.1 matrixmul.cu</h2>
+<figure class="fig" id="code-254-446"><a class="zoom" href="../assets/img/cudabook-code254-141.webp"><img loading="lazy" src="../assets/img/cudabook-code254-141.webp" width="805" height="383" alt="source code listing"></a></figure>
+<figure class="fig" id="code-255-78"><a class="zoom" href="../assets/img/cudabook-code255-142.webp"><img loading="lazy" src="../assets/img/cudabook-code255-142.webp" width="851" height="1327" alt="source code listing"></a></figure>
+<figure class="fig" id="code-256-79"><a class="zoom" href="../assets/img/cudabook-code256-143.webp"><img loading="lazy" src="../assets/img/cudabook-code256-143.webp" width="778" height="1325" alt="source code listing"></a></figure>
+<figure class="fig" id="code-257-78"><a class="zoom" href="../assets/img/cudabook-code257-144.webp"><img loading="lazy" src="../assets/img/cudabook-code257-144.webp" width="814" height="1325" alt="source code listing"></a></figure>
+<figure class="fig" id="code-258-78"><a class="zoom" href="../assets/img/cudabook-code258-145.webp"><img loading="lazy" src="../assets/img/cudabook-code258-145.webp" width="646" height="415" alt="source code listing"></a></figure>
+<h2 id="sec-a-2-matrixmul-gold-cpp">A.2 matrixmul_gold.cpp</h2>
+<p>This “gold” version of the matrix multiplication function can be used to verify the results of your parallel implementation.</p>
+<figure class="fig" id="code-258-317"><a class="zoom" href="../assets/img/cudabook-code258-146.webp"><img loading="lazy" src="../assets/img/cudabook-code258-146.webp" width="814" height="755" alt="source code listing"></a></figure>
+<figure class="fig" id="code-259-79"><a class="zoom" href="../assets/img/cudabook-code259-147.webp"><img loading="lazy" src="../assets/img/cudabook-code259-147.webp" width="815" height="786" alt="source code listing"></a></figure>
+<h2 id="sec-a-3-matrixmul-h">A.3 matrixmul.h</h2>
+<figure class="fig" id="code-259-423"><a class="zoom" href="../assets/img/cudabook-code259-148.webp"><img loading="lazy" src="../assets/img/cudabook-code259-148.webp" width="851" height="470" alt="source code listing"></a></figure>
+<h2 id="sec-a-4-assist-h">A.4 assist.h</h2>
+<p>This file contains helper functions that assist in reading, writing, and verifying matrix data files to make your implementation easier.</p>
+<figure class="fig" id="code-260-136"><a class="zoom" href="../assets/img/cudabook-code260-149.webp"><img loading="lazy" src="../assets/img/cudabook-code260-149.webp" width="832" height="1248" alt="source code listing"></a></figure>
+<figure class="fig" id="code-261-78"><a class="zoom" href="../assets/img/cudabook-code261-150.webp"><img loading="lazy" src="../assets/img/cudabook-code261-150.webp" width="814" height="1397" alt="source code listing"></a></figure>
+<figure class="fig" id="code-262-78"><a class="zoom" href="../assets/img/cudabook-code262-151.webp"><img loading="lazy" src="../assets/img/cudabook-code262-151.webp" width="815" height="1361" alt="source code listing"></a></figure>
+<figure class="fig" id="code-263-78"><a class="zoom" href="../assets/img/cudabook-code263-152.webp"><img loading="lazy" src="../assets/img/cudabook-code263-152.webp" width="851" height="1392" alt="source code listing"></a></figure>
+<figure class="fig" id="code-264-79"><a class="zoom" href="../assets/img/cudabook-code264-153.webp"><img loading="lazy" src="../assets/img/cudabook-code264-153.webp" width="850" height="988" alt="source code listing"></a></figure>
+<h2 id="sec-a-5-expected-output">A.5 EXPECTED OUTPUT</h2>
+<figure class="fig" id="code-264-506"><a class="zoom" href="../assets/img/cudabook-code264-154.webp"><img loading="lazy" src="../assets/img/cudabook-code264-154.webp" width="599" height="183" alt="source code listing"></a></figure>
+<figure class="fig" id="code-265-78"><a class="zoom" href="../assets/img/cudabook-code265-155.webp"><img loading="lazy" src="../assets/img/cudabook-code265-155.webp" width="614" height="786" alt="source code listing"></a></figure></article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

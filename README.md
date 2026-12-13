@@ -11,6 +11,7 @@
 | 路径 | 内容 |
 |---|---|
 | `gpu/` | 《GPU 编程基础》—— 从 CPU 思维迁移到 GPU，9 篇 |
+| `cudabook/` | 《GPU 并行程序设计》—— Kirk / Hwu《Programming Massively Parallel Processors》站内副本（英文正文 + 全图 + 代码清单裁图），15 篇 |
 | `math/` | 《inferserver 的数学基础》—— 推理服务用到的公式逐条推导，18 篇 |
 | `nn/` | 《神经网络的数学基础》—— 从函数、矩阵和概率推到训练算法，19 篇 |
 | `kvcache/` | 《KV Cache 系统：流程、数学与账本》—— prefill/decode 读写、容量、分页、量化、驱逐、调度与并行，19 篇 |

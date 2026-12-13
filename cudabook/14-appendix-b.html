@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>附录 B：GPU 计算能力 · Programming Massively Parallel Processors</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CE%BB%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="14-appendix-b.html" data-series="cudabook">
+<header class="topbar">
+<a class="btn" href="index.html" title="系列目录">&#9776;</a>
+<a class="brand" href="index.html">GPU 并行程序设计</a>
+</header>
+<main>
+<article>
+<p class="crumb"><a href="index.html">系列目录</a><span class="sep">/</span><span>附录 B</span></p>
+<h1>附录 B：GPU 计算能力</h1>
+<p class="orig">GPU Compute Capabilities</p>
+<h2 id="sec-b-1-gpu-compute-capability-tables">B.1 GPU COMPUTE CAPABILITY TABLES</h2>
+<p>As we discussed in Chapters 6–10, maximizing the kernel performance on a particular graphics processing unit (GPU) requires knowledge of the resource limitations in the GPU hardware. For this reason, the main hardware resource provisions in each GPU are typically exposed to applications in a standardized system called <i>compute</i> <i>capability</i>. The general specifications and features of a compute device depend on its compute capability. For CUDA®, the compute capability starts at Compute 1.0. Each higher level of compute capability indicates a newer generation of GPU devices with a higher number of features. In general, a higher level compute capability defines a superset of features of those at a lower level. Table B.1 shows the main dimensions of compute capability specifications. The table also gives the numerical value of each dimension for Compute 1.0. Each higher level of compute capability enhances one more of these dimensions as follows:</p>
+<p><i>Compute</i> <i>Capability</i> <i>1.1</i> adds support for atomic functions operating on 32-bit words in global memory.</p>
+<p><i>Compute</i> <i>Capability</i> <i>1.2</i> adds support for atomic functions operating in shared memory, atomic functions operating on 64-bit words in global memory, and warp vote functions. The number of registers per multiprocessor is increased to 16,384, the maximum number of active warps per multiprocessor is 32, and the maximum number of active threads per multiprocessor is 1024. Memory coalescing is improved (see below). <i>Compute</i> <i>Capability</i> <i>1.3</i> adds support for double-precision, floating-point numbers and operations.</p>
+<figure class="fig" id="fig-267-79"><a class="zoom" href="../assets/img/cudabook-p267-156.webp"><img loading="lazy" src="../assets/img/cudabook-p267-156.webp" width="887" height="863" alt="Table B.1 Main Dimensions of Compute Capability and the Attributes of"></a></figure>
+<p>Depending on the time of its introduction, each GPU product supports up to a particular generation of compute capability. The compute capability and number of multiprocessors of all CUDA-enabled devices are given in Table B.2.</p>
+<h2 id="sec-b-2-memory-coalescing-variations">B.2 MEMORY COALESCING VARIATIONS</h2>
+<p>Each level of compute capability also specifies a different level of hardware memory coalescing capability. Knowing the compute capability, one can determine the number of global memory transactions that a load instruction in a warp will incur. In Compute 1.0 and Compute 1.1, memory transactions are done for memory 64- or 128-byte segments. Coalescing of accesses in a warp requires that the <i>k</i>th thread in a warp accesses the <i>k</i>th word in a 64-byte segment when accessing 32-byte words (or the <i>k</i>th word in two contiguous 128-byte segments when accessing 128-byte words). Not all threads need to participate for coalescing to work. In the top case in Figure B.1, one of the threads in a warp did not participate, but the accesses still coalesced into one transaction.</p>
+<figure class="fig" id="fig-268-79"><a class="zoom" href="../assets/img/cudabook-p268-157.webp"><img loading="lazy" src="../assets/img/cudabook-p268-157.webp" width="889" height="1284" alt="Table B.2 Many Device-Specific Features and Sizes Can Be Determined"></a></figure>
+<figure class="fig" id="fig-269-79"><a class="zoom" href="../assets/img/cudabook-p269-158.webp"><img loading="lazy" src="../assets/img/cudabook-p269-158.webp" width="887" height="660" alt="Table B.2 Many Device-Specific Features and Sizes Can Be Determined"></a></figure>
+<p>In particular, all accesses must be in sequence. If one or more of the accesses are out of sequence, the accesses will no longer be coalesced. In the middle part of Figure B.1, two of the accesses are out of sequence, and the accesses are not coalesced; 16 transactions to the global memory are necessary for the access.</p>
+<p>In Compute 1.2 and above, the global memory transactions are issued in 32-, 64-, or 128-byte segments. Having a smaller segment size allows the hardware to reduce the waste of global memory bandwidth for some less coherent warp access patterns.</p>
+<figure class="fig" id="fig-270-80"><a class="zoom" href="../assets/img/cudabook-p270-159.webp"><img loading="lazy" src="../assets/img/cudabook-p270-159.webp" width="618" height="405" alt="Fig. B1. Memory coalescing in Compute 1.0 and 1.1."></a><figcaption><span class="lbl">Fig. B1.</span> Memory coalescing in Compute 1.0 and 1.1.</figcaption></figure>
+<p>Figure B.2 illustrates improvements in memory coalescing in Compute 1.2. The top part shows that warp accesses within a segment can be out of sequence and still be fully coalesced into one transaction. The middle part shows that the access can be nonaligned across a 128-byte boundary. One extra 32-byte segment transaction will be issued, and the accesses are still coalesced. The bottom part shows that, if warp accesses are not aligned but stay within a 128-byte boundary, a single 128-byte segment transaction will be used to access all of the words involved. In these two cases, the global memory bandwidth consumption is much less than that in Compute 1.0 or 1.1, where 16 transactions of 64-byte segments would be used.</p>
+<figure class="fig" id="fig-270-369"><a class="zoom" href="../assets/img/cudabook-p270-160.webp"><img loading="lazy" src="../assets/img/cudabook-p270-160.webp" width="890" height="503" alt="Fig. B2. Memory coalescing in Compute 1.2 and above."></a><figcaption><span class="lbl">Fig. B2.</span> Memory coalescing in Compute 1.2 and above.</figcaption></figure></article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>
