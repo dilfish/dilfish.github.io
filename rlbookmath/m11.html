@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<title>带近似的离策略方法 · 强化学习的数学</title>
+<title>离策略方法与近似 · 强化学习的数学</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="../assets/katex/katex.min.css">
 <link rel="stylesheet" href="../assets/css/math.css">
@@ -17,7 +17,7 @@
 <main>
 <article>
 
-<h1 id="s-11"><span class="num">11</span> 带近似的离策略方法</h1>
+<h1 id="s-11"><span class="num">11</span> 离策略方法与近似</h1>
 <p>第 9、10 章的函数逼近都是<strong>同策略</strong>的：产生数据的策略就是被评估（或被改进）的策略，更新分布恰好是同策略分布 \(\mu_\pi\)，半梯度 TD 因此稳定。这一章把数据来源换成另一个<strong>行为策略</strong> \(b\)，要学的仍是<strong>目标策略</strong> \(\pi\) 的价值 \(\hat v\approx v_\pi\) 或 \(\hat q\approx q_\pi\)。原书把离策略的困难拆成两半：其一是<strong>更新目标</strong>不对——样本动作来自 \(b\) 而非 \(\pi\)，要用第 5、7 章的重要性采样修正；其二是<strong>更新分布</strong>不对——被更新的状态按 \(b\) 的分布出现，而不是 \(\mu_\pi\)，而同策略分布正是半梯度方法稳定性的支柱。第一半容易（§11.1 直译），第二半会让最简单的线性 TD(0) 发散到无穷（§11.2 的反例），三要素齐备即「致命三元组」（§11.3）。后半章是两条修复路线：把目标函数换成可学的投影贝尔曼误差并做真正的随机梯度下降（Gradient-TD，§11.7），或给更新重新加权、把分布掰回同策略（Emphatic-TD，§11.8）；中间 §11.4–11.6 先把几何与「可学性」讲透，说明为什么最自然的贝尔曼误差目标走不通。全章编号公式 (11.1)–(11.29) 逐式推导；原书未编号但关键的式子由伴读自编号（伴 1）–（伴 8），带「伴」字的不是原书编号。数值例由脚本验算，数字照抄脚本输出。</p>
 <hr>
 <h2 id="s-11-1"><span class="num">11.1</span> 半梯度方法</h2>
@@ -462,6 +462,7 @@ M_t&\doteq I_t+\gamma\rho_{t-1}M_{t-1},
 \]
 <span class="eqtag">(伴 8)</span></div>
 <p>其中 \(I_t\) 是任意给定的 interest（关心程度），\(M_t\) 是 emphasis（强调权重），\(M_{-1}=0\)。与 (11.2) 相比只多了标量 \(M_t\)。\(M_t\) 的递推在累积「从某个被关心的状态出发、按 \(\pi\) 走到 \(S_t\) 的折扣概率权重」：\(\rho_{t-1}\) 把上一步动作分布从 \(b\) 换到 \(\pi\)，\(\gamma\) 是伪终止的存活概率，\(I_t\) 是新注入的关心。于是 \(\mathbb E_b[M_t\cdot(\text{更新})]\) 等效于在某个同策略分布下更新，§9.4 的正定性论证重新成立。</p>
+<p><strong>版本声明。</strong>原书两处递推字面不一致：§9.11 的 (9.26) 为 \(M_t=I_t+\gamma^nM_{t-n}\)，一步时即上式（含 \(\gamma\)）；而 §11.8 印出的递推没有 \(\gamma\) 因子。本伴读跟 §9.11 版，因为它与 n 步 emphasis (9.26) 自洽，\(\gamma\) 也正是上文伪终止的存活概率；下面的数值例按含 \(\gamma\) 版计算。若按 §11.8 字面版（递推中去掉 \(\gamma\)），同一 \(\rho_{t-1}\) 序列下 \(M_t\) 依次为 \(1,8,1,8,57\)。</p>
 <p><strong>脚本验算（\(M_t\) 的方差账）。</strong>Baird 反例中 \(\rho_t\) 以 \(6/7\) 概率为 0（虚线动作）、\(1/7\) 概率为 7（实线动作）：\(\mathbb E_b[\rho_t]=1\)、\(\mathbb E_b[\rho_t^2]=7\)、\(\mathrm{Var}=6\)。取 \(I_t\equiv1,\gamma=0.99\)，\(M_t\) 随 \(\rho_{t-1}\) 序列 \(0,7,0,7,7\) 的取值依次为 \(1.0,7.93,1.0,7.93,55.9549\)——连着两次实线动作就把强调权重放大到约 56。原书图 11.6 是 Emphatic-TD 在 Baird 反例上的<strong>期望</strong>轨迹（\(I_t\equiv1,\alpha=0.03\)）：有振荡但最终收敛、VE 降到 0；但直接跑采样版方差高到几乎无法得到一致的实验结果——理论收敛、实践不收敛。这正是下一节方差问题的典型样本。</p>
 <div class="warn"><span class="tag">坑</span><p>\(M_t\) 不是步长调度、不能凭手感调：它由 \(I_t\) 与 \(\rho\) 历史递推决定，自由度只在 interest 的设定。把 \(M_t\) 截断或归一化来压方差会破坏「等效同策略分布」的论证，得到的是另一个无保证的算法——可以做，但要知道保证已经没了。</p></div>
 <hr>
