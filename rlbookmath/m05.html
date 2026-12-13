@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>蒙特卡洛方法 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m05.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-5"><span class="num">5</span> 蒙特卡洛方法</h1>
+<p>第 4 章的动态规划（DP）假设动力学 \(p(s',r\mid s,a)\) 已知；本章把这个假设拿掉，只保留一样东西：<strong>经验</strong>，即实际或模拟交互产生的状态、动作、奖励序列。全部方法只用一个统计事实——价值是回报的期望，而期望可以用样本平均来估。难点随之从「解方程」变成两个统计问题：一是没被访问过的动作没有样本可平均（探索问题，§5.2–5.4），二是用一个策略产生的数据去估另一个策略的价值时，样本的分布不对（重要性采样，§5.5–5.9）。本章共 15 个编号公式 (5.1)–(5.15)，其中 (5.3) 重要性采样比、(5.5)(5.6) 普通与加权估计、(5.8) 增量式加权更新是核心；文中引用旧章的 (3.4)(3.19)(2.3) 会明确标注，不与本章编号混淆。</p>
+<p>先固定适用范围：本章的蒙特卡洛（MC）只定义在<strong>回合制任务</strong>上——经验被切成一段段 episode，且无论选什么动作都终会终止。原因是回报 \(G_t\) 必须能完整观测到；价值与策略只在每个 episode 结束后更新，所以 MC 是「逐回合增量」而非「逐步在线」的方法。这里的「蒙特卡洛」特指<strong>对完整回报取平均</strong>，与下一章对部分回报学习的方法（TD）相对。</p>
+<hr>
+<h2 id="s-5-1"><span class="num">5.1</span> 蒙特卡洛预测：平均回报就是估计期望</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-1">原文 §5.1</a></p>
+<p><strong>基础知识。</strong>大数定律：独立同分布、期望有限的样本平均收敛到期望；样本平均的方差是单样本方差除以样本数。本节没有编号公式，数学内容就是把这两句话套到回报上。</p>
+<p>要估固定策略 \(\pi\) 的状态价值 \(v_\pi(s)=\mathbb E_\pi[G_t\mid S_t=s]\)，最直接的办法是：按 \(\pi\) 跑很多 episode，把每次访问 \(s\) 之后实际得到的回报收集起来取平均。同一 episode 内 \(s\) 可能被访问多次，于是有两种数法：<strong>首次访问 MC</strong>（first-visit）只取每个 episode 中第一次访问 \(s\) 之后的回报；<strong>每次访问 MC</strong>（every-visit）取全部访问之后的回报。设收集到 \(n\) 个回报 \(G^{(1)},\dots,G^{(n)}\)，估计都是</p>
+<div class="math">
+\[
+V(s)=\frac{1}{n}\sum_{i=1}^{n}G^{(i)}.
+\]
+</div>
+<p><strong>推导：为什么收敛、收敛多快。</strong>首次访问的情形最干净：不同 episode 的首次访问回报彼此独立、分布相同，期望都是 \(v_\pi(s)\)，方差设为 \(\sigma^2&lt;\infty\)。于是 \(V(s)\) 本身无偏，且</p>
+<div class="math">
+\[
+\mathbb E[V(s)]=v_\pi(s),\qquad
+\operatorname{Var}[V(s)]=\frac{\sigma^2}{n},\qquad
+\text{误差标准差}=\frac{\sigma}{\sqrt n}.
+\]
+</div>
+<p>由大数定律，\(n\to\infty\) 时 \(V(s)\to v_\pi(s)\)。注意 \(1/\sqrt n\) 的代价：想把误差减半，样本数要变成 4 倍——这是所有 MC 方法共同的账。每次访问的回报在同一 episode 内彼此相关（共享同一条后续轨迹），独立性不成立，分析更难，但结论仍是收敛到 \(v_\pi(s)\)（均方收敛，Singh &amp; Sutton 1996）；它向函数逼近与资格迹的推广更自然（第 9、12 章），所以后面还会回来。</p>
+<p><strong>算法框怎么读（首次访问 MC 预测）。</strong>关键是倒着扫 episode：初始化 \(G\leftarrow0\)，对 \(t=T-1,T-2,\dots,0\) 依次做 \(G\leftarrow\gamma G+R_{t+1}\)。由回报递推 \(G_t=R_{t+1}+\gamma G_{t+1}\)（旧章 (3.9)），这样维护的 \(G\) 在第 \(t\) 步恰好等于 \(G_t\)，一次倒扫就得到每个时刻的回报，不必为每个 \(t\) 重新求和。若 \(S_t\) 没有在 \(S_0,\dots,S_{t-1}\) 中出现过（即这是首次访问），就把 \(G\) 追加进 Returns\((S_t)\) 并令 \(V(S_t)\) 为其平均。每次访问版只是删掉这个「是否出现过」的检查。</p>
+<p><strong>例子怎么读（Example 5.1 二十一点）。</strong>状态由玩家点数（12–21）、庄家明牌（A–10）、是否有可用 A 决定，共 \(10\times10\times2=200\) 个状态；奖励只在终局出现（赢 \(+1\)、输 \(-1\)、平 \(0\)），且 \(\gamma=1\)，所以回报就是终局奖励。被评估的策略是「20、21 点停牌，否则要牌」。跑 10,000 局时价值曲面还很毛糙，500,000 局后已经很光滑——正是 \(\sigma/\sqrt n\) 在起作用：局数变成 50 倍，误差标准差约缩小 \(\sqrt{50}\approx7\) 倍。有可用 A 的状态更少见、样本更少，所以曲面更不规则。</p>
+<p>这个例子还点出 MC 相对 DP 的第一个优势：即使环境规则完全已知，DP 需要的四参数动力学 \(p(s',r\mid s,a)\) 往往很难显式算出（例如玩家 14 点停牌时最终赢的概率），而<strong>生成样本 episode 却很容易</strong>。模拟模型只需要能抽样，不需要给出完整分布。</p>
+<div class="key"><span class="tag">结果</span><p>MC 的回溯图（backup diagram）与 DP 恰好相反：DP 从一个状态展开<strong>所有可能</strong>的一步转移，MC 只沿<strong>实际采样到的一条</strong>轨迹一路走到终局。推论有二：其一，各状态的估计彼此独立，不用其他状态的估计来更新自己，即<strong>不自举</strong>（no bootstrapping）；其二，估单个状态的计算量与状态总数无关——只关心少数状态时，只从这些状态出发采样即可（Example 5.2 肥皂泡：随机游走到达边界的期望高度等于该点的曲面高度，只估一点时远比全网格迭代便宜）。</p></div>
+<hr>
+<h2 id="s-5-2"><span class="num">5.2</span> 动作价值的蒙特卡洛估计：为什么必须估 \(q\)</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-2">原文 §5.2</a></p>
+<p>本节也没有编号公式，它回答一个结构问题：没有模型时，为什么非估动作价值不可。有模型时，知道 \(v_\pi\) 就够了——向前看一步，用 \(p\) 算每个动作的「奖励 + 下一状态价值」再挑最大。没有模型时这一步看不出去，\(v\) 无法直接变成策略；只有把每个动作的价值 \(q_\pi(s,a)\) 都显式估出来，才能在状态 \(s\) 里比较动作。所以 MC 的主要目标是估 \(q_*\)。</p>
+<p>估 \(q_\pi\) 的方法与 §5.1 完全平行，只把「访问状态」换成「访问状态—动作对」：\((s,a)\) 在 episode 中被访问，指 \(s\) 被访问且在 \(s\) 选了 \(a\)。首次访问平均每个 episode 中第一次访问 \((s,a)\) 后的回报，每次访问平均全部；访问次数趋于无穷时都收敛到 \(q_\pi(s,a)\)。</p>
+<div class="warn"><span class="tag">坑</span><p>真正的麻烦是<strong>很多状态—动作对可能从不被访问</strong>。若 \(\pi\) 是确定性的，按 \(\pi\) 跑 episode 每个状态只观测到一个动作的回报，其余动作的估计永远不更新——而估动作价值的目的恰恰是比较这些备选动作。这是第 2 章老虎机里探索问题的多状态版：必须保证<strong>持续探索</strong>。本节先用一个强假设绕过它：<strong>探索性出发</strong>（exploring starts），即 episode 从随机抽取的状态—动作对开始，且每个对被选为起点的概率都大于 0，于是无限多 episode 下每个对都被访问无限多次。§5.4 起再逐个拆掉这个假设。</p></div>
+<hr>
+<h2 id="s-5-3"><span class="num">5.3</span> 蒙特卡洛控制：GPI 搬到采样上</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-3">原文 §5.3</a></p>
+<p><strong>基础知识。</strong>广义策略迭代（GPI，第 4 章）：同时维护近似策略与近似价值函数，价值向当前策略的真值靠拢（评估），策略向对当前价值贪心的方向移动（改进）；两者互为移动目标，但合起来走向最优。MC 控制就是把 GPI 中的评估换成 §5.2 的采样平均。</p>
+<p>先看理想版的策略迭代：从任意 \(\pi_0\) 出发，交替做完整评估与完整改进，\(\pi_0\to q_{\pi_0}\to\pi_1\to q_{\pi_1}\to\cdots\to\pi_*\to q_*\)。改进一步是把新策略取为对当前动作价值贪心：对每个 \(s\)，确定性地选动作价值最大的动作，</p>
+<div class="math">
+\[
+\pi(s)\doteq\arg\max_a q(s,a).
+\]
+<span class="eqtag">(5.1)</span></div>
+<p>注意 (5.1) 不需要模型：\(q\) 已经把「做这个动作之后会怎样」缓存成数字，贪心只是查表取最大。把 \(\pi_{k+1}\) 取为对 \(q_{\pi_k}\) 贪心的策略，则对所有 \(s\)，</p>
+<div class="math">
+\[
+\begin{aligned}
+q_{\pi_k}\bigl(s,\pi_{k+1}(s)\bigr)
+&=q_{\pi_k}\Bigl(s,\arg\max_a q_{\pi_k}(s,a)\Bigr)\\
+&=\max_a q_{\pi_k}(s,a)\\
+&\ge q_{\pi_k}\bigl(s,\pi_k(s)\bigr)=v_{\pi_k}(s).
+\end{aligned}
+\]
+</div>
+<p>最后一步是因为 \(\max\) 不小于任一具体动作（包括 \(\pi_k\) 自己选的动作）的价值。这正是策略改进定理（§4.2）的条件，所以每个 \(\pi_{k+1}\) 处处不劣于 \(\pi_k\)；若处处相等，两者都是最优策略。于是只要评估是精确的，迭代必然收敛到最优策略与最优价值——全程只用了采样 episode，没有用动力学知识。</p>
+<p><strong>拆掉两个不现实的假设。</strong>上面的保证用了两个假设：探索性出发、以及每次评估用无限多 episode。先拆第二个。办法与 DP 里一样：不要求评估做完再改进，而是让评估与改进交错进行，每一步只把价值朝 \(q_{\pi_k}\) 挪一点。MC 里自然的交错粒度是逐 episode：每跑完一个 episode，用观测到的回报更新价值，再在 episode 访问过的状态上改进策略。这就是 <strong>Monte Carlo ES</strong>（带探索性出发的 MC）：每个 episode 从概率大于 0 的任意 \((S_0,A_0)\) 出发、其后按当前 \(\pi\) 走；倒扫时对每个首次访问的 \((S_t,A_t)\) 把 \(G\) 追加进 Returns、令 \(Q(S_t,A_t)\) 为其平均、并立刻令 \(\pi(S_t)\leftarrow\arg\max_a Q(S_t,a)\)。</p>
+<p>一个细节值得注意：MC ES 把所有历史回报不加区分地平均，不管它们是在哪个旧策略下观测到的。直觉上它不可能停在次优策略上——若策略稳定下来，价值就会收敛到该策略的真值，进而触发策略改变；只有策略与价值同时最优时才稳定。但这在书中明确说是<strong>尚未被严格证明</strong>的，是强化学习最基础的未决理论问题之一。Example 5.3 把 MC ES 用在二十一点上（模拟发牌很容易安排探索性出发），得到的即是经典的「基本策略」。</p>
+<div class="warn"><span class="tag">坑</span><p>(5.1) 的 \(\arg\max\) 若有并列最大值，任选其一即可，但 §5.7 的离策略控制要求并列时<strong>始终如一</strong>地选同一个，否则目标策略会在等值动作之间跳动，后面的权重更新会出错。另外别把「评估精确时改进保证不劣」误读成「MC ES 每一步都保证变好」：有限样本下 \(Q\) 只是 \(q_\pi\) 的噪声估计，贪心可能追着噪声跑，保证只在极限意义上成立。</p></div>
+<hr>
+<h2 id="s-5-4"><span class="num">5.4</span> 无探索性出发的控制：同策略与 \(\varepsilon\)-贪心</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-4">原文 §5.4</a></p>
+<p>探索性出发在真实交互中通常安排不了：起点由环境决定。要保证所有动作被无限次选中，唯一的通用办法是智能体自己持续去选它们。由此分出两条路线：<strong>同策略</strong>（on-policy）评估并改进正在用来做决策的策略本身（MC ES 即是）；<strong>离策略</strong>（off-policy）评估、改进的策略与产生数据的策略不同（§5.5 起）。本节走同策略路线。</p>
+<p><strong>基础知识。</strong>软策略指 \(\pi(a\mid s)&gt;0\) 对所有 \(s,a\) 成立的策略。\(\varepsilon\)-贪心策略：以概率 \(1-\varepsilon\) 选当前估计最优的贪心动作，以概率 \(\varepsilon\) 在所有动作中均匀随机选。写成概率就是贪心动作拿到 \(1-\varepsilon+\varepsilon/|\mathcal A(s)|\)，每个非贪心动作拿到 \(\varepsilon/|\mathcal A(s)|\)。更一般地，\(\varepsilon\)-软策略指 \(\pi(a\mid s)\ge\varepsilon/|\mathcal A(s)|\) 对所有 \(s,a\) 成立的策略；\(\varepsilon\)-贪心是 \(\varepsilon\)-软策略中离贪心最近的。</p>
+<p>同策略控制仍是 GPI，只是改进一步不能走到完全贪心（那会断掉非贪心动作的样本），只能走到 \(\varepsilon\)-贪心。算法框与 MC ES 几乎相同，区别只有两处：episode 不再探索性出发、而是按当前 \(\varepsilon\)-软策略 \(\pi\) 生成；更新 \(Q(S_t,A_t)\) 后，把 \(\pi(\cdot\mid S_t)\) 设为对 \(Q(S_t,\cdot)\) 的 \(\varepsilon\)-贪心分布。代价也随之明确：它收敛到的至多是 \(\varepsilon\)-软策略中的最优者，而不是无约束的最优策略——探索的代价被写进了目标里。</p>
+<h3 id="s-5-4-1"><span class="num">5.4.1</span> 为什么 \(\varepsilon\)-贪心改进保证不劣：(5.2) 的推导</h3>
+<p>设 \(\pi\) 是任意 \(\varepsilon\)-软策略，\(\pi'\) 是对 \(q_\pi\) 的 \(\varepsilon\)-贪心策略。要证 \(\pi'\) 不劣于 \(\pi\)，按策略改进定理，只需对每个 \(s\) 证 \(q_\pi(s,\pi'(s))\ge v_\pi(s)\)，其中随机策略的 \(q_\pi(s,\pi'(s))\) 理解为 \(\sum_a\pi'(a\mid s)q_\pi(s,a)\)。先把 \(\pi'\) 的概率拆成「均匀部分 + 贪心部分」：\(\pi'(a\mid s)=\varepsilon/|\mathcal A(s)|+(1-\varepsilon)\mathbf 1\{a=a^*\}\)，其中 \(a^*\) 是贪心动作。代入得第一行等式；再把 \(\max_a q_\pi(s,a)\) 写成加权平均的上限，得到不等式；最后化简回 \(v_\pi(s)\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+q_\pi\bigl(s,\pi'(s)\bigr)
+&=\sum_a\pi'(a\mid s)\,q_\pi(s,a)\\
+&=\frac{\varepsilon}{|\mathcal A(s)|}\sum_a q_\pi(s,a)
++(1-\varepsilon)\max_a q_\pi(s,a)\\
+&\ge\frac{\varepsilon}{|\mathcal A(s)|}\sum_a q_\pi(s,a)\\
+&\qquad+(1-\varepsilon)\sum_a
+\frac{\pi(a\mid s)-\varepsilon/|\mathcal A(s)|}{1-\varepsilon}\,
+q_\pi(s,a)\\
+&=\frac{\varepsilon}{|\mathcal A(s)|}\sum_a q_\pi(s,a)
+-\frac{\varepsilon}{|\mathcal A(s)|}\sum_a q_\pi(s,a)
++\sum_a\pi(a\mid s)q_\pi(s,a)\\
+&=v_\pi(s).
+\end{aligned}
+\]
+<span class="eqtag">(5.2)</span></div>
+<p><strong>中间那步不等式是全推导的机关。</strong>权重 \(w_a=\bigl(\pi(a\mid s)-\varepsilon/|\mathcal A(s)|\bigr)/(1-\varepsilon)\) 非负（这正是 \(\pi\) 为 \(\varepsilon\)-软的定义），且 \(\sum_a w_a=\bigl(1-\varepsilon\bigr)/(1-\varepsilon)=1\)。所以 \(\sum_a w_a q_\pi(s,a)\) 是 \(q_\pi(s,\cdot)\) 的一个加权平均，必然不超过其中的最大值 \(\max_a q_\pi(s,a)\)。直观读法：\(\pi\) 本身可以看成「\(\varepsilon\) 的均匀探索 + \(1-\varepsilon\) 的某个分布」；\(\pi'\) 保持均匀部分不变，只把后一部分换成全部压在最优动作上，当然不劣。</p>
+<p><strong>数值例（脚本验算）。</strong>取 \(|\mathcal A(s)|=2\)、\(\varepsilon=0.2\)、\(q_\pi(s,\cdot)=(3,1)\)，旧策略 \(\pi(\cdot\mid s)=(0.6,0.4)\)（确为 \(\varepsilon\)-软：下限是 \(0.2/2=0.1\)），则 \(\pi'(\cdot\mid s)=(0.9,0.1)\)。左端 \(q_\pi(s,\pi'(s))=0.9\times3+0.1\times1=2.8\)；(5.2) 中间式 \(\frac{0.2}{2}(3+1)+0.8\times3=0.4+2.4=2.8\)，两式相等；右端 \(v_\pi(s)=0.6\times3+0.4\times1=2.2\)。链条 \(2.8=2.8\ge2.2\) 与 (5.2) 一致，改进量 \(0.6\) 全部来自把概率质量从动作 2 挪向动作 1。</p>
+<p><strong>等号何时成立。</strong>书里用一个「把 \(\varepsilon\)-软要求搬进环境」的技巧：构造新环境，在状态 \(s\) 收到动作 \(a\) 时，以概率 \(1-\varepsilon\) 按原环境响应，以概率 \(\varepsilon\) 先把动作均匀重抽再按原环境响应。在新环境里用普通策略能做到的最好成绩，恰等于原环境里用 \(\varepsilon\)-软策略能做到的最好成绩。新环境最优价值 \(\tilde v_*\) 满足 Bellman 最优性方程（旧章 (3.19) 换上新转移概率）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\tilde v_*(s)
+&=\max_a\sum_{s',r}\Bigl[(1-\varepsilon)p(s',r\mid s,a)\\
+&\qquad\qquad+\sum_{a'}\frac{\varepsilon}{|\mathcal A(s)|}p(s',r\mid s,a')\Bigr]
+\bigl[r+\gamma\tilde v_*(s')\bigr]\\
+&=(1-\varepsilon)\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma\tilde v_*(s')\bigr]\\
+&\qquad+\frac{\varepsilon}{|\mathcal A(s)|}\sum_{a}\sum_{s',r}
+p(s',r\mid s,a)\bigl[r+\gamma\tilde v_*(s')\bigr].
+\end{aligned}
+\]
+</div>
+<p>第二行把 \(\max\) 里的公共项（与 \(a\) 无关的均匀重抽部分）提出 \(\max\) 之外。另一方面，若 (5.2) 取等号、\(\pi\) 不再被改进，则 \(v_\pi(s)=(1-\varepsilon)\max_a q_\pi(s,a)+\frac{\varepsilon}{|\mathcal A(s)|}\sum_a q_\pi(s,a)\)，把 \(q_\pi\) 按一步展开后得到的方程与上式一模一样，只是 \(\tilde v_*\) 换成了 \(v_\pi\)。Bellman 最优性方程解唯一，故 \(v_\pi=\tilde v_*\)：\(\pi\) 已是 \(\varepsilon\)-软策略中的最优者。结论是策略迭代对 \(\varepsilon\)-软策略同样成立——每步改进，除非已找到该类中的最佳策略。此分析假设动作价值算得精确；与 §5.3 一样，实际算法靠逐 episode 交错逼近。</p>
+<hr>
+<h2 id="s-5-5"><span class="num">5.5</span> 离策略预测与重要性采样</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-5">原文 §5.5</a></p>
+<p>同策略的妥协是学到的不是最优策略、而是仍在探索的近最优策略。离策略把两个角色分开：被学习、最终变最优的叫<strong>目标策略</strong> \(\pi\)，产生行为的叫<strong>行为策略</strong> \(b\)。本节先处理预测问题：\(\pi\) 与 \(b\) 都固定给定，要估 \(v_\pi\) 或 \(q_\pi\)，手头却只有按 \(b\) 跑出的 episode。</p>
+<p><strong>覆盖假设。</strong>必须有 \(\pi(a\mid s)&gt;0\Rightarrow b(a\mid s)&gt;0\)：目标策略会选的动作，行为策略至少偶尔要选到，否则那些轨迹永远观测不到、无从校正。由此 \(b\) 在与 \(\pi\) 不同的状态上必须是随机的；\(\pi\) 则可以是确定性的（控制中它通常就是贪心策略）。</p>
+<h3 id="s-5-5-1"><span class="num">5.5.1</span> 重要性采样比 (5.3)：动力学恰好约掉</h3>
+<p><strong>基础知识。</strong>重要性采样是估计一个分布下期望、却只有另一个分布样本时的通用校正：给每个样本乘上两分布的概率比。套到轨迹上：给定起始状态 \(S_t\)，后续轨迹 \(A_t,S_{t+1},A_{t+1},\dots,S_T\) 在策略 \(\pi\) 下的概率是每一步「选动作概率 × 转移概率」的连乘，</p>
+<div class="math">
+\[
+\begin{aligned}
+&\Pr\{A_t,S_{t+1},\dots,S_T\mid S_t,\ A_{t:T-1}\sim\pi\}\\
+&\qquad=\pi(A_t\mid S_t)p(S_{t+1}\mid S_t,A_t)
+\pi(A_{t+1}\mid S_{t+1})\cdots p(S_T\mid S_{T-1},A_{T-1})\\
+&\qquad=\prod_{k=t}^{T-1}\pi(A_k\mid S_k)p(S_{k+1}\mid S_k,A_k),
+\end{aligned}
+\]
+</div>
+<p>其中 \(p\) 是旧章 (3.4) 的三参数转移概率。同一条轨迹在 \(\pi\) 与 \(b\) 下的概率之比叫<strong>重要性采样比</strong>：分子分母中的转移概率逐项相同、全部约掉，只剩下策略概率之比，</p>
+<div class="math">
+\[
+\begin{aligned}
+\rho_{t:T-1}
+&\doteq
+\frac{\prod_{k=t}^{T-1}\pi(A_k\mid S_k)p(S_{k+1}\mid S_k,A_k)}
+{\prod_{k=t}^{T-1}b(A_k\mid S_k)p(S_{k+1}\mid S_k,A_k)}\\
+&=\prod_{k=t}^{T-1}\frac{\pi(A_k\mid S_k)}{b(A_k\mid S_k)}.
+\end{aligned}
+\]
+<span class="eqtag">(5.3)</span></div>
+<p>这是整章最幸运的一步代数：轨迹概率本依赖未知的 MDP 动力学，但比值只依赖两个策略与实际走过的序列，可以直接算。若轨迹中出现 \(\pi\) 概率为 0 的动作，\(\rho=0\)，这条轨迹对估计毫无贡献——它在目标策略下根本不会发生。</p>
+<h3 id="s-5-5-2"><span class="num">5.5.2</span> 校正后的期望 (5.4) 与两种估计 (5.5)(5.6)</h3>
+<p>按 \(b\) 得到的回报期望是错的：\(\mathbb E[G_t\mid S_t=s]=v_b(s)\ne v_\pi(s)\)。乘上 \(\rho\) 后期望被校正回来：</p>
+<div class="math">
+\[
+\mathbb E\bigl[\rho_{t:T-1}G_t\mid S_t=s\bigr]=v_\pi(s).
+\]
+<span class="eqtag">(5.4)</span></div>
+<p><strong>推导。</strong>对所有可能轨迹 \(\tau\) 求和。记 \(\tau\) 在 \(b\)、\(\pi\) 下的概率为 \(P_b(\tau)\)、\(P_\pi(\tau)\)，回报为 \(G(\tau)\)。由 (5.3)，\(\rho(\tau)=P_\pi(\tau)/P_b(\tau)\)（覆盖假设保证分母在 \(P_\pi(\tau)&gt;0\) 时非零）。于是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E_b[\rho G\mid S_t=s]
+&=\sum_\tau P_b(\tau)\,\frac{P_\pi(\tau)}{P_b(\tau)}\,G(\tau)\\
+&=\sum_\tau P_\pi(\tau)G(\tau)
+=\mathbb E_\pi[G\mid S_t=s]=v_\pi(s).
+\end{aligned}
+\]
+</div>
+<p>同理取 \(G\equiv1\) 得 \(\mathbb E_b[\rho]=1\)：平均而言校正因子既不放大也不缩小，它只是把概率质量从 \(b\) 偏爱的轨迹搬到 \(\pi\) 偏爱的轨迹上。</p>
+<p>把一批 episode 中访问 \(s\) 的时刻收集起来：时间步编号跨 episode 连续递增，\(\mathcal T(s)\) 是所有访问 \(s\) 的时刻集合（每次访问版；首次访问版只收每 episode 的首次访问），\(T(t)\) 是 \(t\) 之后第一次终止的时刻，\(G_t\) 是 \(t\) 到 \(T(t)\) 的回报。最直白的估计是把校正后的回报简单平均，叫<strong>普通重要性采样</strong>：</p>
+<div class="math">
+\[
+V(s)\doteq
+\frac{\sum_{t\in\mathcal T(s)}\rho_{t:T(t)-1}G_t}{|\mathcal T(s)|}.
+\]
+<span class="eqtag">(5.5)</span></div>
+<p>另一种是<strong>加权重要性采样</strong>：分母不用样本个数、而用权重之和，即做加权平均（分母为 0 时定义为 0），</p>
+<div class="math">
+\[
+V(s)\doteq
+\frac{\sum_{t\in\mathcal T(s)}\rho_{t:T(t)-1}G_t}
+{\sum_{t\in\mathcal T(s)}\rho_{t:T(t)-1}}.
+\]
+<span class="eqtag">(5.6)</span></div>
+<p><strong>普通 vs 加权：偏差与方差的交换。</strong>只看一个样本时差别最清楚：加权估计中 \(\rho\) 在分子分母约掉，估计就等于观测到的回报本身，与 \(\rho\) 多大无关——合理，但其期望是 \(v_b(s)\) 而非 \(v_\pi(s)\)，即<strong>有偏</strong>（偏差随样本增多渐近消失）。普通估计由 (5.4) 恒<strong>无偏</strong>（首次访问版），但可以极端：若 \(\rho=10\)（这条轨迹在 \(\pi\) 下比在 \(b\) 下常见 10 倍），单个样本的估计就是回报的 10 倍，远离任何实际观测到的回报。形式上：普通估计的方差一般无界，因为 \(\rho\) 本身的方差可以无界（见下面 Example 5.5）；加权估计中每个回报的权重至多为 1，回报有界时其方差随样本增多趋于 0，哪怕 \(\rho\) 的方差是无穷。实践中加权估计方差通常小得多、被强烈推荐；普通估计保留的理由是它更容易推广到第二部分的函数逼近方法。另注意每次访问版的两种估计都有偏（同一 episode 内多次访问不独立），但偏差同样渐近消失，且实现更简单、更易推广，实践中常用。</p>
+<p><strong>数值例一：一步重要性采样的期望对账（脚本验算）。</strong>单步问题：\(b=(1/2,1/2)\)，\(\pi=(9/10,1/10)\)，两动作的确定回报为 \(G=10\) 与 \(G=0\)。则 \(\rho=(9/5,1/5)=(1.8,0.2)\)，真值 \(v_\pi=0.9\times10=9\)，而 \(v_b=5\)。在 \(b\) 下取期望：\(\mathbb E_b[\rho]=\tfrac12\times1.8+\tfrac12\times0.2=1\)，\(\mathbb E_b[\rho G]=\tfrac12\times1.8\times10+\tfrac12\times0.2\times0=9=v_\pi\)，与 (5.4) 对账一致；但方差 \(\operatorname{Var}_b[\rho G]=81\)，标准差 9 与均值同量级——无偏不等于好用。若只抽到一个样本且是动作一，普通估计给出 \(1.8\times10=18\)（比任何可能回报都大），加权估计给出 \(10\) 本身。</p>
+<p><strong>数值例二：三条回报的手算（脚本验算）。</strong>设 \((W,G)\) 依次为 \((2,1)\)、\((1/2,-1)\)、\((0,1)\)（第三条与目标策略不一致，权重为 0）。分子 \(\sum WG=2\times1+\tfrac12\times(-1)+0=3/2\)，权重和 \(\sum W=5/2\)。普通估计 (5.5) 为 \((3/2)/3=1/2=0.5\)；加权估计 (5.6) 为 \((3/2)/(5/2)=3/5=0.6\)。加权估计是回报的凸组合，必然落在回报范围 \([-1,1]\) 内；普通估计没有这个保证。</p>
+<p><strong>例子怎么读（Example 5.4）。</strong>估单个二十一点状态（庄家明牌 2、玩家 13 点、有可用 A）在「20、21 点停牌」目标策略下的价值，数据由随机要牌/停牌的行为策略产生。真值约 \(-0.27726\)（用目标策略跑一亿局平均得到）。两种估计在 1000 个离策略 episode 后都已接近真值；100 次独立运行的均方误差曲线显示，加权估计在早期误差小得多，与上面的方差分析一致。这也是 MC「只估一个状态」的优势与离策略的结合：数据可以来自完全不同的打法。</p>
+<h3 id="s-5-5-3"><span class="num">5.5.3</span> 无限方差（Example 5.5）：无偏可以毫无用处</h3>
+<p>一个非终止状态 \(s\)、两个动作：right 确定性终止（奖励 0）；left 以概率 0.9 回到 \(s\)、以概率 0.1 终止并得奖励 \(+1\)。目标策略恒选 left，\(\gamma=1\)，则每条目标轨迹回报恒为 1，\(v_\pi(s)=1\)。行为策略以各 \(1/2\) 随机选 left/right，用普通重要性采样估这个 1。结果是跑上亿个 episode 估计仍不收敛到 1：绝大多数 episode 以 right 结束、\(\rho=0\)、贡献为 0；偶尔一条长 episode 全是 left，\(\rho=2^{\text{步数}}\) 巨大，把平均一下子冲过头。</p>
+<p><strong>推导：方差为何无穷。</strong>先回忆 \(\operatorname{Var}[X]=\mathbb E[(X-\bar x)^2]=\mathbb E[X^2]-\bar x^2\)；均值有限时，方差无穷当且仅当 \(\mathbb E[X^2]\) 无穷。这里 \(X=\rho_{0:T-1}G_0\)。以 right 结尾的 episode 有 \(\rho=0\)，不贡献；只需考虑「\(k\) 次 left 回到 \(s\)、再一次 left 终止」的 episode（\(k=0,1,2,\dots\)）：它在 \(b\) 下的概率是 \((1/2)^{k+1}\times0.9^k\times0.1\)，\(\rho=2^{k+1}\)，\(G_0=1\)。一阶矩与二阶矩的逐项贡献分别是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E[\rho G_0]
+&=\sum_{k=0}^{\infty}0.1\times0.9^k=1,\\
+\mathbb E\bigl[(\rho G_0)^2\bigr]
+&=\sum_{k=0}^{\infty}0.2\times1.8^k=\infty.
+\end{aligned}
+\]
+</div>
+<p>第一行正是 (5.4)：期望不多不少是 1。第二行中通项 \(0.2\times1.8^k\) 不但不衰减反而指数增长，级数发散。脚本算部分和：\(k\) 累到 10 时一阶矩部分和为 0.686189（向 1 靠拢），二阶矩部分和已达 160.4210；累到 20 时一阶矩为 0.890581，二阶矩已达 57366.8130。机制一目了然：长 episode 在 \(b\) 下极罕见（概率含 \(0.45^k\)），但 \(\rho^2\) 含 \(4^{k+1}\)，放大跑赢了稀有。</p>
+<p>对照之下，加权估计在这个例子里精确得平凡：以 right 结尾的回报权重为 0、不进分子分母；其余回报全是 1，加权平均恒为 1。习题 5.8 追问每次访问版方差是否仍无穷，留作练习时注意每次访问改变了样本的构成。</p>
+<div class="warn"><span class="tag">坑</span><p>覆盖假设是硬条件：若某动作 \(\pi(a\mid s)&gt;0\) 而 \(b(a\mid s)=0\)，(5.3) 出现除以 0，(5.4) 的推导在那条轨迹上断裂，估计系统性漏掉 \(\pi\) 的一部分轨迹质量，偏差不会随样本消失。另一个常见误读是把 \(\rho\) 当成「这条轨迹有多可信」：\(\rho\) 大只表示它在 \(\pi\) 下相对更常见，普通估计正是因此被单条轨迹主导。看到离策略估计剧烈跳动，先查 \(\rho\) 的分布、尤其是最大权重占比，而不是先怀疑价值本身。</p></div>
+<hr>
+<h2 id="s-5-6"><span class="num">5.6</span> 增量式实现：加权平均的递推更新</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-6">原文 §5.6</a></p>
+<p>维护 Returns 列表、每次重算平均既占内存又费时。第 2 章 §2.4 已有样本平均的增量式更新（旧章 (2.3)）；同策略 MC 只是把奖励换成回报，照搬即可。普通重要性采样是校正后回报 \(\rho G\) 的简单平均，同样照搬。剩下的是加权重要性采样的加权平均，需要稍作推广。</p>
+<p>设同一状态出发的回报序列 \(G_1,G_2,\dots\)，各自带随机权重 \(W_i\)（例如 \(W_i=\rho_{t_i:T(t_i)-1}\)）。前 \(n-1\) 个回报的加权平均写成</p>
+<div class="math">
+\[
+V_n\doteq\frac{\sum_{k=1}^{n-1}W_kG_k}{\sum_{k=1}^{n-1}W_k},
+\qquad n\ge2.
+\]
+<span class="eqtag">(5.7)</span></div>
+<p>下标的错位是刻意的：\(V_n\) 是「已见过 \(n-1\) 个回报、正等第 \(n\) 个」时的估计，\(V_1\) 无定义、任意取值即可。再维护累积权重 \(C_n=\sum_{k=1}^{n}W_k\)（前 \(n\) 个权重之和，\(C_0=0\)，递推 \(C_{n+1}=C_n+W_{n+1}\)）。新回报 \(G_n\) 到达后，更新规则是</p>
+<div class="math">
+\[
+V_{n+1}=V_n+\frac{W_n}{C_n}\bigl[G_n-V_n\bigr],
+\qquad n\ge1.
+\]
+<span class="eqtag">(5.8)</span></div>
+<p><strong>推导 (5.8)（习题 5.10）。</strong>\(V_{n+1}\) 按 (5.7) 是前 \(n\) 个回报的加权平均，分母为 \(C_n\)。分子拆成「前 \(n-1\) 个」与「第 \(n\) 个」：前一部分按定义等于 \((C_n-W_n)V_n\)（因为 \(C_{n-1}=C_n-W_n\) 是 \(V_n\) 的分母）。于是</p>
+<div class="math">
+\[
+\begin{aligned}
+V_{n+1}
+&=\frac{(C_n-W_n)V_n+W_nG_n}{C_n}\\
+&=V_n-\frac{W_n}{C_n}V_n+\frac{W_n}{C_n}G_n
+=V_n+\frac{W_n}{C_n}\bigl[G_n-V_n\bigr].
+\end{aligned}
+\]
+</div>
+<p>形式与样本平均的增量更新完全一致：新估计 = 旧估计 + 步长 ×（新样本 − 旧估计），只是步长从 \(1/n\) 换成「新权重占累积权重的份额」\(W_n/C_n\)。两个校验：\(n=1\) 时 \(C_1=W_1\)，步长为 1，\(V_2=G_1\)，与单样本加权估计约掉权重一致（\(W_1=0\) 时步长无定义，算法中这类样本直接跳过）；同策略时所有 \(W_i=1\)、\(C_n=n\)，(5.8) 退化为步长 \(1/n\) 的普通样本平均更新。</p>
+<p><strong>数值例（脚本验算）。</strong>权重与回报依次 \((W,G)=(2,1)\)、\((1/2,-1)\)、\((3,4)\)、\((1,0)\)，按 (5.8) 逐步更新并与 (5.7) 的批量加权平均对账：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>\(n\)</th><th>\(W_n\)</th><th>\(G_n\)</th><th>\(C_n\)</th><th>增量 \(V_{n+1}\)</th><th>批量 (5.7)</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>2</td><td>1</td><td>2</td><td>1</td><td>1</td></tr>
+<tr><td>2</td><td>1/2</td><td>−1</td><td>5/2</td><td>3/5 = 0.6</td><td>3/5</td></tr>
+<tr><td>3</td><td>3</td><td>4</td><td>11/2</td><td>27/11 ≈ 2.454545</td><td>27/11</td></tr>
+<tr><td>4</td><td>1</td><td>0</td><td>13/2</td><td>27/13 ≈ 2.076923</td><td>27/13</td></tr>
+</tbody>
+</table></div>
+<p>每一步增量结果与批量公式逐位相等。注意第 3 步步长 \(3/(11/2)=6/11\approx0.545\)：新样本权重占了累积权重的一半多，估计被大幅拉向 \(G_3=4\)——权重大的样本在加权平均里就是有这么大的发言权。</p>
+<p><strong>算法框怎么读（离策略 MC 预测，加权版，估 \(Q\approx q_\pi\)）。</strong>每个 episode 按覆盖 \(\pi\) 的 \(b\) 生成，倒扫时同时维护 \(G\) 与 \(W\)：\(G\leftarrow\gamma G+R_{t+1}\) 累积回报；\(W\) 初始为 1，每处理完一步就乘上 \(\pi(A_t\mid S_t)/b(A_t\mid S_t)\)。于是处理 \((S_t,A_t)\) 时，手中的 \(W\) 恰是 \(\rho_{t+1:T-1}\)——<strong>不含当前动作的比值</strong>。这正是动作价值需要的校正：估 \(q_\pi(s,a)\) 时第一步动作已被条件固定为 \(a\)，只需校正其后的轨迹（习题 5.6、5.15 的答案即把 (5.6) 中的 \(\mathcal T(s)\) 换成访问 \((s,a)\) 的时刻集 \(\mathcal T(s,a)\)、把 \(\rho_{t:T(t)-1}\) 换成 \(\rho_{t+1:T(t)-1}\)，校正更少）。更新为 \(C(S_t,A_t)\leftarrow C(S_t,A_t)+W\) 后做 \(Q\leftarrow Q+\frac{W}{C}[G-Q]\)，即 (5.8) 套在每个状态—动作对上。循环条件带 \(W\ne0\)：一旦某步动作在 \(\pi\) 下概率为 0，更早时刻的权重全为 0，提前结束倒扫。取 \(b=\pi\) 时 \(W\) 恒为 1，同一算法即同策略版。</p>
+<hr>
+<h2 id="s-5-7"><span class="num">5.7</span> 离策略蒙特卡洛控制</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-7">原文 §5.7</a></p>
+<p>本节没有新的编号公式，它把 §5.5 的加权重要性采样与 GPI 拼成控制算法：目标策略 \(\pi\) 是对当前 \(Q\) 贪心的确定性策略（并列时始终如一地选），行为策略 \(b\) 是任意软策略（每个状态每个动作概率都大于 0，保证覆盖与持续探索）。两者彻底分离：\(b\) 负责探索，\(\pi\) 可以直奔确定性最优，不必像 §5.4 那样把探索写进目标。</p>
+<p><strong>算法框怎么读。</strong>与 §5.6 的预测框只差三处：更新 \(Q(S_t,A_t)\) 后立刻令 \(\pi(S_t)\leftarrow\arg\max_a Q(S_t,a)\)（改进一步）；若实际动作 \(A_t\ne\pi(S_t)\)，立即退出内层循环、转到下一个 episode；\(W\) 的更新是 \(W\leftarrow W/b(A_t\mid S_t)\)，而不是乘 \(\pi(A_t\mid S_t)/b(A_t\mid S_t)\)。最后一处正是习题 5.11 的问题：能走到 \(W\) 更新这一步，说明 \(A_t=\pi(S_t)\)，而 \(\pi\) 是确定性的，\(\pi(A_t\mid S_t)=1\)，所以 \(\pi/b=1/b\)，两种写法等价。等价地，倒扫中处理 \(t\) 时刻时 \(W=\prod_{k=t+1}^{T-1}1/b(A_k\mid S_k)\)，且只在 \(t\) 之后所有动作都是贪心动作时才非零。</p>
+<p>收敛条件：只要每个状态—动作对都得到无限多回报（\(b\) 取 \(\varepsilon\)-软即可保证），\(\pi\) 在所有被访问状态上收敛到最优，哪怕 \(b\) 在 episode 之间甚至之内变化。</p>
+<div class="warn"><span class="tag">坑</span><p>这个算法<strong>只从 episode 的尾巴学习</strong>：倒扫一旦遇到非贪心动作就停，长 episode 的前段状态几乎学不到东西。若非贪心动作常见、episode 又长，学习会非常慢，尤其是靠前的状态。书中给出的出路是引入下一章的时序差分学习；\(\gamma&lt;1\) 时下一节的想法也能显著缓解。习题 5.12 的赛车（racetrack）是本节的编程练习：9 个速度增量动作、每步奖励 \(-1\)、撞墙回起点、0.1 概率速度增量失效，用 MC 控制求最优策略——状态空间大、episode 长，正是「只学尾巴」问题会咬人的场景。</p></div>
+<hr>
+<h2 id="s-5-8"><span class="num">5.8</span> *折扣感知重要性采样：别校正已经无关的未来</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-8">原文 §5.8</a></p>
+<p>带 * 的两节是研究前沿的简述，目标都是降方差。§5.5 的做法把回报 \(G_t\) 当作不可分割的整体，用整条轨迹的 \(\rho_{t:T-1}\) 去乘。但回报有内部结构：它是折扣奖励之和。极端例子：episode 长 100 步而 \(\gamma=0\)，则 \(G_0=R_1\) 只由第一步决定，普通重要性采样却要乘上 100 个因子的连乘 \(\prod_{k=0}^{99}\pi(A_k\mid S_k)/b(A_k\mid S_k)\)。后面 99 个因子与 \(G_0\) 无关、期望为 1，不改变估计的期望，却给方差添了巨大的、无谓的部分，甚至能把方差推到无穷。</p>
+<p><strong>基础知识。</strong>把折扣理解为「部分终止」：回报以程度 \(1-\gamma\) 在一步后终止（只剩 \(R_{t+1}\)），以程度 \((1-\gamma)\gamma\) 在两步后终止（剩 \(R_{t+1}+R_{t+2}\)），以此类推。为此定义<strong>平坦部分回报</strong>（flat partial return），即不带折扣、截断在时域 \(h\) 的奖励和：</p>
+<div class="math">
+\[
+\bar G_{t:h}\doteq R_{t+1}+R_{t+2}+\cdots+R_h,
+\qquad 0\le t&lt;h\le T,
+\]
+</div>
+<p>「平坦」指无折扣，「部分」指不到终止。常规回报可以分解为平坦部分回报的加权和：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t&=R_{t+1}+\gamma R_{t+2}+\gamma^2R_{t+3}
++\cdots+\gamma^{T-t-1}R_T\\
+&=(1-\gamma)R_{t+1}
++(1-\gamma)\gamma\,(R_{t+1}+R_{t+2})\\
+&\qquad+(1-\gamma)\gamma^2(R_{t+1}+R_{t+2}+R_{t+3})
++\cdots\\
+&\qquad+(1-\gamma)\gamma^{T-t-2}
+(R_{t+1}+\cdots+R_{T-1})\\
+&\qquad+\gamma^{T-t-1}(R_{t+1}+\cdots+R_T)\\
+&=(1-\gamma)\sum_{h=t+1}^{T-1}\gamma^{h-t-1}\bar G_{t:h}
++\gamma^{T-t-1}\bar G_{t:T}.
+\end{aligned}
+\]
+</div>
+<p><strong>推导校验。</strong>只需核对每个奖励 \(R_{t+k}\) 的总系数：它出现在所有 \(h\ge t+k\) 的部分回报里，系数和为 \((1-\gamma)\sum_{j=k-1}^{T-t-2}\gamma^j+\gamma^{T-t-1}\)。几何级数求和得 \((1-\gamma)\cdot\frac{\gamma^{k-1}-\gamma^{T-t-1}}{1-\gamma}+\gamma^{T-t-1}=\gamma^{k-1}\)，正是折扣回报中 \(R_{t+k}\) 应有的系数。脚本数值例：\(\gamma=1/2\)、奖励 \((R_1,R_2,R_3,R_4)=(1,2,4,8)\) 时 \(G_0=1+1+1+1=4\)，平坦部分回报依次为 \(1,3,7,15\)，分解式 \((1-\gamma)\bar G_{0:1}+(1-\gamma)\gamma\bar G_{0:2}+(1-\gamma)\gamma^2\bar G_{0:3}+\gamma^3\bar G_{0:4}=0.5+0.75+0.875+1.875=4\)，且每个 \(R_k\) 的系数逐个核对为 \(\gamma^{k-1}\)。</p>
+<p>分解的用处是：\(\bar G_{t:h}\) 只涉及 \(h\) 之前的奖励，只需用截断到 \(h-1\) 的比值 \(\rho_{t:h-1}\) 校正，\(h\) 之后的因子全部省掉。把 (5.5)(5.6) 中的 \(\rho_{t:T(t)-1}G_t\) 换成按分解逐项校正，得到<strong>折扣感知</strong>的普通估计</p>
+<div class="math">
+\[
+\begin{aligned}
+V(s)\doteq\frac{1}{|\mathcal T(s)|}
+\sum_{t\in\mathcal T(s)}\Bigl[
+&(1-\gamma)\sum_{h=t+1}^{T(t)-1}
+\gamma^{h-t-1}\rho_{t:h-1}\bar G_{t:h}\\
+&+\gamma^{T(t)-t-1}\rho_{t:T(t)-1}\bar G_{t:T(t)}
+\Bigr]
+\end{aligned}
+\]
+<span class="eqtag">(5.9)</span></div>
+<p>与加权估计（分母做同样的逐项替换、去掉 \(\bar G\)）：</p>
+<div class="math">
+\[
+\begin{aligned}
+V(s)\doteq
+\frac{\displaystyle\sum_{t\in\mathcal T(s)}\Bigl[
+(1-\gamma)\sum_{h=t+1}^{T(t)-1}
+\gamma^{h-t-1}\rho_{t:h-1}\bar G_{t:h}
++\gamma^{T(t)-t-1}\rho_{t:T(t)-1}\bar G_{t:T(t)}
+\Bigr]}
+{\displaystyle\sum_{t\in\mathcal T(s)}\Bigl[
+(1-\gamma)\sum_{h=t+1}^{T(t)-1}
+\gamma^{h-t-1}\rho_{t:h-1}
++\gamma^{T(t)-t-1}\rho_{t:T(t)-1}
+\Bigr]}.
+\end{aligned}
+\]
+<span class="eqtag">(5.10)</span></div>
+<p><strong>为什么期望不变。</strong>每一项 \(\rho_{t:h-1}\bar G_{t:h}\) 都是把 (5.4) 的论证截断到时域 \(h\)：在 \(b\) 下取期望等于 \(\bar G_{t:h}\) 在 \(\pi\) 下的期望。再按分解的系数加权求和，由期望的线性性，总期望等于 \(\mathbb E_\pi[G_t]=v_\pi(s)\)。所以 (5.9) 与 (5.5) 一样无偏（首次访问版），(5.10) 与 (5.6) 一样有偏但方差更小。校验 \(\gamma=1\) 的退化：\((1-\gamma)=0\) 使第一组求和整体消失，\(\gamma^{T-t-1}=1\)，\(\bar G_{t:T}=G_t\)，(5.9)(5.10) 精确退回 (5.5)(5.6)——无折扣时这个想法无事可做，降方差幅度随 \(\gamma\) 变小而变大。习题 5.14 要求把 (5.10) 改成动作价值版并用于离策略控制，改法与 §5.6 末尾相同：时刻集换 \(\mathcal T(s,a)\)、比值从 \(t+1\) 起算。</p>
+<hr>
+<h2 id="s-5-9"><span class="num">5.9</span> *逐决策重要性采样：每个奖励只带它之前的比值</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-9">原文 §5.9</a></p>
+<p>上一节利用的是折扣结构，\(\gamma=1\) 时失效。本节利用的是另一层结构——回报是奖励之和——即使无折扣也能降方差。把 (5.5)(5.6) 分子中的每一项展开：</p>
+<div class="math">
+\[
+\begin{aligned}
+\rho_{t:T-1}G_t
+&=\rho_{t:T-1}\Bigl(R_{t+1}+\gamma R_{t+2}
++\cdots+\gamma^{T-t-1}R_T\Bigr)\\
+&=\rho_{t:T-1}R_{t+1}
++\gamma\rho_{t:T-1}R_{t+2}
++\cdots+\gamma^{T-t-1}\rho_{t:T-1}R_T.
+\end{aligned}
+\]
+<span class="eqtag">(5.11)</span></div>
+<p>看第一项。按 (5.3) 把 \(\rho\) 写开：</p>
+<div class="math">
+\[
+\rho_{t:T-1}R_{t+1}
+=\frac{\pi(A_t\mid S_t)}{b(A_t\mid S_t)}
+\frac{\pi(A_{t+1}\mid S_{t+1})}{b(A_{t+1}\mid S_{t+1})}
+\cdots
+\frac{\pi(A_{T-1}\mid S_{T-1})}{b(A_{T-1}\mid S_{T-1})}
+R_{t+1}.
+\]
+<span class="eqtag">(5.12)</span></div>
+<p>直觉上只有第一个因子与 \(R_{t+1}\) 有关，其余因子对应奖励发生<strong>之后</strong>的动作。而且每个这样的因子在 \(b\) 下的（条件）期望为 1：给定 \(S_k\)，\(A_k\) 按 \(b\) 抽取，</p>
+<div class="math">
+\[
+\mathbb E\Bigl[\frac{\pi(A_k\mid S_k)}{b(A_k\mid S_k)}
+\,\Big|\,S_k\Bigr]
+=\sum_a b(a\mid S_k)\frac{\pi(a\mid S_k)}{b(a\mid S_k)}
+=\sum_a\pi(a\mid S_k)=1.
+\]
+<span class="eqtag">(5.13)</span></div>
+<p>由此可以证明后面所有因子在期望中不起作用，即</p>
+<div class="math">
+\[
+\mathbb E\bigl[\rho_{t:T-1}R_{t+1}\bigr]
+=\mathbb E\bigl[\rho_{t:t}R_{t+1}\bigr],
+\]
+<span class="eqtag">(5.14)</span></div>
+<p>其中 \(\rho_{t:t}=\pi(A_t\mid S_t)/b(A_t\mid S_t)\) 只含第一个因子（注意记号 \(\rho_{t:t}\) 表示乘积只到 \(k=t\)）。</p>
+<p><strong>推导 (5.14)（习题 5.13 的步骤）。</strong>先证一个引理：对任意 \(k\)，\(\mathbb E_b\bigl[\prod_{j=k}^{T-1}\pi(A_j\mid S_j)/b(A_j\mid S_j)\,\big|\,S_k\bigr]=1\)。这就是把 (5.4) 的轨迹求和论证用在「从 \(S_k\) 出发的剩余轨迹、\(G\equiv1\)」上：\(\sum_\tau P_b(\tau)\frac{P_\pi(\tau)}{P_b(\tau)}=\sum_\tau P_\pi(\tau)=1\)，其中 (5.13) 是它的一步版本。然后对历史 \(H=(S_t,A_t,R_{t+1},S_{t+1})\) 取条件期望：给定 \(H\) 后，\(\rho_{t:t}R_{t+1}\) 已是常数，剩余因子连乘 \(\prod_{j=t+1}^{T-1}\pi/b\) 由引理（以 \(S_{t+1}\) 为起点）条件期望为 1，所以 \(\mathbb E[\rho_{t:T-1}R_{t+1}\mid H]=\rho_{t:t}R_{t+1}\)。再对 \(H\) 取期望（塔式法则），得 (5.14)。</p>
+<p>对 (5.11) 的第 \(k\) 项重复同一论证：\(\mathbb E[\rho_{t:T-1}R_{t+k}]=\mathbb E[\rho_{t:t+k-1}R_{t+k}]\)，即每个奖励只需带上它发生之前（含产生它的动作）的比值。于是 \(\mathbb E[\rho_{t:T-1}G_t]=\mathbb E[\tilde G_t]\)，其中</p>
+<div class="math">
+\[
+\begin{aligned}
+\tilde G_t\doteq{}&\rho_{t:t}R_{t+1}
++\gamma\rho_{t:t+1}R_{t+2}
++\gamma^2\rho_{t:t+2}R_{t+3}\\
+&+\cdots+\gamma^{T-t-1}\rho_{t:T-1}R_T.
+\end{aligned}
+\]
+</div>
+<p>这叫<strong>逐决策重要性采样</strong>（per-decision）：每个奖励按「到它为止的决策」校正。用 \(\tilde G_t\) 替代 \(\rho G_t\) 得到与 (5.5) 同样无偏（首次访问版）的估计</p>
+<div class="math">
+\[
+V(s)\doteq\frac{\sum_{t\in\mathcal T(s)}\tilde G_t}{|\mathcal T(s)|},
+\]
+<span class="eqtag">(5.15)</span></div>
+<p>且通常方差更低，因为每个奖励不再被它之后无关因子的随机波动放大。至于逐决策版的加权重要性采样，书中明确说尚不清楚：已知提出的估计都不相合（无限数据下不收敛到真值）。</p>
+<p><strong>数值例：两步枚举对账（脚本验算）。</strong>两步、\(\gamma=1\)，每步 \(b(\text{left})=1/2\)、目标 \(\pi\) 恒选 left，奖励只看当步动作：left 得 1、right 得 0。真值 \(v_\pi=1+1=2\)。枚举 \(b\) 下 4 条等概率动作序列：整体校正 \(\rho G\) 的取值依次为 \(0,0,0,8\)（只有两步全 left 时 \(\rho=4\)、\(G=2\)），期望 \(8/4=2\)，方差 \(64/4-2^2=12\)。逐决策 \(\tilde G\) 的取值依次为 \(0,0,2,6\)：序列 (left, right) 时第一项 \(\rho_{0:0}R_1=2\times1=2\) 不再被第二步的 0 因子清零。期望 \((0+0+2+6)/4=2\) 不变，方差 \((0+0+4+36)/4-2^2=6\)，恰好减半。这个小例子把机制显示得很清楚：整体校正把「第一步做对了」的信用押在后续每一步都做对上，逐决策则让每个奖励独立结算。</p>
+<hr>
+<h2 id="s-5-10"><span class="num">5.10</span> 小结、常见坑与编号速查</h2>
+<p><a class="src" href="../rlbook/ch05-monte-carlo-methods.html#s-5-10">原文 §5.10</a></p>
+<p>全章的逻辑链：价值是回报期望 → 平均样本回报估价值（§5.1）→ 无模型必须估动作价值、于是必须探索（§5.2）→ GPI + 贪心改进得 MC ES（§5.3，(5.1)）→ 拆探索性出发有两条路：同策略 \(\varepsilon\)-贪心（§5.4，(5.2)，学的是 \(\varepsilon\)-软最优）与离策略重要性采样（§5.5，(5.3)–(5.6)，目标可为确定性最优）→ 增量式加权更新使之可逐 episode 实现（§5.6，(5.7)(5.8)）→ 离策略控制（§5.7）→ 用回报的内部结构降方差（§5.8 折扣感知 (5.9)(5.10)、§5.9 逐决策 (5.11)–(5.15)）。</p>
+<p>MC 相对 DP 的优势书中总结为四条：可直接从与环境的交互学习、无需动力学模型；可用模拟/采样模型（生成样本易、写出分布难的场合）；可只聚焦一小部分状态；以及对 Markov 性质被破坏不那么敏感——因为它不自举，不用后继状态的估计更新自己。反过来，它的代价是：只适用于回合制任务、必须等 episode 结束、误差按 \(1/\sqrt n\) 缩小、离策略时还要与重要性采样的方差搏斗。下一章的 TD 将把「从经验学习」与「自举」重新组合。</p>
+<div class="warn"><span class="tag">坑</span><p>本章最容易踩的几个坑集中列在这里。其一，把首次访问与每次访问的理论性质混用：无偏性与独立性只对首次访问成立，每次访问版（包括其重要性采样版）都有偏、只是渐近消失。其二，忘了覆盖假设：\(b\) 必须给 \(\pi\) 会选的每个动作正概率，否则 (5.3) 除零、估计系统性偏差。其三，把普通重要性采样的无偏当成可靠：Example 5.5 中它方差无穷、上亿样本不收敛，实践默认用加权版 (5.6)。其四，动作价值的校正比值从 \(t+1\) 而非 \(t\) 起算（第一步动作已被条件固定），§5.6、§5.7 算法框中 \(W\) 先更新后乘比值正是为此。其五，\(\varepsilon\)-贪心同策略学到的是 \(\varepsilon\)-软策略中的最优，不是无约束最优；要学确定性最优策略必须走离策略。其六，离策略控制只学 episode 尾巴中贪心动作的后缀，长 episode 前段状态更新极少。其七，折扣感知 (5.9)(5.10) 在 \(\gamma=1\) 时与 (5.5)(5.6) 完全相同，别指望它在无折扣时降方差；逐决策 (5.15) 则无此限制，但没有相合的加权版本。</p></div>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(5.1)</td><td>贪心策略 \(\pi(s)=\arg\max_a q(s,a)\)</td><td>无模型改进；并列任选</td></tr>
+<tr><td>(5.2)</td><td>\(\varepsilon\)-贪心改进链</td><td>\(\pi\) 为 \(\varepsilon\)-软；等号即该类最优</td></tr>
+<tr><td>(5.3)</td><td>重要性采样比 \(\rho_{t:T-1}\)</td><td>覆盖假设；动力学约掉</td></tr>
+<tr><td>(5.4)</td><td>\(\mathbb E_b[\rho G_t]=v_\pi\)</td><td>校正后期望正确；\(\mathbb E_b[\rho]=1\)</td></tr>
+<tr><td>(5.5)</td><td>普通重要性采样估计</td><td>无偏（首次访问）；方差可无穷</td></tr>
+<tr><td>(5.6)</td><td>加权重要性采样估计</td><td>有偏渐近消失；方差有限，实践首选</td></tr>
+<tr><td>(5.7)</td><td>加权平均 \(V_n\) 的定义</td><td>下标错位：\(V_n\) 含前 \(n-1\) 个回报</td></tr>
+<tr><td>(5.8)</td><td>增量更新 \(V_{n+1}=V_n+\frac{W_n}{C_n}[G_n-V_n]\)</td><td>步长为权重份额；同策略退化为 \(1/n\)</td></tr>
+<tr><td>(5.9)</td><td>折扣感知普通估计</td><td>平坦部分回报逐项截断校正；\(\gamma=1\) 退回 (5.5)</td></tr>
+<tr><td>(5.10)</td><td>折扣感知加权估计</td><td>同上加权版；\(\gamma=1\) 退回 (5.6)</td></tr>
+<tr><td>(5.11)</td><td>\(\rho G_t\) 按奖励展开</td><td>逐决策的出发点</td></tr>
+<tr><td>(5.12)</td><td>首项 \(\rho_{t:T-1}R_{t+1}\) 写开</td><td>只有首因子与 \(R_{t+1}\) 有关</td></tr>
+<tr><td>(5.13)</td><td>单因子条件期望为 1</td><td>给定 \(S_k\)、\(A_k\sim b\)</td></tr>
+<tr><td>(5.14)</td><td>\(\mathbb E[\rho_{t:T-1}R_{t+1}]=\mathbb E[\rho_{t:t}R_{t+1}]\)</td><td>后续因子期望中不起作用</td></tr>
+<tr><td>(5.15)</td><td>逐决策估计 \(V(s)\)</td><td>与 (5.5) 同无偏、方差更低；无相合加权版</td></tr>
+</tbody></table></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch05-monte-carlo-methods.html">强化学习导论 · 第 5 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

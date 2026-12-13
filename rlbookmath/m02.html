@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>多臂老虎机 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m02.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-2"><span class="num">2</span> 多臂老虎机</h1>
+<p>这一章把强化学习剥到只剩骨架：没有状态、没有转移，只有一个反复出现的选择，和一个只评价、不指导的奖励信号。全部问题压缩成一句话——你不知道每个动作的真实价值 \(q_*(a)\)，只能从自己选过的动作那里拿到样本，那么该怎么在「用已知的最好动作赚钱（利用）」和「试还没摸清的动作（探索）」之间分配每一步？本章 13 个编号公式给出五种回答：样本平均 + \(\varepsilon\)-贪心（§2.2–2.4）、常步长跟踪非平稳（§2.5）、乐观初值（§2.6）、UCB（§2.7）、梯度老虎机（§2.8）。其中 (2.3)(2.4) 的增量更新形式、(2.10) 的不确定性加成、(2.12)(2.13) 的随机梯度上升，是后面全书反复出现的三件工具。</p>
+<hr>
+<h2 id="s-2-1"><span class="num">2.1</span> \(k\) 臂老虎机问题：评价性反馈</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-1">原文 §2.1</a></p>
+<p><strong>基础知识。</strong>期望与条件期望；平稳（stationary）指奖励分布不随时间变。本节没有编号公式，但有一个无编号的定义式，是全章的靶心。</p>
+<p>设定：每一步从 \(k\) 个动作里选一个，拿到一个数值奖励，奖励从只依赖于所选动作的平稳分布中抽取；目标是最大化一段时间（例如 1000 步）内的期望总奖励。记第 \(t\) 步选的动作为 \(A_t\)、奖励为 \(R_t\)（注意本章奖励下标与动作相同，第 3 章起改为 \(R_{t+1}\)）。动作 \(a\) 的<strong>价值</strong>定义为选它时的期望奖励：</p>
+<div class="math">
+\[
+q_*(a)\doteq\mathbb E[R_t\mid A_t=a].
+\]
+</div>
+<p>等号上的点表示定义。\(q_*(a)\) 是环境的参数，不是学习者能直接看到的量；学习者维护的是估计 \(Q_t(a)\)，希望它接近 \(q_*(a)\)。若 \(q_*\) 已知，问题平凡：永远选 \(\arg\max_a q_*(a)\)。一切困难来自 \(q_*\) 未知、且样本只能通过实际选择动作获得——你没选的动作，不给你任何数据。这正是<strong>评价性反馈</strong>（evaluative feedback）与监督学习中<strong>指导性反馈</strong>（instructive feedback）的区别：前者只告诉你所选动作有多好，不告诉你哪个动作最好；后者直接给出正确答案，与你选了什么无关。</p>
+<p><strong>利用与探索。</strong>在任一步，\(Q_t\) 最大的动作叫贪心动作，选它叫利用（exploitation）：它使这一步的期望奖励最大。选非贪心动作叫探索（exploration）：这一步期望上吃亏，但能改进对该动作价值的估计。两者在同一步不可兼得，这就是探索—利用的冲突。书里的例子值得记住：贪心动作的价值已知得很确切，另几个动作估计略低但不确定性很大，那么其中至少一个实际上更好的概率不小；剩余步数越多，探索越划算，因为发现更好动作后可以利用很多次。反过来，只剩一步时探索毫无价值。所以最优平衡依赖估计值、不确定性和剩余步数三者的细节——本章不追求这种最优，只要求「有平衡」，因为精确方法依赖的平稳性与先验假设在完整强化学习里通常不成立。</p>
+<div class="warn"><span class="tag">坑</span><p>\(q_*(a)\) 与 \(Q_t(a)\) 只差大小写和下标，却是两个世界的东西：前者是固定的环境参数，后者是随样本变化的随机估计。把 \(Q_t(a)\) 当真值读、或以为选了贪心动作就等于选了最优动作，是本章最常见的误读。另外本章是<strong>非关联</strong>（nonassociative）设定：只有一个情境；§2.9 才引入情境。</p></div>
+<hr>
+<h2 id="s-2-2"><span class="num">2.2</span> 动作价值方法：样本平均与 \(\varepsilon\)-贪心</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-2">原文 §2.2</a></p>
+<p><strong>基础知识。</strong>指示函数 \(\mathbf 1\{\text{条件}\}\) 在条件成立时为 1、否则为 0；大数定律。</p>
+<p>最自然的估计是把选过 \(a\) 时拿到的奖励平均起来：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_t(a)
+&\doteq
+\frac{\text{\(t\) 之前选 \(a\) 时的奖励之和}}
+{\text{\(t\) 之前选 \(a\) 的次数}}\\
+&=
+\frac{\displaystyle\sum_{i=1}^{t-1}R_i\,\mathbf 1\{A_i=a\}}
+{\displaystyle\sum_{i=1}^{t-1}\mathbf 1\{A_i=a\}}.
+\end{aligned}
+\]
+<span class="eqtag">(2.1)</span></div>
+<p><strong>读法。</strong>分子用指示函数把不属于 \(a\) 的奖励清零，分母数次数。分母为 0（从未选过 \(a\)）时约定 \(Q_t(a)\) 取某个默认值，例如 0。分母趋于无穷时，由大数定律 \(Q_t(a)\to q_*(a)\)——前提是 \(a\) 被选了无穷多次且分布平稳。这叫<strong>样本平均法</strong>。</p>
+<p>有了估计，最简单的选择规则是永远选估计最大的动作：</p>
+<div class="math">
+\[
+A_t\doteq\arg\max_a Q_t(a),
+\]
+<span class="eqtag">(2.2)</span></div>
+<p>并列时任意（可随机）打破。贪心法只利用、从不探索：某个动作早期样本不走运、估计被压低，就可能永远不再被选，估计也就永远修不回来。<strong>\(\varepsilon\)-贪心</strong>修补这一点：以概率 \(1-\varepsilon\) 贪心，以概率 \(\varepsilon\) 从全部 \(k\) 个动作中均匀随机选（与估计无关）。</p>
+<p><strong>推导：贪心动作实际被选中的概率。</strong>设贪心动作唯一。选中它有两条互斥路径：走贪心分支（概率 \(1-\varepsilon\)），或走随机分支且恰好抽中它（概率 \(\varepsilon/k\)）。相加得</p>
+<div class="math">
+\[
+\Pr\{\text{选贪心动作}\}=1-\varepsilon+\frac{\varepsilon}{k}.
+\]
+</div>
+<p>习题 2.1 是 \(k=2,\ \varepsilon=0.5\) 的特例：\(0.5+0.5/2=0.75\)（脚本验算一致）。注意随机分支也可能抽中贪心动作，所以这个概率严格大于 \(1-\varepsilon\)。</p>
+<p><strong>渐近保证与它的局限。</strong>\(\varepsilon&gt;0\) 固定时，每个动作在每步被选的概率至少是 \(\varepsilon/k&gt;0\)，所以步数趋于无穷时每个动作都被选无穷多次，\(Q_t(a)\to q_*(a)\) 全部成立，选到最优动作的概率趋于大于 \(1-\varepsilon\)。但这是渐近陈述，对有限步数（比如 1000 步）几乎不提供保证——\(\varepsilon\) 太大则永远有 \(\varepsilon\) 比例的步数在乱选，太小则发现最优动作太慢。§2.3 的实验就是来量这个有限步数表现的。</p>
+<hr>
+<h2 id="s-2-3"><span class="num">2.3</span> 10 臂测试平台：实验怎么读</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-3">原文 §2.3</a></p>
+<p>本节没有编号公式，它定义全章共用的实验装置，读图前先把生成过程写清楚。共 2000 个独立的 \(k=10\) 老虎机问题：每个问题的真实价值 \(q_*(a)\)（\(a=1,\dots,10\)）独立抽自均值 0、方差 1 的正态分布；选中 \(A_t\) 后，奖励 \(R_t\) 抽自均值 \(q_*(A_t)\)、方差 1 的正态分布。每个问题上跑 1000 步叫一次运行（run），曲线是 2000 次运行的平均。两个指标：每步平均奖励、选中最优动作的比例。</p>
+<p><strong>一个有用的量级。</strong>10 个标准正态的最大值期望约为 \(1.54\)，这就是图 2.2 里「最好可能约 1.54」的来源：即使每步都选最优动作，平均奖励也只有约 1.54（奖励本身还有方差 1 的噪声，但期望由 \(q_*\) 决定）。贪心法平台期约 1.0、最优动作比例约三分之一：它在约三分之二的问题里早期样本误判了最优动作并再也不回头。\(\varepsilon=0.1\) 学得快但最优比例封顶约 \(91\%\)——与上一节公式一致：\(1-0.1+0.1/10=0.91\)。\(\varepsilon=0.01\) 学得慢、但封顶 \(99.1\%\)，长期反超。也可以让 \(\varepsilon\) 随时间减小，兼得两者。</p>
+<p><strong>结论对假设的依赖。</strong>书里明确讨论了三点，值得当作读实验的模板：奖励方差更大（如 10）时探索更值钱，\(\varepsilon\)-贪心相对贪心的优势更大；方差为零（确定性）时每个动作试一次就知道真值，贪心可能最好；但若任务非平稳，即使确定性也需要持续探索。最后一点是全书的常态：即使环境平稳确定，学习者面对的决策问题也会随策略变化而变化，所以探索—利用平衡在完整强化学习里躲不掉。</p>
+<p><strong>数值例（习题 2.2 的账）。</strong>\(k=4\)，\(\varepsilon\)-贪心、样本平均、初值 \(Q_1(a)=0\)。序列 \(A_1=1,R_1=1\)；\(A_2=2,R_2=1\)；\(A_3=2,R_3=2\)；\(A_4=2,R_4=2\)；\(A_5=3,R_5=0\)。逐步算估计（脚本验算）：第 1 步前 \(Q=(0,0,0,0)\) 全并列，选 1 可能是贪心打破并列，也可能是探索；之后 \(Q=(1,0,0,0)\)，第 2 步选 2 不是贪心动作，<strong>必是探索</strong>；之后 \(Q=(1,1,0,0)\)，第 3 步选 2 是并列贪心之一，可能贪心也可能探索；之后 \(Q=(1,1.5,0,0)\)，第 4 步选 2 是唯一贪心，可能贪心也可能探索恰好抽中；之后 \(Q=(1,1.6667,0,0)\)，第 5 步选 3 不是贪心，<strong>必是探索</strong>。所以必探索的是第 2、5 步，其余三步都可能。</p>
+<hr>
+<h2 id="s-2-4"><span class="num">2.4</span> 增量式实现：全书最重要的更新形式</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-4">原文 §2.4</a></p>
+<p><strong>基础知识。</strong>只盯住单个动作，重新记号：\(R_i\) 是该动作第 \(i\) 次被选时拿到的奖励，\(Q_n\) 是它被选了 \(n-1\) 次之后的估计，即</p>
+<div class="math">
+\[
+Q_n\doteq\frac{R_1+R_2+\cdots+R_{n-1}}{n-1}.
+\]
+</div>
+<p>注意下标的错位：\(Q_n\) 里含 \(n-1\) 个奖励。直接存全部奖励再求平均，内存和计算都随步数增长；下面推导常数内存的增量式。</p>
+<p><strong>推导 (2.3)。</strong>拿到第 \(n\) 个奖励 \(R_n\) 后，新平均是</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_{n+1}
+&=\frac1n\sum_{i=1}^{n}R_i\\
+&=\frac1n\left(R_n+\sum_{i=1}^{n-1}R_i\right)\\
+&=\frac1n\bigl(R_n+(n-1)Q_n\bigr)\\
+&=\frac1n\bigl(R_n+nQ_n-Q_n\bigr)\\
+&=Q_n+\frac1n\bigl[R_n-Q_n\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(2.3)</span></div>
+<p>第三行用了 \(\sum_{i=1}^{n-1}R_i=(n-1)Q_n\)（\(Q_n\) 的定义乘回去）；第四行把 \((n-1)Q_n\) 写成 \(nQ_n-Q_n\)，是为了凑出「旧估计 + 步长 × 误差」。\(n=1\) 时 (2.3) 给 \(Q_2=Q_1+1\cdot[R_1-Q_1]=R_1\)，与任意初值 \(Q_1\) 无关——样本平均在第一个样本后就忘掉初值，这一点在 §2.6 对照常步长时很重要。实现只需存 \(Q_n\) 和计数 \(n\)。</p>
+<p><strong>数值例。</strong>某动作奖励依次 \(1,2,2\)，\(Q_1=0\)：\(Q_2=0+(1-0)/1=1\)；\(Q_3=1+(2-1)/2=1.5\)；\(Q_4=1.5+(2-1.5)/3\approx1.6667\)，与直接平均 \((1+2+2)/3\approx1.6667\) 一致（脚本验算）。</p>
+<p>书里把 (2.3) 抽象成全书通用的更新形式：</p>
+<div class="math">
+\[
+\text{新估计}\leftarrow
+\text{旧估计}+\text{步长}\,
+\bigl[\text{目标}-\text{旧估计}\bigr].
+\]
+<span class="eqtag">(2.4)</span></div>
+<p>\([\text{目标}-\text{旧估计}]\) 是估计误差，更新是朝目标走一步。目标被假定指示了值得移动的方向，但可以带噪声——这里目标就是第 \(n\) 个奖励 \(R_n\)，它是对 \(q_*\) 的无偏但带噪的样本。步长在 (2.3) 中是 \(1/n\)，随该动作被选次数变化；书里一般记步长为 \(\alpha\) 或 \(\alpha_t(a)\)。后面 TD 学习、Q 学习等等，全部是 (2.4) 换上不同的「目标」。</p>
+<div class="key"><span class="tag">结果</span><p>(2.4) 是全书的更新模板：估计 ← 估计 + 步长 × (目标 − 估计)。读后面任何算法，先问三件事：估计的是什么、目标是什么、步长怎么取。本章余下各节，本质上都是在改这三件事中的一件。</p></div>
+<p><strong>伪代码怎么读（§2.4 框）。</strong>初始化 \(Q(a)=0,N(a)=0\)；每步以概率 \(1-\varepsilon\) 选 \(\arg\max_a Q(a)\)（并列随机），以概率 \(\varepsilon\) 随机选；拿到 \(R\) 后先 \(N(A)\leftarrow N(A)+1\)，再 \(Q(A)\leftarrow Q(A)+\frac1{N(A)}[R-Q(A)]\)。注意顺序：计数先加一，步长用的就是更新后的 \(N(A)\)，与 (2.3) 中「处理第 \(n\) 个奖励步长为 \(1/n\)」对应。写反顺序（先更新 \(Q\) 再加计数）会让第一个样本的步长变成 \(1/0\) 或 \(1/2\)，是实现时最容易错的一行。</p>
+<hr>
+<h2 id="s-2-5"><span class="num">2.5</span> 跟踪非平稳问题：常步长与指数加权</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-5">原文 §2.5</a></p>
+<p><strong>基础知识。</strong>几何级数求和；随机逼近（stochastic approximation）的 Robbins–Monro 条件。</p>
+<p>样本平均适合平稳问题：每个历史奖励权重相等。非平稳时真实价值在漂移，旧样本应该贬值。最简单的做法是把 (2.3) 的步长 \(1/n\) 换成常数 \(\alpha\in(0,1]\)：</p>
+<div class="math">
+\[
+Q_{n+1}\doteq Q_n+\alpha\bigl[R_n-Q_n\bigr].
+\]
+<span class="eqtag">(2.5)</span></div>
+<p><strong>推导 (2.6)：展开成加权平均。</strong>把 (2.5) 改写为 \(Q_{n+1}=\alpha R_n+(1-\alpha)Q_n\)，再把 \(Q_n,Q_{n-1},\dots\) 逐层代入：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_{n+1}
+&=Q_n+\alpha\bigl[R_n-Q_n\bigr]\\
+&=\alpha R_n+(1-\alpha)Q_n\\
+&=\alpha R_n+(1-\alpha)\bigl[\alpha R_{n-1}+(1-\alpha)Q_{n-1}\bigr]\\
+&=\alpha R_n+(1-\alpha)\alpha R_{n-1}+(1-\alpha)^2Q_{n-1}\\
+&=\alpha R_n+(1-\alpha)\alpha R_{n-1}
++(1-\alpha)^2\alpha R_{n-2}+\cdots\\
+&\qquad+(1-\alpha)^{n-1}\alpha R_1+(1-\alpha)^nQ_1\\
+&=(1-\alpha)^nQ_1+\sum_{i=1}^{n}\alpha(1-\alpha)^{n-i}R_i.
+\end{aligned}
+\]
+<span class="eqtag">(2.6)</span></div>
+<p><strong>权重校验。</strong>权重总和为 1：初值权重 \((1-\alpha)^n\)，奖励权重是几何级数 \(\sum_{i=1}^{n}\alpha(1-\alpha)^{n-i}=\alpha\sum_{j=0}^{n-1}(1-\alpha)^j=1-(1-\alpha)^n\)，相加恰为 1，所以 (2.6) 是真正的加权平均。\(R_i\) 的权重 \(\alpha(1-\alpha)^{n-i}\) 只依赖它距今多少步 \(n-i\)，按 \((1-\alpha)^{n-i}\) 指数衰减，故称<strong>指数近因加权平均</strong>。\(\alpha=1\) 时除最近奖励外权重全零（约定 \(0^0=1\) 使 \(R_n\) 权重为 1），估计只等于上一个奖励。</p>
+<p><strong>数值例。</strong>\(\alpha=0.1,\ n=3\)：权重依次为初值 \(Q_1\) 的 \(0.729\)、\(R_1\) 的 \(0.081\)、\(R_2\) 的 \(0.09\)、\(R_3\) 的 \(0.1\)，和为 1（脚本验算）。两个读数：初值权重衰减得很慢（3 个样本后还有 \(72.9\%\)），这是 §2.6 偏差问题的根源；有效记忆长度约为 \(1/\alpha=10\) 个样本——权重衰减到 \(1/e\) 大约需要 \(1/\alpha\) 步。</p>
+<p><strong>步长序列的收敛条件。</strong>记 \(\alpha_n(a)\) 为处理动作 \(a\) 第 \(n\) 个奖励的步长。样本平均是 \(\alpha_n=1/n\)。随机逼近理论给出以概率 1 收敛的条件：</p>
+<div class="math">
+\[
+\sum_{n=1}^{\infty}\alpha_n(a)=\infty
+\qquad\text{且}\qquad
+\sum_{n=1}^{\infty}\alpha_n^2(a)&lt;\infty.
+\]
+<span class="eqtag">(2.7)</span></div>
+<p>第一条要求步长总和发散：步子累计要足够大，才能最终克服初值和早期随机波动的影响（若总和有限，估计能移动的总距离有界，初值太偏就永远纠不回来）。第二条要求平方和收敛：步子最终要足够小，噪声的影响才能被平均掉、估计才能安定。样本平均 \(\alpha_n=1/n\) 两条都满足（调和级数发散、平方和收敛到 \(\pi^2/6\approx1.645\)；脚本算得前 1000 项和约 \(7.485\) 仍在增长、平方和前 10000 项约 \(1.645\) 已安定）。常步长 \(\alpha_n=\alpha\) 违反第二条：估计永远不完全收敛，持续响应最近奖励——非平稳时这正是想要的。满足 (2.7) 的序列往往收敛很慢或需要仔细调参，理论上常用、实践中少用。</p>
+<div class="warn"><span class="tag">坑</span><p>常步长「不收敛」不是缺陷陈述，而是设计选择：它用永不消失的方差换取跟踪漂移的能力。反过来，在平稳问题上用常步长，估计的稳态方差约为 \(\frac{\alpha}{2-\alpha}\sigma^2\)（\(\sigma^2\) 为奖励方差），\(\alpha\) 越大噪声越大。选 \(\alpha\) 就是在「跟踪速度」与「稳态噪声」之间下注。</p></div>
+<hr>
+<h2 id="s-2-6"><span class="num">2.6</span> 乐观初值：用偏差换探索</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-6">原文 §2.6</a></p>
+<p>所有方法都多少依赖初值 \(Q_1(a)\)，统计语言叫<strong>偏差</strong>（bias）。样本平均的偏差在每个动作被选过一次后消失（(2.3) 在 \(n=1\) 时步长为 1）；常步长的偏差按 (2.6) 中 \((1-\alpha)^n\) 的权重永久存在、只是衰减。偏差的坏处是初值成了要用户选的参数；好处是可以注入先验，也可以故意用来驱动探索。</p>
+<p><strong>机制。</strong>在 10 臂测试平台上把初值从 0 改为 \(Q_1(a)=+5\)（真实价值在 0 附近，这是极度乐观）。无论先选哪个动作，奖励几乎必然低于 5，估计被拉低，学习者「失望」地转向其他动作；于是所有动作在估计收敛前都被试了若干次，即使全程贪心（\(\varepsilon=0\)）也有相当探索。图 2.3 中乐观贪心（\(\alpha=0.1\)）早期因探索多而较差，后期因探索自动衰减而反超 \(\varepsilon=0.1\) 的现实初值方法。</p>
+<p><strong>数值例。</strong>常步长 \(\alpha=0.1\)、初值 5、某动作连续拿到奖励 1：估计依次为 \(4.6,\ 4.24,\ 3.916,\ 3.6244\)（脚本验算），初值权重依次 \(0.9,0.81,0.729,0.6561\)。也就是说试了 4 次之后估计仍远高于真实水平 1 附近——这正是它会去试别的动作的原因；同时也说明乐观初值的探索强度由 \(\alpha\) 控制：\(\alpha\) 越小，失望得越慢、探索越久。</p>
+<p><strong>局限。</strong>乐观初值的探索驱动力本质上是暂时的：任务若中途变化、重新需要探索，它帮不上忙。书里的批评更一般：任何特殊对待初始时刻的方法都不适合非平稳情形——「时间的开端只发生一次」。样本平均同理受此批评（它把所有历史等权）。</p>
+<h3 id="s-2-6-1"><span class="num">2.6.1</span> 无偏常步长技巧（习题 2.7）</h3>
+<p>习题 2.7 问：能否既保留常步长的非平稳跟踪、又去掉初值偏差？办法是步长取</p>
+<div class="math">
+\[
+\beta_n\doteq\frac{\alpha}{\bar o_n},
+\]
+<span class="eqtag">(2.8)</span></div>
+<p>其中 \(\bar o_n\) 是「1 的迹」，从 0 出发按常步长更新：</p>
+<div class="math">
+\[
+\bar o_n\doteq\bar o_{n-1}+\alpha\bigl(1-\bar o_{n-1}\bigr),
+\qquad n&gt;0,\ \bar o_0=0.
+\]
+<span class="eqtag">(2.9)</span></div>
+<p><strong>推导。</strong>先解 (2.9)：\(\bar o_n-1=(1-\alpha)(\bar o_{n-1}-1)\)，迭代得 \(\bar o_n=1-(1-\alpha)^n\)。注意 \(1-(1-\alpha)^n\) 恰好是 (2.6) 中全部奖励权重的总和。直觉是：常步长估计里初值占了 \((1-\alpha)^n\) 的权重、奖励只占 \(1-(1-\alpha)^n\)；若把步长放大 \(1/\bar o_n\) 倍，相当于每步都把「已积累的奖励权重」重新归一化到 1，初值被挤出。形式上可归纳验证：用步长 \(\beta_n\) 更新的 \(Q_{n+1}\) 等于 (2.6) 去掉初值项再除以 \(1-(1-\alpha)^n\)，即纯奖励的指数近因加权平均，无初值偏差。</p>
+<p><strong>数值例。</strong>\(\alpha=0.1\) 时 \(\bar o_n\) 依次为 \(0.1,0.19,0.271,0.3439,0.40951\)，步长 \(\beta_n=\alpha/\bar o_n\) 依次为 \(1,\ 0.526316,\ 0.369004,\ 0.290782,\ 0.244194\)（脚本验算），从 1 单调降向 \(\alpha=0.1\)。第一步步长为 1，与样本平均一样立刻忘掉初值；之后步长始终大于 \(\alpha\)，补偿尚未积累满的权重。</p>
+<hr>
+<h2 id="s-2-7"><span class="num">2.7</span> UCB：按不确定性探索</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-7">原文 §2.7</a></p>
+<p><strong>基础知识。</strong>标准误按 \(1/\sqrt{N}\) 缩小；置信上界 = 估计 + 若干倍标准误。</p>
+<p>\(\varepsilon\)-贪心探索时无差别乱选，不偏好「估计接近最优」或「特别不确定」的动作。UCB（upper-confidence-bound）改为选「估计 + 不确定性加成」最大的动作：</p>
+<div class="math">
+\[
+A_t\doteq\arg\max_a\left[
+Q_t(a)+c\sqrt{\frac{\ln t}{N_t(a)}}
+\right],
+\]
+<span class="eqtag">(2.10)</span></div>
+<p>其中 \(N_t(a)\) 是 \(t\) 之前 \(a\) 被选的次数（即 (2.1) 的分母），\(\ln\) 是自然对数，\(c&gt;0\) 控制探索程度。\(N_t(a)=0\) 时该动作视为最大化动作（加成无穷大），所以每个动作至少先被试一次。</p>
+<p><strong>机制拆解。</strong>根号项是估计不确定性的度量，整个括号是 \(a\) 真实价值的一个上置信界，\(c\) 定置信水平。选了 \(a\) 后 \(N_t(a)\) 增一，加成减小；选了别的动作后 \(t\) 增一而 \(N_t(a)\) 不变，加成增大——久未被选的动作会慢慢「涨价」直到值得再试。分子用 \(\ln t\) 使增长越来越慢但无界：所有动作终将被再选，但估计低或已选多次的动作被选频率随时间下降。这是确定性规则：给定历史，下一步动作完全确定，不抛硬币。</p>
+<p><strong>数值例。</strong>\(t=100,\ c=2\)（\(\ln100\approx4.6052\)）。动作 A：\(Q=1.0,N=50\)，加成 \(2\sqrt{4.6052/50}\approx0.6070\)，UCB 值约 \(1.6070\)。动作 B：\(Q=0.8,N=5\)，加成约 \(1.9194\)，UCB 值约 \(2.7194\)。动作 C：\(Q=0,N=1\)，加成约 \(4.2919\)，UCB 值约 \(4.2919\)（脚本验算）。贪心会选 A，UCB 选 C：只试过一次的动作不确定性太大，上界最高。注意加成与奖励同量纲，\(c\) 的合适大小依赖奖励尺度——奖励整体放大 10 倍，\(c\) 也应相应放大。</p>
+<p><strong>表现与局限。</strong>图 2.4 中 UCB（\(c=2\)）在 10 臂测试平台上通常优于 \(\varepsilon\)-贪心（\(\varepsilon=0.1\)），除最初 \(k\) 步要在未试动作中（等效随机地）逐个试。习题 2.8 的第 11 步尖峰正源于此：前 10 步每个动作各试一次（其中含最优动作的比例只有十分之一，平均奖励低），第 11 步起 UCB 开始按上界挑动作、往往回到已见的较好动作，奖励跳升；随后又被迫去复查不确定性涨起来的次优动作，奖励回落。\(c\) 越小尖峰越不明显，因为加成小、更早贪心。UCB 的真正弱点是难推广：非平稳需要更复杂的处理，大状态空间加函数逼近时「每个动作的计数 \(N_t(a)\)」无从定义，所以完整强化学习里 UCB 思想通常不实用。</p>
+<div class="warn"><span class="tag">坑</span><p>(2.10) 里 \(t\) 是总步数、\(N_t(a)\) 是该动作的次数，两者别混：加成大既可能因为 \(a\) 试得少，也可能因为总步数已很大。另外 UCB 的「上界」是启发式的量级类比，不是严格的置信区间——\(c\) 没有普适最优值，要按奖励尺度调。</p></div>
+<hr>
+<h2 id="s-2-8"><span class="num">2.8</span> 梯度老虎机：偏好、softmax 与随机梯度上升</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-8">原文 §2.8</a></p>
+<p><strong>基础知识。</strong>softmax（Gibbs/Boltzmann）分布；商法则求导；期望的线性。</p>
+<p>前面所有方法都先估计价值、再由估计决定动作。本节换一条路：为每个动作学一个数值<strong>偏好</strong>（preference）\(H_t(a)\in\mathbb R\)，偏好越大被选越频繁，但偏好本身不解释为奖励。动作概率由 softmax 给出：</p>
+<div class="math">
+\[
+\Pr\{A_t=a\}\doteq
+\frac{e^{H_t(a)}}{\displaystyle\sum_{b=1}^{k}e^{H_t(b)}}
+\doteq\pi_t(a).
+\]
+<span class="eqtag">(2.11)</span></div>
+<p>这里引入记号 \(\pi_t(a)\) 表示 \(t\) 时刻选 \(a\) 的概率。只有偏好的<strong>相对</strong>大小重要：给所有 \(H_t\) 加同一个常数（如 1000），分子分母同乘 \(e^{1000}\)，概率不变。初值全相等（如 \(H_1(a)=0\)）时各动作等概率。</p>
+<p><strong>特例（习题 2.9）：两动作时 softmax = logistic。</strong>分子分母同除 \(e^{H_t(1)}\)：</p>
+<div class="math">
+\[
+\pi_t(1)=\frac{e^{H_t(1)}}{e^{H_t(1)}+e^{H_t(2)}}
+=\frac{1}{1+e^{-(H_t(1)-H_t(2))}},
+\]
+</div>
+<p>即偏好差的 sigmoid 函数。数值校验：\(H=(1,0)\) 时 \(\pi(1)=e/(e+1)\approx0.731059\)，与 \(1/(1+e^{-1})\) 相同（脚本验算）。</p>
+<p>学习规则是随机梯度上升的实例。每步选了 \(A_t\)、拿到 \(R_t\) 后更新偏好：</p>
+<div class="math">
+\[
+\begin{aligned}
+H_{t+1}(A_t)
+&\doteq H_t(A_t)
++\alpha\bigl(R_t-\bar R_t\bigr)
+\bigl(1-\pi_t(A_t)\bigr),\\
+H_{t+1}(a)
+&\doteq H_t(a)
+-\alpha\bigl(R_t-\bar R_t\bigr)\pi_t(a),
+\qquad\forall a\ne A_t,
+\end{aligned}
+\]
+<span class="eqtag">(2.12)</span></div>
+<p>其中 \(\alpha&gt;0\) 是步长，\(\bar R_t\) 是 \(t\) 之前（不含 \(t\)）的奖励平均，约定 \(\bar R_1\doteq0\)（本章实验中基线还包含 \(R_t\) 本身，见原书脚注），可用 §2.4 的增量平均（非平稳时用 §2.5 的常步长）计算。\(\bar R_t\) 是<strong>基线</strong>（baseline）：奖励高于基线则提高 \(A_t\) 的未来概率，低于基线则降低；未选动作反向移动，移动量正比于其当前概率 \(\pi_t(a)\)。</p>
+<p><strong>数值例（softmax 更新手算对账）。</strong>\(k=3\)，\(H=(0,0,0)\) 故 \(\pi=(1/3,1/3,1/3)\)；设选了动作 2，\(R_t=2\)，\(\bar R_t=1\)，\(\alpha=0.1\)，则 \(R_t-\bar R_t=1\)。被选动作：\(H_2\leftarrow0+0.1\times1\times(1-1/3)\approx0.066667\)。未选动作：\(H_1=H_3\leftarrow0-0.1\times1\times(1/3)\approx-0.033333\)。新偏好 \((-0.033333,\,0.066667,\,-0.033333)\) 经 softmax 得 \(\pi\approx(0.322043,\,0.355913,\,0.322043)\)（脚本验算）：动作 2 概率从 \(33.3\%\) 升到 \(35.6\%\)。注意三偏好增量之和为 \(0.066667-0.033333-0.033333=0\)——一般地 \(\sum_a\Delta H(a)=\alpha(R_t-\bar R_t)(1-\sum_a\pi_t(a))=0\)，更新只重新分配偏好，不整体漂移。</p>
+<p><strong>基线为什么重要（图 2.5）。</strong>把测试平台真实价值均值从 0 平移到 \(+4\)，带基线的梯度法毫无影响：基线自动适应新水平，\(R_t-\bar R_t\) 的分布不变。去掉基线（\(\bar R_t\equiv0\)）则性能显著变差：奖励恒为正时每步都把所选动作偏好推高，哪怕它其实低于平均，学习信号被整体偏移淹没。下面推导会看到基线不改变期望更新、只改变方差——选奖励平均作基线简单且有效。</p>
+<h3 id="s-2-8-1"><span class="num">2.8.1</span> (2.12) 是随机梯度上升：完整推导</h3>
+<p>精确梯度上升会按性能指标对偏好的偏导更新。性能取期望奖励 \(\mathbb E[R_t]=\sum_x\pi_t(x)q_*(x)\)，则</p>
+<div class="math">
+\[
+H_{t+1}(a)\doteq H_t(a)
++\alpha\,\frac{\partial\,\mathbb E[R_t]}{\partial H_t(a)},
+\qquad\forall a.
+\]
+<span class="eqtag">(2.13)</span></div>
+<p>但 \(q_*(x)\) 未知，(2.13) 不能直接实现。要证的是：(2.12) 的更新在期望上等于 (2.13)，所以 (2.12) 是它的随机（采样）版。分四步。</p>
+<p><strong>第一步：性能梯度展开，并插入基线。</strong></p>
+<div class="math">
+\[
+\begin{aligned}
+\frac{\partial\,\mathbb E[R_t]}{\partial H_t(a)}
+&=\frac{\partial}{\partial H_t(a)}
+\sum_x\pi_t(x)q_*(x)\\
+&=\sum_x q_*(x)\,
+\frac{\partial\pi_t(x)}{\partial H_t(a)}\\
+&=\sum_x\bigl(q_*(x)-B_t\bigr)
+\frac{\partial\pi_t(x)}{\partial H_t(a)}.
+\end{aligned}
+\]
+</div>
+<p>最后一步中 \(B_t\) 是不依赖 \(x\) 的任意标量（基线）：插入它不改变等式，因为 \(\sum_x\frac{\partial\pi_t(x)}{\partial H_t(a)}=\frac{\partial}{\partial H_t(a)}\sum_x\pi_t(x)=\frac{\partial 1}{\partial H_t(a)}=0\)——概率总和恒为 1，某些动作概率上升必伴随另一些下降。</p>
+<p><strong>第二步：改写成期望，并用样本替换。</strong>每项乘除 \(\pi_t(x)\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\frac{\partial\,\mathbb E[R_t]}{\partial H_t(a)}
+&=\sum_x\pi_t(x)\bigl(q_*(x)-B_t\bigr)
+\frac{1}{\pi_t(x)}
+\frac{\partial\pi_t(x)}{\partial H_t(a)}\\
+&=\mathbb E\left[
+\bigl(q_*(A_t)-B_t\bigr)
+\frac{1}{\pi_t(A_t)}
+\frac{\partial\pi_t(A_t)}{\partial H_t(a)}
+\right]\\
+&=\mathbb E\left[
+\bigl(R_t-\bar R_t\bigr)
+\frac{1}{\pi_t(A_t)}
+\frac{\partial\pi_t(A_t)}{\partial H_t(a)}
+\right].
+\end{aligned}
+\]
+</div>
+<p>第二行是「概率 × 函数求和 = 期望」：\(x\) 是随机变量 \(A_t\) 的取值。第三行取 \(B_t=\bar R_t\)，并用 \(R_t\) 替换 \(q_*(A_t)\)——合法是因为 \(\mathbb E[R_t\mid A_t]=q_*(A_t)\)，替换不改变外层期望（塔式法则）。至此梯度已写成「某个每步可采样的量的期望」。</p>
+<p><strong>第三步：softmax 的导数。</strong>先证恒等式</p>
+<div class="math">
+\[
+\frac{\partial\pi_t(x)}{\partial H_t(a)}
+=\pi_t(x)\bigl(\mathbf 1\{a=x\}-\pi_t(a)\bigr).
+\]
+</div>
+<p>用商法则对 (2.11) 求导。记分母 \(S=\sum_y e^{H_t(y)}\)，注意 \(\frac{\partial e^{H_t(x)}}{\partial H_t(a)}=\mathbf 1\{a=x\}e^{H_t(x)}\)、\(\frac{\partial S}{\partial H_t(a)}=e^{H_t(a)}\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\frac{\partial\pi_t(x)}{\partial H_t(a)}
+&=\frac{\partial}{\partial H_t(a)}
+\frac{e^{H_t(x)}}{S}\\
+&=\frac{\mathbf 1\{a=x\}e^{H_t(x)}\,S
+-e^{H_t(x)}e^{H_t(a)}}{S^2}\\
+&=\mathbf 1\{a=x\}\frac{e^{H_t(x)}}{S}
+-\frac{e^{H_t(x)}}{S}\cdot\frac{e^{H_t(a)}}{S}\\
+&=\mathbf 1\{a=x\}\pi_t(x)-\pi_t(x)\pi_t(a)\\
+&=\pi_t(x)\bigl(\mathbf 1\{a=x\}-\pi_t(a)\bigr).
+\end{aligned}
+\]
+</div>
+<p><strong>第四步：代回，得到 (2.12)。</strong>把导数恒等式代入第二步的期望，\(\pi_t(A_t)\) 约掉：</p>
+<div class="math">
+\[
+\begin{aligned}
+\frac{\partial\,\mathbb E[R_t]}{\partial H_t(a)}
+&=\mathbb E\Bigl[
+\bigl(R_t-\bar R_t\bigr)
+\bigl(\mathbf 1\{a=A_t\}-\pi_t(a)\bigr)
+\Bigr].
+\end{aligned}
+\]
+</div>
+<p>用期望内的样本代替期望本身、乘步长 \(\alpha\) 加到 \(H_t(a)\) 上：</p>
+<div class="math">
+\[
+H_{t+1}(a)=H_t(a)
++\alpha\bigl(R_t-\bar R_t\bigr)
+\bigl(\mathbf 1\{a=A_t\}-\pi_t(a)\bigr),
+\qquad\forall a,
+\]
+</div>
+<p>\(a=A_t\) 时括号为 \(1-\pi_t(A_t)\)、\(a\ne A_t\) 时为 \(-\pi_t(a)\)，正是 (2.12) 的两行。证毕。</p>
+<p><strong>基线的作用再确认。</strong>推导中对基线唯一的要求是不依赖所选动作；取 0、取 1000、取 \(\bar R_t\) 期望更新都相同，差别只在方差与收敛速度。奖励平均未必是最优基线，但简单好用。另外注意 \(\alpha\) 在梯度法里没有 \(1/n\) 的衰减版本登场——偏好更新用常步长，靠基线和概率因子自我调节；\(\pi_t(A_t)\) 接近 1 时因子 \((1-\pi_t(A_t))\) 接近 0，更新自动变小。</p>
+<div class="key"><span class="tag">结果</span><p>梯度老虎机是策略梯度方法的雏形：直接参数化策略 \(\pi_t\)、对期望奖励做梯度上升、用采样代替期望、用基线降方差。第 13 章的 REINFORCE 就是把这套搬到有状态的情形。</p></div>
+<hr>
+<h2 id="s-2-9"><span class="num">2.9</span> 关联搜索（上下文老虎机）</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-9">原文 §2.9</a></p>
+<p>本节没有编号公式，它是从老虎机通向完整强化学习的一级台阶。至今的任务是<strong>非关联</strong>的：只有一个情境，目标是找到（或跟踪）单个最佳动作。一般强化学习有多个情境，要学的是<strong>策略</strong>：情境到最佳动作的映射。</p>
+<p>书里的例子：有几个不同的 \(k\) 臂老虎机任务，每步随机面对其中一个。若面对各任务的概率不变且不给任何线索，这在外观上就是单个平稳老虎机（价值是各任务价值的混合平均），本章方法照用。若选中任务时给一个可区分的线索（如机器显示屏的颜色）但不给动作价值，就可以学「红色选臂 1、绿色选臂 2」这样的关联策略，通常远好于无线索时。这类任务叫<strong>关联搜索</strong>（associative search），文献中称<strong>上下文老虎机</strong>（contextual bandits）。它与完整强化学习的区别只剩一条：动作只影响即时奖励、不影响下一个情境；一旦动作也影响下一情境，就是第 3 章的 MDP。</p>
+<p><strong>数值例（习题 2.10 的账）。</strong>2 臂，真实价值每步随机：情形 A（概率 0.5）为 \((10,20)\)，情形 B（概率 0.5）为 \((90,80)\)。无线索时臂 1 期望 \(0.5\times10+0.5\times90=50\)，臂 2 期望 \(0.5\times20+0.5\times80=50\)，两臂无差别，最好期望奖励 50（脚本验算）。有线索时 A 选臂 2 得 20、B 选臂 1 得 90，期望 \(0.5\times20+0.5\times90=55\)。线索的价值就是这 5——它把「平均意义上无差别」拆成了「每个情境里都有明确赢家」。注意无线索时即使知道全部概率也只能得 50：信息缺失的损失不是算法能补的。</p>
+<hr>
+<h2 id="s-2-10"><span class="num">2.10</span> 小结：参数研究与编号速查</h2>
+<p><a class="src" href="../rlbook/ch02-multi-armed-bandits.html#s-2-10">原文 §2.10</a></p>
+<p>四种平衡探索—利用的方法并排：\(\varepsilon\)-贪心以小概率无差别随机探索；UCB 确定性地偏向样本少的动作；梯度法不估价值、学偏好并以 softmax 分级地偏向优选动作；乐观初值让贪心法也显著探索。每种方法都有一个参数，公平比较要看性能随参数的变化。图 2.6 把每条 1000 步学习曲线压缩成「前 1000 步平均奖励」（正比于曲线下面积），横轴是各方法自己的参数（\(\varepsilon\)、\(\alpha\)、\(c\)、\(Q_0\)，对数尺度、按 2 的幂取点）。所有曲线都是倒 U 形：参数太小或太大都差，中间最优；且在一个数量级范围内性能都相当平坦，即对参数不太敏感。总体上 UCB 在这个测试平台上表现最好。</p>
+<p>书里同时指出更精细的方法存在但代价高：Gittins 指数在特殊情形可算且最优，但要求完全知道先验分布；贝叶斯方法（如 Thompson 采样／后验采样）假设已知价值的初始分布并精确更新后验，性能常与本章方法相近，但计算通常复杂得多；精确求最优平衡要展开全部未来可能性，信息状态的规模爆炸。这些方法依赖的假设在完整强化学习里一般不成立，所以本章的简单方法（或其简单组合）就是实际主力，第 5 章起的方法建立在它们之上。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>方法</th><th>探索机制</th><th>参数</th><th>主要弱点</th></tr></thead>
+<tbody>
+<tr><td>贪心</td><td>无</td><td>—</td><td>早期误判后永不回头</td></tr>
+<tr><td>\(\varepsilon\)-贪心</td><td>以概率 \(\varepsilon\) 均匀随机</td><td>\(\varepsilon\)</td><td>探索无差别；长期有 \(\varepsilon\) 浪费</td></tr>
+<tr><td>乐观初值</td><td>初值偏差驱动试错</td><td>\(Q_0\)（及 \(\alpha\)）</td><td>驱动力暂时；不适合非平稳</td></tr>
+<tr><td>UCB</td><td>不确定性加成 \(c\sqrt{\ln t/N_t(a)}\)</td><td>\(c\)</td><td>难推广到大状态空间／函数逼近</td></tr>
+<tr><td>梯度老虎机</td><td>softmax 分级概率 + 基线</td><td>\(\alpha\)</td><td>偏好无奖励解释；需调步长</td></tr>
+</tbody></table></div>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(2.1)</td><td>样本平均估计 \(Q_t(a)\)</td><td>分母为 0 时取默认值；大数定律收敛</td></tr>
+<tr><td>(2.2)</td><td>贪心选择 \(A_t=\arg\max_a Q_t(a)\)</td><td>只利用；并列任意打破</td></tr>
+<tr><td>(2.3)</td><td>增量平均 \(Q_{n+1}=Q_n+\frac1n[R_n-Q_n]\)</td><td>常数内存；\(n=1\) 时忘掉初值</td></tr>
+<tr><td>(2.4)</td><td>通用更新：旧估计 + 步长 × 误差</td><td>全书模板；目标可带噪声</td></tr>
+<tr><td>(2.5)</td><td>常步长更新 \(\alpha\in(0,1]\)</td><td>跟踪非平稳；永不完全收敛</td></tr>
+<tr><td>(2.6)</td><td>指数近因加权展开</td><td>权重和为 1；初值权重 \((1-\alpha)^n\)</td></tr>
+<tr><td>(2.7)</td><td>Robbins–Monro 条件</td><td>步长和发散、平方和收敛才保证收敛</td></tr>
+<tr><td>(2.8)</td><td>无偏步长 \(\beta_n=\alpha/\bar o_n\)</td><td>习题 2.7；去掉初值偏差</td></tr>
+<tr><td>(2.9)</td><td>迹 \(\bar o_n=\bar o_{n-1}+\alpha(1-\bar o_{n-1})\)</td><td>\(\bar o_n=1-(1-\alpha)^n\)</td></tr>
+<tr><td>(2.10)</td><td>UCB 选择规则</td><td>\(N_t(a)=0\) 时视为最大；\(c\) 按奖励尺度调</td></tr>
+<tr><td>(2.11)</td><td>softmax 概率 \(\pi_t(a)\)</td><td>只有偏好差重要；两动作即 logistic</td></tr>
+<tr><td>(2.12)</td><td>梯度老虎机更新</td><td>基线 \(\bar R_t\) 降方差不改期望</td></tr>
+<tr><td>(2.13)</td><td>精确梯度上升</td><td>(2.12) 是其随机采样版</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：\(q_*\) 与 \(Q_t\) 混写；\(Q_n\) 含 \(n-1\) 个奖励的下标错位；伪代码里计数与更新顺序写反；\(\varepsilon\)-贪心选中贪心动作的概率是 \(1-\varepsilon+\varepsilon/k\) 而非 \(1-\varepsilon\)；UCB 中 \(t\) 与 \(N_t(a)\) 混淆、\(c\) 不随奖励尺度调整；梯度法忘基线导致整体偏移淹没信号；把常步长「不收敛」当 bug 而非跟踪设计；用乐观初值处理非平稳任务。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch02-multi-armed-bandits.html">强化学习导论 · 第 2 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

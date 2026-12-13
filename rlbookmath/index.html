@@ -20,23 +20,23 @@
 <h1>强化学习的数学</h1>
 <div class="plainbox">
 <p>Sutton &amp; Barto《Reinforcement Learning: An Introduction》的数学伴读：把书里印成一行结论的公式拆成可以手算复核的步骤，每式先说清用到的基础知识，再给推导，最后补解释与数值例。</p>
-<p>公式编号与原书一致（如 (3.14)），可以和 <a href="../rlbook/index.html">强化学习导论原文</a> 逐条对照。目前是 pilot：只建了第 3 章（20 个编号公式全部推导），其余章节按路线图逐批补齐。</p>
+<p>公式编号与原书一致（如 (3.14)），可以和 <a href="../rlbook/index.html">强化学习导论原文</a> 逐条对照。目前已建第 1～6 章，其余章节按路线图逐批补齐。</p>
 </div>
 <h2>怎么读</h2>
 <ol class="steps">
-<li><b>先补工具箱：</b>预备知识（待做）集中列期望、条件期望、几何级数与压缩映射；第 3 章用到的会在章内先讲清。</li>
+<li><b>先补工具箱：</b>预备知识（待做）集中列期望、条件期望、几何级数与压缩映射；各章用到的会在章内先讲清。</li>
 <li><b>再按章走：</b>每节的结构都是「基础知识 → 推导 → 结果」，公式旁标注原书编号。</li>
 <li><b>配合原文读：</b>每节的「原文 §x.y」链接直接跳到原文的对应小节。</li>
 </ol>
 <h2>章节</h2>
 <ul class="index">
 <li><div class="row"><span class="n">先修</span><span class="pending">数学预备知识<span class="todo">待做</span></span></div><p class="note">先修：期望与条件期望、几何级数、线性方程组与压缩映射。</p></li>
-<li><div class="row"><span class="n">1</span><span class="pending">导论<span class="todo">待做</span></span></div><p class="note">井字棋的价值更新为什么是 TD 的雏形。</p></li>
-<li><div class="row"><span class="n">2</span><span class="pending">多臂老虎机<span class="todo">待做</span></span></div><p class="note">样本平均的增量式推导、置信界、梯度老虎机的 softmax 梯度。</p></li>
+<li><div class="row"><span class="n">1</span><a href="m01.html">导论</a></div><p class="note">井字棋的价值更新为什么是 TD 的雏形。</p></li>
+<li><div class="row"><span class="n">2</span><a href="m02.html">多臂老虎机</a></div><p class="note">样本平均的增量式推导、置信界、梯度老虎机的 softmax 梯度。</p></li>
 <li><div class="row"><span class="n">3</span><a href="m03.html">有限马尔可夫决策过程</a></div><p class="note">动力学四参数函数、折扣回报、Bellman 方程与最优性方程逐式推导。</p></li>
-<li><div class="row"><span class="n">4</span><span class="pending">动态规划<span class="todo">待做</span></span></div><p class="note">Bellman 算子的压缩性、策略迭代的单调性。</p></li>
-<li><div class="row"><span class="n">5</span><span class="pending">蒙特卡洛方法<span class="todo">待做</span></span></div><p class="note">重要性采样比的期望与方差、加权估计的偏差。</p></li>
-<li><div class="row"><span class="n">6</span><span class="pending">时序差分学习<span class="todo">待做</span></span></div><p class="note">TD 误差的期望、Q-learning 的 max 偏差与 Double 修正。</p></li>
+<li><div class="row"><span class="n">4</span><a href="m04.html">动态规划</a></div><p class="note">Bellman 算子的压缩性、策略迭代的单调性。</p></li>
+<li><div class="row"><span class="n">5</span><a href="m05.html">蒙特卡洛方法</a></div><p class="note">重要性采样比的期望与方差、加权估计的偏差。</p></li>
+<li><div class="row"><span class="n">6</span><a href="m06.html">时序差分学习</a></div><p class="note">TD 误差的期望、Q-learning 的 max 偏差与 Double 修正。</p></li>
 <li><div class="row"><span class="n">7</span><span class="pending">n 步自举<span class="todo">待做</span></span></div><p class="note">n 步回报的偏差–方差、重要性采样乘积的方差爆炸。</p></li>
 <li><div class="row"><span class="n">8</span><span class="pending">表格型方法的规划与学习<span class="todo">待做</span></span></div><p class="note">期望更新与采样更新、优先扫描的误差传播。</p></li>
 <li><div class="row"><span class="n">9</span><span class="pending">同策略预测与近似<span class="todo">待做</span></span></div><p class="note">投影 Bellman 误差、半梯度的不动点、TD 不动点。</p></li>

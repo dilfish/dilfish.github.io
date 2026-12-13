@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>动态规划 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m04.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-4"><span class="num">4</span> 动态规划</h1>
+<p>第 3 章把问题写成了方程：给定策略 \(\pi\)，价值 \(v_\pi\) 满足一组线性 Bellman 方程；最优价值 \(v_*,q_*\) 满足带 \(\max\) 的 Bellman 最优性方程。这一章回答「方程怎么写成算法」：在<strong>环境模型 \(p(s',r\mid s,a)\) 完全已知</strong>、状态与动作集合有限的前提下，把方程右端当作赋值语句反复执行，就得到策略评估、策略迭代与价值迭代。本章只有 10 个编号公式，但每个算法的收敛性都要靠同一件工具——<strong>Bellman 算子的压缩性</strong>；策略改进定理则是另一根支柱，它保证「对价值函数贪心」不会把策略改差。后面各章（蒙特卡洛、时序差分、规划与学习）都是在放松本章的两个强假设：模型已知、能对所有状态做整轮扫描。</p>
+<p>先把目标方程摆出来。最优状态价值满足（即第 3 章的 (3.19)，本章重编号为 (4.1)）</p>
+<div class="math">
+\[
+\begin{aligned}
+v_*(s)
+&=\max_a\mathbb E\bigl[R_{t+1}+\gamma v_*(S_{t+1})
+\,\big|\,S_t=s,A_t=a\bigr]\\
+&=\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_*(s')\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(4.1)</span></div>
+<p>最优动作价值满足（即 (3.20) 重编号）</p>
+<div class="math">
+\[
+\begin{aligned}
+q_*(s,a)
+&=\mathbb E\Bigl[R_{t+1}
++\gamma\max_{a'}q_*(S_{t+1},a')
+\,\Big|\,S_t=s,A_t=a\Bigr]\\
+&=\sum_{s',r}p(s',r\mid s,a)
+\Bigl[r+\gamma\max_{a'}q_*(s',a')\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(4.2)</span></div>
+<p><strong>本页记号。</strong>为把推导写短，引入两个算子（原书本章没有这个记号，后面章节的分析里常用）：对任意函数 \(v:\mathcal S^+\to\mathbb R\)（\(\mathcal S^+\) 是 \(\mathcal S\) 加上终止状态，终止状态价值恒为 0），定义</p>
+<div class="math">
+\[
+\begin{aligned}
+(\mathcal T_\pi v)(s)
+&\doteq\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v(s')\bigr],\\
+(\mathcal T_* v)(s)
+&\doteq\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v(s')\bigr].
+\end{aligned}
+\]
+</div>
+<p>于是 Bellman 方程是 \(v_\pi=\mathcal T_\pi v_\pi\)，最优性方程 (4.1) 是 \(v_*=\mathcal T_*v_*\)。DP 的全部算法就是一句话：<strong>把不动点方程 \(v=\mathcal T v\) 改写成迭代 \(v_{k+1}=\mathcal T v_k\)</strong>。它为什么收敛、收敛多快、停早了误差多大，都由 \(\mathcal T\) 的压缩性决定，§4.1 先把这件事证完，后面反复用。</p>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html">原文第 4 章引言</a></p>
+<hr>
+<h2 id="s-4-1"><span class="num">4.1</span> 策略评估（预测）：迭代解线性方程组</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-1">原文 §4.1</a></p>
+<p><strong>基础知识。</strong>sup 范数 \(\|v\|_\infty=\max_s|v(s)|\)；压缩映射与 Banach 不动点定理（压缩因子 \(\gamma&lt;1\) 的映射有唯一不动点，从任意初值迭代都收敛，误差按 \(\gamma^k\) 缩小）。</p>
+<p>给定任意策略 \(\pi\)，求 \(v_\pi\) 叫<strong>策略评估</strong>（policy evaluation），也叫预测问题。出发点仍是回报递推 \(G_t=R_{t+1}+\gamma G_{t+1}\)，两边在 \(\pi\) 下取条件期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)
+&=\mathbb E_\pi[G_t\mid S_t=s]\\
+&=\mathbb E_\pi[R_{t+1}+\gamma G_{t+1}\mid S_t=s]\\
+&=\mathbb E_\pi[R_{t+1}+\gamma v_\pi(S_{t+1})\mid S_t=s],
+\end{aligned}
+\]
+<span class="eqtag">(4.3)</span></div>
+<p>最后一步把 \(\mathbb E_\pi[G_{t+1}\mid S_{t+1}]\) 按定义换成 \(v_\pi(S_{t+1})\)。再把期望按第一步的动作与环境响应展开（全概率公式），得到代数形式</p>
+<div class="math">
+\[
+v_\pi(s)=\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_\pi(s')\bigr].
+\]
+<span class="eqtag">(4.4)</span></div>
+<p>(4.4) 是 \(|\mathcal S|\) 条线性方程、\(|\mathcal S|\) 个未知数，原则上可以直接解线性方程组（\(|\mathcal S|^3\) 量级）。DP 的做法是迭代：任取初值 \(v_0\)（终止状态固定为 0），反复把 (4.4) 右端当更新规则，</p>
+<div class="math">
+\[
+\begin{aligned}
+v_{k+1}(s)
+&\doteq\mathbb E_\pi[R_{t+1}+\gamma v_k(S_{t+1})\mid S_t=s]\\
+&=\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_k(s')\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(4.5)</span></div>
+<p>即 \(v_{k+1}=\mathcal T_\pi v_k\)。这种「用后继状态的旧估计、按模型取期望、重算当前状态」的更新叫<strong>期望更新</strong>（expected update）——期望是对全部可能的后继状态取的，不是对采样到的一个后继状态取的，这是 DP 与后面采样方法的第一道分界线。把每个状态各更新一次叫一轮<strong>扫描</strong>（sweep）。</p>
+<h3 id="s-4-1-1"><span class="num">4.1.1</span> 为什么收敛：\(\mathcal T_\pi\) 是压缩映射</h3>
+<p><strong>推导。</strong>任取两个函数 \(u,v\)。在 (4.5) 的右端作差，常数项 \(r\) 消掉，只剩 \(\gamma\) 乘上后继价值之差的加权平均：</p>
+<div class="math">
+\[
+\begin{aligned}
+&\bigl|(\mathcal T_\pi u)(s)-(\mathcal T_\pi v)(s)\bigr|\\
+&=\Bigl|\gamma\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl[u(s')-v(s')\bigr]\Bigr|\\
+&\le\gamma\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)
+\bigl|u(s')-v(s')\bigr|\\
+&\le\gamma\|u-v\|_\infty
+\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)\\
+&=\gamma\|u-v\|_\infty .
+\end{aligned}
+\]
+</div>
+<p>第二行用三角不等式，第三行把 \(|u(s')-v(s')|\le\|u-v\|_\infty\) 提出求和号，最后权重和为 1（先对 \((s',r)\) 求和得 1，再对 \(a\) 按 \(\pi\) 求和得 1）。对 \(s\) 取 \(\max\) 即得</p>
+<div class="math">
+\[
+\|\mathcal T_\pi u-\mathcal T_\pi v\|_\infty
+\le\gamma\|u-v\|_\infty .
+\]
+</div>
+<p>当 \(\gamma&lt;1\) 时 \(\mathcal T_\pi\) 是压缩因子为 \(\gamma\) 的压缩映射。由 Banach 不动点定理立刻得到三件事：不动点<strong>唯一</strong>（所以 \(v_\pi\) 存在且唯一）；从任意 \(v_0\) 出发的迭代 (4.5) 都收敛到它；误差满足 \(\|v_k-v_\pi\|_\infty\le\gamma^k\|v_0-v_\pi\|_\infty\)，即每轮扫描至少把最坏误差乘以 \(\gamma\)。\(\gamma\) 越接近 1 收敛越慢——\(\gamma=0.99\) 时误差减半约需 \(\ln(1/2)/\ln0.99\approx69\) 轮，这就是折扣率对计算量的直接定价。</p>
+<p><strong>\(\gamma=1\) 的回合制情形。</strong>此时上面的证明失效（压缩因子变成 1），但只要策略 \(\pi\) 从每个状态出发都<strong>最终以概率 1 终止</strong>，结论仍然成立：直观上，看 \(m\) 步的算子 \(\mathcal T_\pi^m\) 里，未终止轨迹的概率随 \(m\) 增大趋于 0，相当于有效压缩因子小于 1。原书把存在唯一性的条件写成「\(\gamma&lt;1\)，或 \(\pi\) 下从所有状态出发保证最终终止」，正是这两种情形。反之，若 \(\gamma=1\) 且策略可能永不终止，\(v_\pi\) 可能为 \(-\infty\) 或不存在，迭代也会发散或原地打转。</p>
+<h3 id="s-4-1-2"><span class="num">4.1.2</span> 停机准则与误差界</h3>
+<p>迭代只在极限意义下精确，实际必须停。原书伪代码每轮扫描后算 \(\Delta=\max_s|v_{k+1}(s)-v_k(s)|\)，当 \(\Delta&lt;\theta\)（小阈值）时停。注意 \(\Delta\) 不是误差本身，两者差一个因子：</p>
+<div class="math">
+\[
+\begin{aligned}
+\|v_{k+1}-v_\pi\|_\infty
+&=\|\mathcal T_\pi v_k-\mathcal T_\pi v_\pi\|_\infty
+\le\gamma\|v_k-v_\pi\|_\infty\\
+&\le\gamma\bigl(\|v_k-v_{k+1}\|_\infty
++\|v_{k+1}-v_\pi\|_\infty\bigr).
+\end{aligned}
+\]
+</div>
+<p>把含 \(\|v_{k+1}-v_\pi\|_\infty\) 的项移到左边除以 \(1-\gamma\)，得到<strong>价值迭代与策略评估共用的误差界</strong></p>
+<div class="math">
+\[
+\|v_{k+1}-v_\pi\|_\infty
+\le\frac{\gamma}{1-\gamma}\,\Delta,
+\qquad
+\Delta=\|v_{k+1}-v_k\|_\infty .
+\]
+</div>
+<p>所以 \(\Delta&lt;\theta\) 只保证误差小于 \(\gamma\theta/(1-\gamma)\)：\(\gamma=0.9\) 时因子是 9，\(\gamma=0.99\) 时因子是 99。想要误差小于 \(\varepsilon\)，阈值应取 \(\theta=\varepsilon(1-\gamma)/\gamma\)，而不是 \(\theta=\varepsilon\)。这是本章最容易被忽略的账。</p>
+<p><strong>两种实现。</strong>双数组版严格按 (4.5) 用旧值算新值（Jacobi 式/同步）；原地版（in-place）只有一个数组，算出的新值立即覆盖旧值，后面的状态会用到本轮刚更新的值（Gauss–Seidel 式）。原地版同样收敛，通常更快，因为新信息立刻被利用；代价是结果依赖扫描顺序。原书后面默认指原地版。</p>
+<h3 id="s-4-1-3"><span class="num">4.1.3</span> 数值例：Example 4.1 的 4×4 gridworld</h3>
+<p>4×4 网格，左上与右下是终止状态（形式上是同一个终止状态），非终止状态 14 个；四动作确定性移动，撞墙原地不动；每步奖励 \(-1\)，\(\gamma=1\)（回合制）；\(\pi\) 为等概率随机策略。此时 \(v_\pi(s)\) 就是从 \(s\) 出发到终止的期望步数的负值。脚本（<code>m04_check.py</code>）用两种方法对账：一是把 (4.4) 写成 14×14 线性方程组直接求解，二是按 (4.5) 双数组迭代。解析解恰好全是整数：</p>
+<div class="tablewrap"><table>
+<thead><tr><th></th><th>列 1</th><th>列 2</th><th>列 3</th><th>列 4</th></tr></thead>
+<tbody>
+<tr><td>行 1</td><td>0</td><td>−14</td><td>−20</td><td>−22</td></tr>
+<tr><td>行 2</td><td>−14</td><td>−18</td><td>−20</td><td>−20</td></tr>
+<tr><td>行 3</td><td>−20</td><td>−20</td><td>−18</td><td>−14</td></tr>
+<tr><td>行 4</td><td>−22</td><td>−20</td><td>−14</td><td>0</td></tr>
+</tbody></table></div>
+<p>迭代的中间过程与原书图 4.1 一致：\(v_1\) 全是 \(-1\)；\(v_2\) 中与终止状态相邻的格子是 \(-1.75\)（原书图上记作 \(-1.7\)），其余 \(-2\)；\(v_3\) 相邻格 \(-2.4375\)（图上 \(-2.4\)）、次层 \(-2.875\)（图上 \(-2.9\)）、最远 \(-3\)；第 10 轮相邻格 \(-6.1\)、最远 \(-9.0\)。迭代 510 轮后 \(\Delta=9.9\times10^{-13}\)，与解析解的最大差 \(1.8\times10^{-11}\)——\(\gamma=1\) 时没有 \(\gamma^k\) 的几何收敛保证，收敛靠的是终止概率，这里的速度明显慢于折扣情形。</p>
+<p>顺手算习题 4.1（状态编号按原书图：行优先，终止格不编号）：状态 11 向下直接进终止状态，\(q_\pi(11,\text{down})=-1+v_\pi(\text{terminal})=-1\)；状态 7 向下到状态 11，\(q_\pi(7,\text{down})=-1+v_\pi(11)=-1-14=-15\)。注意两者都远大于各自的 \(v_\pi\)（\(-14\) 与 \(-20\)）——这正是下一节策略改进的入口。</p>
+<p><strong>误差界的数值对账。</strong>同一 gridworld 改成 \(\gamma=0.9\)、仍评估随机策略，脚本逐轮比较真实误差 \(\|v_k-v_\pi\|_\infty\) 与上界 \(\frac{\gamma}{1-\gamma}\Delta=9\Delta\)：第 1 轮误差 6.6505、上界 9.0000；第 5 轮 3.6192、上界 5.5358；第 10 轮 1.6343、上界 2.5462；第 20 轮 0.3300、上界 0.5154；第 50 轮 0.002714、上界 0.004239。真实误差约为 \(\Delta\) 的 5.76 倍，始终在界内但并不贴界——界是保证，不是估计。</p>
+<div class="warn"><span class="tag">坑</span><p>策略评估评估的是<strong>给定</strong> \(\pi\)，迭代中 \(\pi\) 不变；(4.5) 里对动作按 \(\pi(a\mid s)\) 平均，不能换成 \(\max\)——换成 \(\max\) 就变成 §4.4 的价值迭代，算的是 \(v_*\) 不是 \(v_\pi\)。另外终止状态的价值必须钉死为 0 且不参与更新，否则误差会从终止状态「漏」回来。</p></div>
+<hr>
+<h2 id="s-4-2"><span class="num">4.2</span> 策略改进：贪心一步不会变差</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-2">原文 §4.2</a></p>
+<p>算出 \(v_\pi\) 是为了找更好的策略。设 \(\pi\) 是确定性策略，在状态 \(s\) 改选动作 \(a\ne\pi(s)\)、之后仍按 \(\pi\) 走，这个「改一步」的价值是</p>
+<div class="math">
+\[
+\begin{aligned}
+q_\pi(s,a)
+&\doteq\mathbb E\bigl[R_{t+1}+\gamma v_\pi(S_{t+1})
+\,\big|\,S_t=s,A_t=a\bigr]\\
+&=\sum_{s',r}p(s',r\mid s,a)\bigl[r+\gamma v_\pi(s')\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(4.6)</span></div>
+<p>判据是 \(q_\pi(s,a)\) 与 \(v_\pi(s)\) 谁大：若改一步更好，直觉上每次到 \(s\) 都改应该更好。把这个直觉推广到所有状态同时改，得到<strong>策略改进定理</strong>：设 \(\pi,\pi'\) 是确定性策略，若对所有 \(s\)，</p>
+<div class="math">
+\[
+q_\pi\bigl(s,\pi'(s)\bigr)\ge v_\pi(s),
+\]
+<span class="eqtag">(4.7)</span></div>
+<p>则 \(\pi'\) 处处不劣于 \(\pi\)：</p>
+<div class="math">
+\[
+v_{\pi'}(s)\ge v_\pi(s),\qquad\text{对所有 }s.
+\]
+<span class="eqtag">(4.8)</span></div>
+<p>而且 (4.7) 在某状态严格成立时，(4.8) 在该状态也严格成立。</p>
+<p><strong>推导（原书的展开法）。</strong>从 (4.7) 出发，把 \(q_\pi\) 用 (4.6) 展开一步，再对展开后出现的每个 \(v_\pi(S_{t+1})\) 重新用 (4.7)（注意 \(v_\pi(s')\le q_\pi(s',\pi'(s'))\)），如此反复：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)
+&\le q_\pi\bigl(s,\pi'(s)\bigr)\\
+&=\mathbb E_{\pi'}\bigl[R_{t+1}+\gamma v_\pi(S_{t+1})
+\,\big|\,S_t=s\bigr]\\
+&\le\mathbb E_{\pi'}\bigl[R_{t+1}
++\gamma q_\pi\bigl(S_{t+1},\pi'(S_{t+1})\bigr)
+\,\big|\,S_t=s\bigr]\\
+&=\mathbb E_{\pi'}\bigl[R_{t+1}+\gamma R_{t+2}
++\gamma^2v_\pi(S_{t+2})\,\big|\,S_t=s\bigr]\\
+&\le\mathbb E_{\pi'}\bigl[R_{t+1}+\gamma R_{t+2}
++\gamma^2R_{t+3}+\gamma^3v_\pi(S_{t+3})
+\,\big|\,S_t=s\bigr]\\
+&\ \vdots\\
+&\le\mathbb E_{\pi'}\bigl[R_{t+1}+\gamma R_{t+2}
++\gamma^2R_{t+3}+\cdots\,\big|\,S_t=s\bigr]
+=v_{\pi'}(s).
+\end{aligned}
+\]
+</div>
+<p>每一步不等式都来自 (4.7)，等式来自 (4.6) 与期望的塔式法则；展开到无穷时尾项 \(\gamma^m v_\pi(S_{t+m})\) 在 \(\gamma&lt;1\) 时趋于 0（回合制时终止后为 0），剩下正是 \(v_{\pi'}\) 的定义。用算子语言说同一件事：(4.7) 即 \(v_\pi\le\mathcal T_{\pi'}v_\pi\)，而 \(\mathcal T_{\pi'}\) 单调（\(u\le v\) 蕴含 \(\mathcal T_{\pi'}u\le\mathcal T_{\pi'}v\)，因为权重非负），于是 \(v_\pi\le\mathcal T_{\pi'}v_\pi\le\mathcal T_{\pi'}^2v_\pi\le\cdots\to v_{\pi'}\)。严格性也清楚：(4.7) 在 \(s\) 严格时链条第一步就是严格不等式。</p>
+<p><strong>贪心策略。</strong>在每个状态都选 \(q_\pi\) 最大的动作，得到对 \(v_\pi\) <strong>贪心</strong>的新策略</p>
+<div class="math">
+\[
+\begin{aligned}
+\pi'(s)
+&\doteq\arg\max_a q_\pi(s,a)\\
+&=\arg\max_a\mathbb E\bigl[R_{t+1}+\gamma v_\pi(S_{t+1})
+\,\big|\,S_t=s,A_t=a\bigr]\\
+&=\arg\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_\pi(s')\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(4.9)</span></div>
+<p>并列时任选。由构造 \(\max_a q_\pi(s,a)\ge q_\pi(s,\pi(s))=v_\pi(s)\)，所以 (4.7) 自动满足，贪心策略必然不劣于原策略。这个「评估后贪心化」的过程叫<strong>策略改进</strong>（policy improvement）。注意 (4.9) 只做一步前瞻：它信任 \(v_\pi\) 对「之后按 \(\pi\) 走」的估价，只改第一步的动作；定理的妙处在于这一步的局部改进能推出全局改进。</p>
+<p><strong>改不动即最优。</strong>若贪心策略并不比原策略好，即 \(v_{\pi'}=v_\pi\)，则由 (4.9)，</p>
+<div class="math">
+\[
+v_{\pi'}(s)=\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_{\pi'}(s')\bigr],
+\]
+</div>
+<p>这正是 Bellman 最优性方程 (4.1)，由唯一性 \(v_{\pi'}=v_*\)，\(\pi\) 与 \(\pi'\) 都是最优策略。所以策略改进要么严格变好，要么原策略已经最优——没有第三种情况。</p>
+<p><strong>随机策略的推广。</strong>原书指出结论对随机策略同样成立：(4.7) 中的 \(q_\pi(s,\pi'(s))\) 理解为按 \(\pi'(\cdot\mid s)\) 对 \(q_\pi(s,a)\) 取期望；(4.9) 中并列最大的动作可以任意分摊概率，只要次优动作概率为 0。图 4.1 最后一行就是例子：对随机策略的 \(v_\pi\) 贪心，得到的新策略价值是 \(-1,-2,-3\)（即到终止状态的最短步数取负），而 \(v_\pi\) 最差到 \(-22\)。</p>
+<p><strong>数值对账。</strong>脚本对 §4.1.3 的随机策略做一次贪心改进，再把贪心策略的价值精确解出：\(v_{\pi'}\) 恰为 \(-1,-2,-3\) 的最短距离表，与图 4.1 右下一致。逐状态检查：\(\min_s\bigl[q_\pi(s,\pi'(s))-v_\pi(s)\bigr]=1\)（(4.7) 处处至少严格大 1），而 \(\min_s\bigl[v_{\pi'}(s)-v_\pi(s)\bigr]=13\)。一步改进的账面收益只有 1 分上下，真正换策略后每状态至少多得 13 分——定理展开证明里「反复应用 (4.7)」的累积效应，在数字上就是这个放大。</p>
+<div class="warn"><span class="tag">坑</span><p>(4.7) 必须对<strong>所有</strong>状态成立才能推出 (4.8)；只在一个状态改动作时，其余状态 (4.7) 以等式成立（因为 \(\pi'\) 与 \(\pi\) 在那里相同），所以单状态改进是定理的特例。另一个坑是把 \(q_\pi(s,a)&gt;v_\pi(s)\) 读成「\(a\) 是最优动作」：它只说明 \(a\) 比 \(\pi\) 的现行选择好，最优性要等改进不动时才成立。</p></div>
+<hr>
+<h2 id="s-4-3"><span class="num">4.3</span> 策略迭代：评估与改进交替到最优</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-3">原文 §4.3</a></p>
+<p>改进得到 \(\pi'\) 后，再评估 \(v_{\pi'}\)、再贪心，如此往复：</p>
+<div class="math">
+\[
+\begin{aligned}
+\pi_0&\xrightarrow{\mathrm E}v_{\pi_0}
+\xrightarrow{\mathrm I}\pi_1
+\xrightarrow{\mathrm E}v_{\pi_1}
+\xrightarrow{\mathrm I}\pi_2\\
+&\xrightarrow{\mathrm E}\cdots
+\xrightarrow{\mathrm I}\pi_*
+\xrightarrow{\mathrm E}v_*,
+\end{aligned}
+\]
+</div>
+<p>其中 E 是策略评估（§4.1）、I 是策略改进（(4.9)）。这叫<strong>策略迭代</strong>（policy iteration）。</p>
+<p><strong>为什么有限步终止。</strong>由策略改进定理，每轮要么策略严格变好（价值函数在至少一个状态严格增大、处处不减小），要么已最优。确定性策略总数至多 \(|\mathcal A|^{|\mathcal S|}\) 个，有限；严格变好的链不可能重复访问同一策略，所以必在有限轮内到达最优策略。注意这个论证只保证「有限」，不保证「快」——但实践中策略迭代通常很少几轮就收敛，下面的例子和图 4.1（随机策略一轮改进即最优）都是如此。实现上还有一个加速细节：每轮评估以<strong>上一轮的价值函数为初值</strong>热启动，因为相邻策略的价值通常相差不大，迭代评估收敛快得多。</p>
+<p><strong>例子怎么读（Example 4.2 Jack 租车）。</strong>两地租车点，每地至多 20 辆车，状态是两地车辆数 \((i,j)\)，共 \(21\times21=441\) 个状态；动作是夜间净调车数 \(-5\) 到 \(+5\)（正数表示从一地调往二地），每辆成本 2 美元；白天租车需求与还车数是 Poisson 随机变量（一地需求均值 3、二地 4；还车均值 3 与 2），每租出一辆得 10 美元，没车则生意流失；\(\gamma=0.9\)，持续性任务。这个例子的要点是模型 \(p(s',r\mid s,a)\) 本身要由 Poisson 分布算出来——DP 假设模型已知，但「已知」可以是「能算出转移概率」，不必是现成的表。从「从不调车」的策略出发，策略迭代几轮就到达最优策略（图 4.2）：最优策略呈阈值结构，某地车多到一定程度才往外调，阈值随另一地车辆数变化。</p>
+<p><strong>习题 4.4 的 bug。</strong>原书伪代码用「策略是否变化」判停，但并列最优动作之间反复横跳时，策略每轮都「变」而价值不变，算法可能永不终止。修法是改进时若旧动作已并列最优就保留旧动作（或改用价值变化判停）。这与 §4.2「改不动即最优」的判据对应：真正该检测的是「贪心不能再严格改进」，不是「动作标签没变」。</p>
+<div class="key"><span class="tag">结果</span><p>策略迭代的每轮评估本身是迭代（§4.1），看似昂贵，但轮数极少；它的收敛保证来自两个有限性/单调性：评估靠压缩性收敛到 \(v_\pi\)，改进靠定理保证单调变好，策略空间有限保证有限步到最优。下一节问：评估这一步必须做到底吗？</p></div>
+<hr>
+<h2 id="s-4-4"><span class="num">4.4</span> 价值迭代：把最优性方程直接当更新规则</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-4">原文 §4.4</a></p>
+<p>策略迭代的评估步可能要扫很多轮，而图 4.1 显示评估到第 3 轮时贪心策略已经是最优的了，后面的评估对策略毫无影响。事实上评估可以截断而不丢收敛保证；极端情形是<strong>每轮只扫一遍评估就改进</strong>，这就是<strong>价值迭代</strong>（value iteration）。把评估更新 (4.5) 与改进 (4.9) 合并成一条更新：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_{k+1}(s)
+&\doteq\max_a\mathbb E\bigl[R_{t+1}+\gamma v_k(S_{t+1})
+\,\big|\,S_t=s,A_t=a\bigr]\\
+&=\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma v_k(s')\bigr],
+\end{aligned}
+\]
+<span class="eqtag">(4.10)</span></div>
+<p>即 \(v_{k+1}=\mathcal T_*v_k\)：直接把 Bellman 最优性方程 (4.1) 改写成赋值。与评估更新 (4.5) 相比，唯一区别是对动作取 \(\max\) 而不是按 \(\pi\) 平均。停机同样看 \(\Delta=\max_s|v_{k+1}(s)-v_k(s)|&lt;\theta\)，停下后输出对 \(V\) 贪心的确定性策略 \(\pi(s)=\arg\max_a\sum_{s',r}p(s',r\mid s,a)[r+\gamma V(s')]\)。</p>
+<h3 id="s-4-4-1"><span class="num">4.4.1</span> \(\mathcal T_*\) 的压缩性与误差界</h3>
+<p><strong>推导。</strong>关键是一条 \(\max\) 的不等式：对任意两组数，\(|\max_a f(a)-\max_a g(a)|\le\max_a|f(a)-g(a)|\)（设 \(a^*\) 取到 \(\max f\)，则 \(\max f-\max g\le f(a^*)-g(a^*)\le\max_a|f-g|\)，交换 \(f,g\) 得另一边）。于是</p>
+<div class="math">
+\[
+\begin{aligned}
+&\bigl|(\mathcal T_*u)(s)-(\mathcal T_*v)(s)\bigr|\\
+&\le\max_a\Bigl|\gamma\sum_{s',r}p(s',r\mid s,a)
+\bigl[u(s')-v(s')\bigr]\Bigr|\\
+&\le\gamma\|u-v\|_\infty
+\max_a\sum_{s',r}p(s',r\mid s,a)
+=\gamma\|u-v\|_\infty .
+\end{aligned}
+\]
+</div>
+<p>所以 \(\mathcal T_*\) 与 \(\mathcal T_\pi\) 一样是压缩因子 \(\gamma\) 的压缩映射（\(\gamma&lt;1\) 时）：(4.1) 的解 \(v_*\) 唯一，价值迭代从任意 \(v_0\) 收敛到 \(v_*\)，误差 \(\|v_k-v_*\|_\infty\le\gamma^k\|v_0-v_*\|_\infty\)，且 §4.1.2 的停机误差界原样成立：</p>
+<div class="math">
+\[
+\|v_{k+1}-v_*\|_\infty\le\frac{\gamma}{1-\gamma}\,\Delta .
+\]
+</div>
+<p>由此可以反推所需轮数：要把误差压到 \(\varepsilon\)，需 \(\gamma^k\|v_0-v_*\|_\infty\le\varepsilon\)，即 \(k\ge\ln(\varepsilon/\|v_0-v_*\|_\infty)/\ln\gamma\)。\(\gamma\) 接近 1 时轮数按 \(1/(1-\gamma)\) 量级增长——这是价值迭代在长时域问题上慢的根本原因，也是后面用采样与函数逼近替代整轮扫描的动机之一。脚本对随机 \(u,v\) 验证了压缩比：同一 gridworld、\(\gamma=0.9\) 时 \(\|\mathcal T_*u-\mathcal T_*v\|_\infty/\|u-v\|_\infty=0.658\le0.9\)。</p>
+<p><strong>数值例：同一 gridworld 的价值迭代。</strong>对 §4.1.3 的 4×4 gridworld（\(\gamma=1\)）从 \(v_0=0\) 做价值迭代，脚本显示仅 4 轮就精确收敛到 \(v_*\)（\(-1,-2,-3\) 的最短距离表，与 §4.2 贪心策略的价值一致）。这不是普遍现象：此例中每个状态到终止状态的最短距离至多 3 步，价值信息从终止状态逐层向外传播，4 轮足够。一般问题里 \(\gamma=1\) 没有几何收敛保证，轮数由问题结构决定；\(\gamma&lt;1\) 时则由上面的 \(\gamma^k\) 界控制。</p>
+<p><strong>截断策略迭代的谱系。</strong>在评估与改进之间插入任意多轮评估扫描、或只在部分扫描里加 \(\max\)，得到的都是截断策略迭代（truncated policy iteration），原书指出它们对折扣有限 MDP 都收敛到最优。价值迭代（每轮都加 \(\max\)）与策略迭代（评估到底才改进）是这个谱系的两端；实践中多扫几轮评估再改进常更快。</p>
+<p><strong>例子怎么读（Example 4.3 赌徒问题）。</strong>赌徒本金 \(s\in\{1,\dots,99\}\)，每步下注 \(a\in\{0,1,\dots,\min(s,100-s)\}\)，硬币正面概率 \(p_h\) 时赢得注额、反面输掉注额；到达 100 得奖励 \(+1\) 并终止，到 0 终止无奖励；\(\gamma=1\)。于是 \(v_*(s)\) 就是从本金 \(s\) 出发的最优获胜概率，Bellman 方程是</p>
+<div class="math">
+\[
+v_*(s)=\max_{a\le\min(s,100-s)}
+\bigl[p_hv_*(s+a)+(1-p_h)v_*(s-a)\bigr],
+\]
+</div>
+<p>边界 \(v_*(0)=0\)、\(v_*(100)=1\)。\(p_h=0.4\)（不利赌局）时价值迭代得到的 \(v_*\) 是阶梯状上升曲线，最优下注策略形状奇特：本金 50 时全押，本金 51 时却只押 1（习题 4.8）。原因是获胜概率主要由「能否一口气跨过关键门槛」决定，50 全押有 0.4 概率直接获胜，而分散下注在不利赔率下只会慢慢被磨掉；51 时押 1 即可保留「下一次全押 50」的机会。最优策略不唯一——许多并列的 \(\arg\max\) 构成一族最优策略，这再次提醒：贪心策略的并列处理不是细节。</p>
+<p>习题 4.10 的动作价值版价值迭代同理，把 (4.2) 改写成赋值：\(q_{k+1}(s,a)=\sum_{s',r}p(s',r\mid s,a)\bigl[r+\gamma\max_{a'}q_k(s',a')\bigr]\)。</p>
+<div class="warn"><span class="tag">坑</span><p>价值迭代中间的 \(v_k\) 一般<strong>不是任何策略的价值函数</strong>（它不满足任何 \(\pi\) 的 Bellman 方程），对它贪心得到的策略也没有策略改进定理的单调保证——保证来自 \(\mathcal T_*\) 的压缩性，只在极限处给出最优。把价值迭代的中间策略当作「单调变好」来报告是错的。另一个坑：\(\Delta&lt;\theta\) 停机后输出的贪心策略，其真实价值与 \(v_*\) 的差还要再放大一层（粗略地多一个 \(1/(1-\gamma)\) 因子），\(\theta\) 不能按「可接受的策略损失」直接取。</p></div>
+<hr>
+<h2 id="s-4-5"><span class="num">4.5</span> 异步动态规划：不必整轮扫描</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-5">原文 §4.5</a></p>
+<p>前面所有算法都要整轮扫描状态集。状态集极大时一轮都扫不起：原书的例子是双陆棋超过 \(10^{20}\) 个状态，哪怕每秒更新一百万个状态，一轮扫描也要一千多年。<strong>异步 DP</strong>（asynchronous DP）是原地迭代但不组织成系统扫描：以任意顺序更新状态，用手头现有的其他状态价值；某些状态可以连更多次，另一些暂时不更。</p>
+<p>收敛条件只有一条：<strong>每个状态都必须被无限次更新</strong>，不能从某时起被永久忽略。在此条件下，异步价值迭代（每步选一个状态 \(s_k\) 用 (4.10) 原地更新，序列 \(\{s_k\}\) 甚至可以是随机的）当 \(0\le\gamma&lt;1\) 时保证收敛到 \(v_*\)。直觉仍是压缩性：每次更新把该状态的误差压向「由其他状态当前误差决定」的水平，只要每个状态反复被更新，误差的最大值就被反复乘以 \(\gamma\) 量级的因子而趋于 0。（无折扣回合制情形有例外：某些更新顺序不收敛，但容易避开，见原书脚注。）</p>
+<p>异步的价值不在省计算——总更新量未必更少——而在三点灵活性。其一，不必卡死在一轮扫不完的扫描里才开始改进策略。其二，可以按相关性分配更新：让价值信息沿重要路径优先传播，很少访问或与最优行为无关的状态少更新甚至跳过（第 8 章展开）。其三，可以与真实交互交织：智能体实际访问到哪个状态，就优先更新哪个状态，最新价值又反过来指导行动。这种「把计算聚焦到真正会遇到的状态上」是全书反复出现的主题。</p>
+<hr>
+<h2 id="s-4-6"><span class="num">4.6</span> 广义策略迭代：两个过程互相追赶</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-6">原文 §4.6</a></p>
+<p>把前面所有算法放在一起看，它们都由两个过程组成：<strong>评估</strong>使价值函数与当前策略一致（\(V\to v_\pi\)），<strong>改进</strong>使策略对当前价值函数贪心（\(\pi\to\text{greedy}(V)\)）。策略迭代让两者轮流做到底；价值迭代每步各做一点；异步 DP 把交织粒度细到单个状态。原书把这种「评估与改进以任意粒度交互」的总框架叫<strong>广义策略迭代</strong>（generalized policy iteration，GPI），并指出几乎所有强化学习方法都可以这样理解。</p>
+<p><strong>为什么稳定即最优。</strong>若两个过程都稳定下来不再变化，则 \(V\) 与 \(\pi\) 一致（\(V=v_\pi\)，满足 (4.4)），且 \(\pi\) 对 \(V\) 贪心。把贪心代入 (4.4)：</p>
+<div class="math">
+\[
+\begin{aligned}
+V(s)
+&=\sum_{s',r}p(s',r\mid s,\pi(s))
+\bigl[r+\gamma V(s')\bigr]\\
+&=\max_a\sum_{s',r}p(s',r\mid s,a)
+\bigl[r+\gamma V(s')\bigr],
+\end{aligned}
+\]
+</div>
+<p>即 \(V\) 满足 Bellman 最优性方程 (4.1)，由唯一性 \(V=v_*\)、\(\pi\) 最优。两个过程单独看是互相拆台的：策略一贪心化，旧价值对新策略就不再准确；价值一跟上新策略，策略又可能不再贪心。但合起来它们被推向唯一的联合解 \((\pi_*,v_*)\)——原书的二维示意图里，评估与改进各把系统拉向一条约束线，两线交点就是最优点，拉的方向不垂直，所以路径是锯齿形逼近而不是一步到位。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>算法</th><th>评估粒度</th><th>改进粒度</th></tr></thead>
+<tbody>
+<tr><td>策略迭代</td><td>迭代到（近）收敛</td><td>整轮贪心</td></tr>
+<tr><td>截断策略迭代</td><td>扫若干轮</td><td>整轮贪心</td></tr>
+<tr><td>价值迭代</td><td>每轮扫一遍</td><td>每轮 \(\max\)</td></tr>
+<tr><td>异步 DP</td><td>单个状态</td><td>单个状态</td></tr>
+</tbody></table></div>
+<p>这张表也是后面章节的地图：蒙特卡洛与时序差分方法的区别，很大程度上就是评估过程换成了采样版、改进过程换成了 \(\varepsilon\)-贪心版，GPI 的骨架不变。</p>
+<hr>
+<h2 id="s-4-7"><span class="num">4.7</span> DP 的效率：多项式对指数</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-7">原文 §4.7</a></p>
+<p>DP 看似笨重，复杂度账却很好看。设状态数 \(n\)、动作数 \(k\)：确定性策略共 \(k^n\) 个，逐个搜索是指数级；而 DP 在最坏情况下用关于 \(n,k\) 的<strong>多项式</strong>时间找到最优策略。把账拆开看：一轮扫描要对每个状态、每个动作算一次期望更新，朴素实现每次更新对 \((s',r)\) 求和是 \(O(n|\mathcal R|)\)，一轮共 \(O(k n^2|\mathcal R|)\)；轮数由压缩因子控制，\(\gamma&lt;1\) 时约 \(O\bigl(\frac{1}{1-\gamma}\ln\frac{1}{\varepsilon}\bigr)\) 轮（由 §4.4.1 的轮数公式）。两者都是多项式。线性规划方法也能解 MDP 且最坏保证有时更好，但实际能处理的问题规模比 DP 小约两个数量级；最大的问题只有 DP 可行，实践中 DP 能解数百万状态的 MDP，且通常远快于最坏界，尤其有好的初值时。</p>
+<p>DP 的真正限制是<strong>维数灾难</strong>（curse of dimensionality）：状态数随状态变量个数指数增长。但原书强调这不是 DP 的错——困难内在于问题本身，DP 反而是相对最能扛大状态空间的方法。对大状态空间，异步 DP 更受青睐：一轮同步扫描的计算与内存都可能不可承受，而最优轨迹实际经过的状态可能很少，异步方法可以只在这些状态上花力气。</p>
+<hr>
+<h2 id="s-4-8"><span class="num">4.8</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch04-dynamic-programming.html#s-4-8">原文 §4.8</a></p>
+<p>全章的逻辑链：最优性方程 (4.1)(4.2) 是目标 → 策略评估把 (4.4) 迭代化为 (4.5)，靠 \(\mathcal T_\pi\) 压缩收敛 → 策略改进定理 (4.7)⇒(4.8) 保证贪心化 (4.9) 不变差 → 两者交替是策略迭代，有限步到最优 → 评估截断到一轮是价值迭代 (4.10)，靠 \(\mathcal T_*\) 压缩收敛 → 去掉扫描组织是异步 DP → 全部统一在 GPI 框架下。四种价值函数 \(v_\pi,v_*,q_\pi,q_*\) 对应四组 Bellman 方程、四种期望更新，DP 就是反复执行这些更新直到不再变化。</p>
+<p>最后点出一个贯穿全书的概念：<strong>自举</strong>（bootstrapping）——用后继状态的价值估计来更新当前状态的价值估计，即「用估计更新估计」。DP 需要完整模型，但自举本身不需要；下一章的方法不用模型也不自举，再下一章不用模型但自举，三者的取舍正是后面几章的主线。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(4.1)</td><td>\(v_*\) 的 Bellman 最优性方程</td><td>价值迭代的目标；解唯一</td></tr>
+<tr><td>(4.2)</td><td>\(q_*\) 的 Bellman 最优性方程</td><td>动作价值版更新的源头</td></tr>
+<tr><td>(4.3)</td><td>\(v_\pi\) 的期望形式</td><td>由回报递推取期望</td></tr>
+<tr><td>(4.4)</td><td>\(v_\pi\) 的 Bellman 方程</td><td>线性方程组；评估的目标</td></tr>
+<tr><td>(4.5)</td><td>迭代策略评估更新</td><td>\(\mathcal T_\pi\) 压缩；期望更新</td></tr>
+<tr><td>(4.6)</td><td>\(q_\pi(s,a)\) 一步展开</td><td>改一步的价值；改进的判据</td></tr>
+<tr><td>(4.7)</td><td>策略改进定理的条件</td><td>须对所有状态成立</td></tr>
+<tr><td>(4.8)</td><td>策略改进定理的结论</td><td>严格性随条件传递</td></tr>
+<tr><td>(4.9)</td><td>贪心策略改进</td><td>一步前瞻；并列任选</td></tr>
+<tr><td>(4.10)</td><td>价值迭代更新</td><td>\(\mathcal T_*\) 压缩；截断评估</td></tr>
+</tbody></table></div>
+<p><strong>常见坑汇总。</strong>一，停机阈值 \(\theta\) 控的是相邻两轮变化 \(\Delta\)，真实误差还要乘 \(\gamma/(1-\gamma)\)，\(\gamma\) 近 1 时差两个数量级。二，价值迭代的中间 \(v_k\) 不是任何策略的价值，中间贪心策略无单调保证。三，\(\gamma=1\) 时压缩性证明失效，收敛靠终止保证，策略可能不终止时评估会发散。四，策略迭代判停要防并列动作横跳，应保留已并列最优的旧动作。五，期望更新对全部后继状态取期望，前提是模型 \(p\) 已知；模型未知时不能把采样到的单个后继状态冒充期望，那是后面章节要解决的问题。六，终止状态价值钉死为 0，不参与更新。</p>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch04-dynamic-programming.html">强化学习导论 · 第 4 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

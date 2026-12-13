@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>时序差分学习 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m06.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-6"><span class="num">6</span> 时序差分学习</h1>
+<p>这一章引入全书最核心的一个想法：<strong>用一个猜测去更新另一个猜测</strong>（bootstrapping，自举）。蒙特卡洛（MC）等回合结束、拿到真实回报 \(G_t\) 才更新；动态规划（DP）不等结果、直接用后继状态的估计值更新，但需要环境模型。时序差分（temporal-difference，TD）学习把两者拼起来：像 MC 一样只用原始经验、不要模型；像 DP 一样不等最终结果、拿后继状态的当前估计当目标的一部分。全章的公式只有 10 个编号式 (6.1)–(6.10)，但它们是后面 n 步方法（第 7 章）、TD(\(\lambda\))（第 12 章）和几乎所有现代 RL 算法的共同骨架。先做预测（估计 \(v_\pi\)，§6.1–6.3），再做控制（§6.4–6.7）：Sarsa、Q-learning、Expected Sarsa、Double Q-learning 四个更新式的区别，最后会发现只在「目标里对下一个动作怎么处理」这一处。</p>
+<hr>
+<h2 id="s-6-1"><span class="num">6.1</span> TD 预测：一步目标与 TD 误差</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-1">原文 §6.1</a></p>
+<p><strong>基础知识。</strong>沿用第 3 章记号：\(V\) 是对 \(v_\pi\) 的当前估计（大写 \(V\) 是估计量，小写 \(v_\pi\) 是真值），\(\alpha\in(0,1]\) 是步长，\(\gamma\) 是折扣率，终止状态的价值约定为 0。预测问题是：给定策略 \(\pi\) 产生的经验，估计 \(v_\pi\)。</p>
+<p>MC 的做法是等回报 \(G_t\) 已知后，把 \(V(S_t)\) 朝 \(G_t\) 挪一步。适合非平稳环境的常步长版本（every-visit，每次访问都更新）是</p>
+<div class="math">
+\[
+V(S_t)\leftarrow V(S_t)+\alpha\bigl[G_t-V(S_t)\bigr].
+\]
+<span class="eqtag">(6.1)</span></div>
+<p>TD 只等一步：转移到 \(S_{t+1}\)、拿到 \(R_{t+1}\) 后立刻更新，目标是「一步真实奖励 + 后继状态的当前估计」：</p>
+<div class="math">
+\[
+V(S_t)\leftarrow V(S_t)
++\alpha\bigl[R_{t+1}+\gamma V(S_{t+1})-V(S_t)\bigr].
+\]
+<span class="eqtag">(6.2)</span></div>
+<p>这叫 TD(0) 或一步 TD——它是第 7 章 n 步 TD 与第 12 章 TD(\(\lambda\)) 在 \(n=1\)、\(\lambda=0\) 时的特例。两个更新式长得一模一样，区别只在<strong>目标</strong>（target）：(6.1) 的目标是 \(G_t\)，(6.2) 的目标是 \(R_{t+1}+\gamma V(S_{t+1})\)。理解本章就是理解这两个目标各自的偏差与方差。</p>
+<h3 id="s-6-1-1"><span class="num">6.1.1</span> 两个目标的来历：(6.3) 与 (6.4)</h3>
+<p>为什么这两个目标都「对」？由第 3 章的回报递推 \(G_t=R_{t+1}+\gamma G_{t+1}\)（式 (3.9)），对 \(v_\pi(s)=\mathbb E_\pi[G_t\mid S_t=s]\) 逐步展开：</p>
+<div class="math">
+\[
+\begin{aligned}
+v_\pi(s)
+&=\mathbb E_\pi[G_t\mid S_t=s]\\
+&=\mathbb E_\pi[R_{t+1}+\gamma G_{t+1}\mid S_t=s]
+&&\text{(由 (3.9))}\\
+&=\mathbb E_\pi\bigl[R_{t+1}+\gamma v_\pi(S_{t+1})
+\,\big|\,S_t=s\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(6.3)(6.4)</span></div>
+<p>第二行是 (6.3)，第三行是 (6.4)。最后一步用了塔式法则：先条件在 \(S_{t+1}\) 上，\(\mathbb E_\pi[G_{t+1}\mid S_{t+1}]\) 按定义就是 \(v_\pi(S_{t+1})\)，再对 \(S_{t+1}\) 的分布取期望。(6.4) 正是 Bellman 方程 (3.14) 的期望写法。</p>
+<p>于是三种方法的目标可以统一读：</p>
+<div class="tablewrap"><table>
+<thead><tr><th>方法</th><th>目标</th><th>目标为什么是估计</th></tr></thead>
+<tbody>
+<tr><td>MC (6.1)</td><td>\(G_t\)</td><td>用一个样本回报代替 (6.3) 的期望；无偏，但方差大</td></tr>
+<tr><td>DP</td><td>\(\mathbb E[R_{t+1}+\gamma V(S_{t+1})\mid S_t]\)</td><td>期望由模型精确给出，但 \(v_\pi\) 被估计 \(V\) 代替；自举</td></tr>
+<tr><td>TD(0) (6.2)</td><td>\(R_{t+1}+\gamma V(S_{t+1})\)</td><td>两个原因都有：采样了 (6.4) 的期望，又用 \(V\) 代替 \(v_\pi\)</td></tr>
+</tbody></table></div>
+<p>TD 与 MC 的更新叫<strong>样本更新</strong>（sample update）：只看一个采样到的后继状态。DP 的叫<strong>期望更新</strong>：对所有可能的后继按模型概率加权。样本更新不需要模型，代价是每次只拿到一份带噪的信息。</p>
+<h3 id="s-6-1-2"><span class="num">6.1.2</span> TD 误差 (6.5) 及其期望</h3>
+<p>(6.2) 方括号里的量叫 <strong>TD 误差</strong>：</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}+\gamma V(S_{t+1})-V(S_t).
+\]
+<span class="eqtag">(6.5)</span></div>
+<p>注意时序：\(\delta_t\) 是 \(V(S_t)\) 的误差，但要等看到 \(R_{t+1}\) 和 \(S_{t+1}\) 之后、即 \(t+1\) 时刻才算得出来。它的期望是多少？固定 \(S_t=s\)，\(V\) 视为给定函数，对一步转移取期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E_\pi[\delta_t\mid S_t=s]
+&=\mathbb E_\pi[R_{t+1}+\gamma V(S_{t+1})\mid S_t=s]-V(s)\\
+&=(\mathcal T^\pi V)(s)-V(s),
+\end{aligned}
+\]
+</div>
+<p>其中 \(\mathcal T^\pi\) 是 Bellman 算子（第 3 章 (3.14) 的右端）。也就是说，<strong>TD 误差的期望恰好是 Bellman 残差</strong>：当前估计离满足 Bellman 方程还差多少。两个直接推论：若 \(V=v_\pi\)，则 \(\mathbb E[\delta_t\mid S_t=s]=0\) 对所有 \(s\) 成立——TD 更新在真值处平均不动，这正是它能收敛到 \(v_\pi\) 的原因；若 \(V\) 偏低（残差为正），更新平均向上，反之向下。TD(0) 本质上是在用样本随机地执行「朝 Bellman 方程的不动点走一步」。</p>
+<p><strong>数值例（脚本验算）。</strong>设状态 \(s\) 以概率 \(1/2\) 得奖励 1 并终止，以概率 \(1/2\) 得奖励 0 并转到价值为 4 的状态，\(\gamma=0.9\)。真值 \(v_\pi(s)=\tfrac12\cdot1+\tfrac12\cdot0.9\cdot4=2.3\)。脚本算 \(\mathbb E[\delta_t\mid S_t=s]\)：当 \(V(s)=2.3\) 时为 \(0\)；\(V(s)=0\) 时为 \(2.3\)；\(V(s)=5\) 时为 \(-2.7\)，恰等于 \(v_\pi(s)-V(s)\)。但注意单个 \(\delta_t\) 即使在 \(V=v_\pi\) 时也不为零：两种转移分别给出 \(1-2.3=-1.3\) 与 \(3.6-2.3=1.3\)，只是平均抵消。TD 误差是带噪的残差信号，不是残差本身。</p>
+<h3 id="s-6-1-3"><span class="num">6.1.3</span> MC 误差 = TD 误差的折扣和 (6.6)</h3>
+<p>若 \(V\) 在整个回合内不变（MC 正是如此），MC 误差可以拆成 TD 误差之和。推导是逐项「加一项减一项」的望远镜求和：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t-V(S_t)
+&=R_{t+1}+\gamma G_{t+1}-V(S_t)
+&&\text{(由 (3.9))}\\
+&=\delta_t+\gamma\bigl[G_{t+1}-V(S_{t+1})\bigr]\\
+&=\delta_t+\gamma\delta_{t+1}
++\gamma^2\bigl[G_{t+2}-V(S_{t+2})\bigr]\\
+&\ \vdots\\
+&=\sum_{k=t}^{T-1}\gamma^{k-t}\delta_k,
+\end{aligned}
+\]
+<span class="eqtag">(6.6)</span></div>
+<p>第二行把 \(R_{t+1}-V(S_t)\) 与 \(\gamma V(S_{t+1})\) 凑成 \(\delta_t\)，剩下 \(\gamma[G_{t+1}-V(S_{t+1})]\)；如此递归，直到终止时刻 \(T\)，约定 \(G_T=0\)、\(V(S_T)=0\)，余项消失。(6.6) 说明 MC 更新和 TD 更新用的是同一批误差信号，区别只是<strong>归因方式</strong>：MC 把全部未来 TD 误差的折扣和一次性记到 \(S_t\) 头上；TD(0) 只记第一项 \(\delta_t\)，其余留给未来的状态自己去学。第 7 章的 n 步方法与第 12 章的 TD(\(\lambda\)) 就是在「记几项」之间插值。</p>
+<p><strong>数值例：开车回家（Example 6.1）。</strong>\(\gamma=1\)，奖励是每段路程的耗时。五个状态的「预计还要多久」依次为 \(30,35,15,10,3\) 分钟，每段实际耗时 \(5,15,10,10,3\)，总耗时 43 分钟。脚本验算：MC 误差 \(G_t-V(S_t)\) 依次为 \(13,3,8,3,0\)；TD 误差 \(\delta_t\) 依次为 \(10,-5,5,3,0\)。例如在高速出口处预计还要 15 分钟、实际 23 分钟，MC 误差是 \(+8\)；而 TD 误差是 \(10+10-15=+5\)（下一段用了 10 分钟、到下一状态时预计还要 10 分钟）。逐项验证 (6.6)：从 \(t=0\) 起 TD 误差求和 \(10-5+5+3+0=13\)，正是 MC 误差 13；其余每个 \(t\) 也都相等。TD 的好处在书中的堵车变体里最直观：出发 25 分钟后还堵在高速上、预计还要 25 分钟，此时你已经知道最初的 30 分钟估计太乐观了——TD 立刻把出发状态的估计朝 \(25+25=50\) 挪，MC 却必须等到家。</p>
+<div class="warn"><span class="tag">坑</span><p>(6.6) 要求 \(V\) 在回合内冻结。TD(0) 边走边改 \(V\)，此时等式只是近似，步长越小越准。习题 6.1 的账：若 \(\delta_k\) 用的是 \(k\) 时刻的 \(V_k\)，则 \(G_t-V_t(S_t)=\sum_{k=t}^{T-1}\gamma^{k-t}\delta_k+\sum_{k=t+1}^{T-1}\gamma^{k-t}\bigl[V_k(S_k)-V_{k-1}(S_k)\bigr]\)，多出的正是每个状态在被访问前价值被改动的量。另外 \(\delta_t\) 的下标是 \(t\) 不是 \(t+1\)：它是 \(V(S_t)\) 的误差，只是 \(t+1\) 时刻才可得。</p></div>
+<hr>
+<h2 id="s-6-2"><span class="num">6.2</span> TD 预测的优势与随机游走</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-2">原文 §6.2</a></p>
+<p>这一节没有新编号公式，它回答「拿猜测学猜测，凭什么」。相对 DP：TD 不需要模型。相对 MC：TD 在线、增量——只等一步而不是等回合结束，所以长回合、持续性任务（根本没有回合）都能学；而且每条转移都可学，不像某些 MC 方法要丢弃出现试探动作的回合。</p>
+<p><strong>收敛性。</strong>固定策略 \(\pi\) 时，TD(0) 已被证明收敛到 \(v_\pi\)：常步长足够小时在均值意义下收敛（估计会在真值附近持续波动，波动幅度随 \(\alpha\) 增大）；步长满足随机逼近条件 \(\sum_t\alpha_t=\infty\)、\(\sum_t\alpha_t^2&lt;\infty\)（式 (2.7)）时以概率 1 收敛。证明主要覆盖表格情形与线性函数逼近，§9.4 再展开。</p>
+<p><strong>谁学得更快？</strong>理论上至今没有定论——甚至「更快」该如何形式化都不清楚；但经验上，在随机任务上 TD 通常比常步长 MC 快。例证是随机游走（Example 6.2）：五个非终止状态 A–E 排成一线，每回合从中心 C 出发，每步等概率左移或右移，右端终止得奖励 \(+1\)，其余奖励 0，\(\gamma=1\)。真值是「最终从右端终止的概率」，满足 \(v_i=\tfrac12v_{i-1}+\tfrac12v_{i+1}\)（边界 \(v_0=0,v_6=1\)），解是线性的 \(v_i=i/6\)，即 A–E 依次为 \(\tfrac16,\tfrac26,\tfrac36,\tfrac46,\tfrac56\approx0.167,0.333,0.5,0.667,0.833\)（习题 6.6 的两种算法：解这组线性方程，或用赌徒破产概率）。脚本逐状态验算 Bellman 右端与左端一致。</p>
+<p><strong>数值例（脚本复现）。</strong>初始 \(V(s)=0.5\)，100 个回合、100 次独立运行，报五状态 RMS 误差的平均。TD(0) 在 \(\alpha=0.05,0.1,0.15\) 时分别为 \(0.0380,0.0581,0.0725\)；常步长 MC（every-visit）在 \(\alpha=0.01,0.02,0.03,0.04\) 时分别为 \(0.0966,0.0797,0.0897,0.1018\)。即便 MC 取它试过的最好步长（0.02），误差仍约为 TD 最好步长的两倍——与原书图一致：TD 在此任务上一致地更好。注意两边最优 \(\alpha\) 差了一个量级：MC 的目标 \(G_t\) 方差大（0 或 1），步长必须小；TD 的目标只含一步随机性，可以用大得多的步长。</p>
+<p>习题 6.3 的账顺手算清：原书左图显示第一回合只改了 \(V(A)\)。初始全是 0.5、\(\alpha=0.1\)，只有走 C→B→A→左端终止这一条轨迹能做到：\(V(C)\) 的目标是 \(V(B)=0.5\)、\(V(B)\) 的目标是 \(V(A)=0.5\)，误差都是 0；\(V(A)\) 的目标是 0，误差 \(-0.5\)，故 \(V(A)\) 变为 \(0.5+0.1\times(-0.5)=0.45\)。这也直观展示了 TD 的信息传播速度：终止信号每回合只往回传一格。</p>
+<div class="warn"><span class="tag">坑</span><p>常步长下 TD 的估计不会停在真值上，而是被最近的经验持续扰动（习题 6.5 中 RMS 误差先降后升，一部分源于此，一部分源于初始值 0.5 离真值本就不远）。「收敛」要分清是均值收敛、概率 1 收敛还是误差趋于零。另一个误读是把随机游走的结论当定理：TD 比 MC 快是经验规律与 §6.3 的批量分析，不是普适证明。</p></div>
+<hr>
+<h2 id="s-6-3"><span class="num">6.3</span> TD(0) 的最优性：批量更新与确定性等价</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-3">原文 §6.3</a></p>
+<p>这一节也没有新编号公式，它用<strong>批量更新</strong>（batch updating）把 TD 与 MC 的差别算到底：把已有全部经验当作一批，反复呈现、每遍只按增量之和改一次 \(V\)，直到收敛。两种方法都确定性收敛（\(\alpha\) 足够小），但收敛到不同的答案。</p>
+<p><strong>批量 MC 的不动点。</strong>收敛时每个状态 \(s\) 的总增量为零：\(\sum_{\text{访问 }s}[G_t-V(s)]=0\)，解得 \(V(s)\) 是访问 \(s\) 后实际回报的样本平均。它最小化训练集上的均方误差——在「拟合已见回报」这个意义上是最优的。</p>
+<p><strong>批量 TD 的不动点。</strong>收敛时 \(\sum_{\text{访问 }s}[R_{t+1}+\gamma V(S_{t+1})-V(s)]=0\)。设 \(N(s)\) 为访问 \(s\) 的次数、\(N(s,s')\) 为 \(s\to s'\) 的转移次数、\(\bar r(s,s')\) 为这些转移的平均奖励，两边除以 \(N(s)\) 并按 \(s'\) 分组：</p>
+<div class="math">
+\[
+V(s)=\sum_{s'}\frac{N(s,s')}{N(s)}
+\bigl[\bar r(s,s')+\gamma V(s')\bigr].
+\]
+</div>
+<p>这正是 Bellman 方程，只不过动力学换成了<strong>经验频率构成的最大似然模型</strong>：\(\hat p(s'\mid s)=N(s,s')/N(s)\)。所以批量 TD(0) 收敛到的是这个估计模型下的精确价值，叫<strong>确定性等价估计</strong>（certainty-equivalence estimate）：先估计模型，再假装模型为真去解价值。</p>
+<p><strong>数值例：你来当预测者（Example 6.4）。</strong>八个回合：一个是 A→B（奖励 0）再从 B 终止（奖励 0），其余七个直接从 B 终止，奖励六次为 1、一次为 0。于是 B 共被访问 8 次、回报六个 1 两个 0；A 被访问 1 次、回报 0。脚本验算：批量 MC 给 \(V(B)=6/8=0.75\)、\(V(A)=0\)，训练误差甚至为零（A 的唯一回报被精确拟合）；批量 TD 给 \(V(B)=0.75\)、\(V(A)=0.75\)，因为最大似然模型是「A 以概率 1 转到 B、奖励 0」，而 \(V(B)=0.75\)，故 \(V(A)=0+V(B)\)。若过程真是 Markov 的，后者在未来数据上期望更好——MC 把 A 的那一次倒霉回报当成了 A 的全部信息，TD 则借用了 B 的八次经验。这就是随机游走里 TD 更快的机制：它利用了状态之间的 Markov 结构，MC 没有。</p>
+<p>还有一层计算账：直接算确定性等价估计要存 \(O(n^2)\) 的模型、解 \(O(n^3)\) 的线性方程组（\(n=|\mathcal S|\)）；批量 TD 用 \(O(n)\) 内存、反复扫数据就逼近同一个答案。大状态空间上这往往是唯一可行路线。非批量（在线）TD 不精确到达这个不动点，但可以理解为朝它移动；原书对在线情形的效率优势只说到「目前没有更确定的结论」。</p>
+<p>习题 6.7 的离策略版本顺手写下：行为策略 \(b\)、目标策略 \(\pi\)，重要性采样比 \(\rho_t=\pi(A_t\mid S_t)/b(A_t\mid S_t)\)，更新为 \(V(S_t)\leftarrow V(S_t)+\alpha\rho_t\delta_t\)。只需修正当前动作这一步的分布，因为自举把未来折叠进了 \(V(S_{t+1})\)，不像 MC 要对整条轨迹连乘 \(\rho\)——这是 TD 在离策略学习中方差小得多的根本原因。</p>
+<hr>
+<h2 id="s-6-4"><span class="num">6.4</span> Sarsa：同策略 TD 控制</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-4">原文 §6.4</a></p>
+<p>控制问题沿用广义策略迭代（GPI）：一边估计当前策略的动作价值，一边让策略对估计贪心化。把 §6.1 的状态换成状态—动作对即可——形式上同为带奖励的 Markov 链。\(q_\pi\) 的 Bellman 方程是 \(q_\pi(s,a)=\mathbb E_\pi[R_{t+1}+\gamma q_\pi(S_{t+1},A_{t+1})\mid S_t=s,A_t=a]\)，其中 \(A_{t+1}\sim\pi(\cdot\mid S_{t+1})\)。对期望做一次采样、把 \(q_\pi\) 换成估计 \(Q\)，得到</p>
+<div class="math">
+\[
+\begin{aligned}
+Q(S_t,A_t)\leftarrow Q(S_t,A_t)
++\alpha\bigl[R_{t+1}&+\gamma Q(S_{t+1},A_{t+1})\\
+&-Q(S_t,A_t)\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(6.7)</span></div>
+<p>它用到了五元组 \((S_t,A_t,R_{t+1},S_{t+1},A_{t+1})\)，名字 Sarsa 由此而来。\(S_{t+1}\) 终止时约定 \(Q(S_{t+1},\cdot)=0\)。关键在 \(A_{t+1}\) 是<strong>实际将要执行的下一个动作</strong>，按当前行为策略（通常 \(\varepsilon\)-贪心）选出——所以 Sarsa 估计的是行为策略自己的 \(q_\pi\)，是<strong>同策略</strong>（on-policy）方法：它学的价值把自己的探索行为也算了进去。</p>
+<p><strong>收敛条件。</strong>所有状态—动作对被无限次访问、步长满足 (2.7)、且策略在极限下趋于贪心（例如 \(\varepsilon\)-贪心取 \(\varepsilon=1/t\)），则 Sarsa 以概率 1 收敛到最优策略与 \(q_*\)。实际使用中 \(\varepsilon\) 常取常数，此时收敛到的是 \(\varepsilon\)-贪心策略族里的近最优者，见 §6.5 的悬崖例子。</p>
+<p><strong>例子怎么读：风力网格（Example 6.5）。</strong>7×10 网格，中部有向上的风（各列风力 0,0,0,1,1,1,2,2,1,0），每步奖励 \(-1\) 直到终点，\(\gamma=1\)。\(\varepsilon=0.1\)、\(\alpha=0.5\)、\(Q\) 初始为 0 的 Sarsa 在 8000 步内早已找到最优贪心策略（最短 15 步）；但 \(\varepsilon\)-贪心探索使平均回合长度停在约 17 步。MC 在这里很难用：某个策略可能让回合永不终止，MC 就永远等不到回报；Sarsa 边走边学，回合内就能改掉坏策略。</p>
+<div class="warn"><span class="tag">坑</span><p>Sarsa 的更新必须等 \(A_{t+1}\) 选出来才能做，且选 \(A_{t+1}\) 用的是更新前的 \(Q\)。实现时顺序是：执行 \(A\) 得 \((R,S')\)，按当前 \(Q\) 从 \(S'\) 选 \(A'\)，再用 (6.7) 更新 \(Q(S,A)\)，然后 \(S\leftarrow S',A\leftarrow A'\)。把 \(A'\) 换成 \(\arg\max\) 就不再是 Sarsa，而是下一节的 Q-learning。习题 6.8 是 (6.6) 的动作价值版：\(G_t-Q(S_t,A_t)=\sum_k\gamma^{k-t}\delta_k\)，其中 \(\delta_k\) 用 (6.7) 的方括号，证明与 §6.1.3 完全平行。</p></div>
+<hr>
+<h2 id="s-6-5"><span class="num">6.5</span> Q-learning：离策略 TD 控制</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-5">原文 §6.5</a></p>
+<p>Q-learning 的目标直接来自 Bellman 最优性方程 (3.20)：\(q_*(s,a)=\mathbb E[R_{t+1}+\gamma\max_{a'}q_*(S_{t+1},a')\mid S_t=s,A_t=a]\)。对转移采样一次、把 \(q_*\) 换成估计 \(Q\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q(S_t,A_t)\leftarrow Q(S_t,A_t)
++\alpha\bigl[R_{t+1}&+\gamma\max_a Q(S_{t+1},a)\\
+&-Q(S_t,A_t)\bigr].
+\end{aligned}
+\]
+<span class="eqtag">(6.8)</span></div>
+<p>与 Sarsa (6.7) 对比，唯一差别在目标里 \(Q(S_{t+1},A_{t+1})\) 换成了 \(\max_aQ(S_{t+1},a)\)：不再用实际执行的下一个动作，而用「假定下一步贪心」的价值。于是 \(Q\) 直接逼近 \(q_*\)，与行为策略无关——行为策略只决定哪些 \((s,a)\) 被访问、被更新。只要所有对持续被更新、步长满足随机逼近的变体条件，\(Q\) 以概率 1 收敛到 \(q_*\)。这正是它叫<strong>离策略</strong>（off-policy）的原因（习题 6.11）：目标策略是贪心策略，行为策略可以是 \(\varepsilon\)-贪心等任何探索策略，两者不必一致。</p>
+<p>习题 6.12 的账：若行为策略本身贪心，则 \(A_{t+1}\) 就是 \(\arg\max_aQ(S_{t+1},a)\)（并列时取决于破平局规则），Sarsa 与 Q-learning 的更新数值相同、动作选择也相同——差别只在 \(\varepsilon&gt;0\) 探索时显现。注意一个细节：Sarsa 的 \(A_{t+1}\) 在更新 \(Q(S_t,A_t)\) 之前按旧 \(Q\) 选定；Q-learning 的 \(\max\) 也用更新前的 \(Q\)。当 \(S_{t+1}=S_t\) 时两者仍一致，因为 \(\max\) 取的也是更新前的表。</p>
+<p><strong>例子怎么读：悬崖行走（Example 6.6）。</strong>4×12 网格，每步奖励 \(-1\)，踩进悬崖奖励 \(-100\) 并被送回起点，\(\gamma=1\)，两者都用 \(\varepsilon=0.1\) 的 \(\varepsilon\)-贪心行为。Q-learning 学到的是最优策略的价值——贴着悬崖边走的最短路；但行为上 \(\varepsilon\)-贪心偶尔随机一步就掉下去，在线表现反而差。Sarsa 学的是 \(\varepsilon\)-贪心策略自己的价值，它「知道」自己会探索，于是选了绕远但安全的那条路，在线回报更高。若 \(\varepsilon\) 逐渐衰减到 0，两者渐近都收敛到最优策略，差别消失。这一例的教训是：<strong>学到的价值对应哪个策略，与在线表现对应哪个策略，是两件事</strong>；评估算法时先问清测的是渐近最优性还是学习途中的回报。</p>
+<hr>
+<h2 id="s-6-6"><span class="num">6.6</span> Expected Sarsa：把采样换成期望</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-6">原文 §6.6</a></p>
+<p>Sarsa 目标里的 \(Q(S_{t+1},A_{t+1})\) 对 \(A_{t+1}\) 只采了一个样本。Expected Sarsa 把这一步采样换成对目标策略 \(\pi\) 的期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q(S_t,A_t)\leftarrow Q(S_t,A_t)
++\alpha\Bigl[R_{t+1}
+&+\gamma\,\mathbb E_\pi\bigl[Q(S_{t+1},A_{t+1})\mid S_{t+1}\bigr]\\
+&-Q(S_t,A_t)\Bigr]\\
+=Q(S_t,A_t)+\alpha\Bigl[R_{t+1}
+&+\gamma\sum_a\pi(a\mid S_{t+1})Q(S_{t+1},a)\\
+&-Q(S_t,A_t)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(6.9)</span></div>
+<p><strong>与 Sarsa、Q-learning 的关系。</strong>给定 \(S_{t+1}\)，Sarsa 目标中 \(Q(S_{t+1},A_{t+1})\) 的条件期望正是 (6.9) 的求和项，所以 Expected Sarsa 是 Sarsa 目标对 \(A_{t+1}\) 取期望后的版本：期望相同，方差少了「抽中哪个 \(A_{t+1}\)」那一份。反过来，若 \(\pi\) 取贪心策略，求和退化为 \(\max_aQ(S_{t+1},a)\)，(6.9) 就变成 Q-learning (6.8)。所以三者是同一个模板：目标里对下一个动作分别做<strong>采样、按 \(\pi\) 求期望、取 \(\max\)</strong>。当行为策略与 \(\pi\) 不同时 Expected Sarsa 是离策略的（原书的呈现方式）；同策略使用也完全可以。</p>
+<p><strong>数值例（脚本验算）。</strong>设 \(S_{t+1}\) 处两个动作的 \(Q\) 值为 \(0\) 与 \(10\)，\(\pi\) 是 \(\varepsilon=0.1\) 的 \(\varepsilon\)-贪心：贪心动作概率 \(0.95\)、另一动作 \(0.05\)。Expected Sarsa 的后继项是 \(0.05\times0+0.95\times10=9.5\)；Q-learning 的是 \(\max=10\)；Sarsa 的是随机抽到的 \(0\) 或 \(10\)，期望同为 \(9.5\)，但方差为 \(0.95\times10^2-9.5^2=4.75\)。Expected Sarsa 把这份方差整份消掉，代价是每步多算一个对动作的求和。方差小意味着可以用更大的步长：悬崖行走中转移是确定性的、随机性全来自策略，此时 Expected Sarsa 甚至可取 \(\alpha=1\) 而不损害渐近表现，Sarsa 却必须用小 \(\alpha\)。原书图 6.3 显示它在悬崖任务上保留了 Sarsa 相对 Q-learning 的在线优势，又在一大段 \(\alpha\) 范围内优于 Sarsa。</p>
+<div class="key"><span class="tag">结果</span><p>(6.7)(6.8)(6.9) 的差别只有目标的后继项：\(Q(S_{t+1},A_{t+1})\)（采样）、\(\max_aQ(S_{t+1},a)\)（贪心）、\(\sum_a\pi(a\mid S_{t+1})Q(S_{t+1},a)\)（期望）。选哪个，等于选「假设下一步按什么策略行动」：实际行为、贪心、还是指定的 \(\pi\)。Expected Sarsa 包含 Q-learning 为特例、是 Sarsa 的降方差版，除每步多一次求和外几乎全面占优。</p></div>
+<hr>
+<h2 id="s-6-7"><span class="num">6.7</span> 最大化偏差与 Double Q-learning</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-7">原文 §6.7</a></p>
+<p>本章所有控制算法都在目标或策略里用了 \(\max\)：Q-learning 显式地 \(\max\)，Sarsa 的 \(\varepsilon\)-贪心隐式地 \(\max\)。问题在于 \(\max\) 作用在<strong>带噪的估计</strong>上。</p>
+<h3 id="s-6-7-1"><span class="num">6.7.1</span> 偏差的证明</h3>
+<p>设某状态各动作真值 \(q(s,a)\) 全为 0，估计 \(Q(s,a)\) 无偏但有噪声、有的高有的低。真值的 \(\max\) 是 0，估计的 \(\max\) 却系统性为正。一般地，设 \(a^*=\arg\max_aq(s,a)\)，则逐点有 \(\max_aQ(s,a)\ge Q(s,a^*)\)，取期望并用无偏性 \(\mathbb E[Q(s,a^*)]=q(s,a^*)=\max_aq(s,a)\)，得</p>
+<div class="math">
+\[
+\mathbb E\bigl[\max_aQ(s,a)\bigr]\ge\max_aq(s,a).
+\]
+</div>
+<p>这就是 Jensen 不等式对凸函数 \(\max\) 的特例。只要估计有噪声且动作不止一个，不等式通常严格成立，叫<strong>最大化偏差</strong>（maximization bias）：用同一批样本既选出「最好的动作」、又估计它的价值，选出的动作恰恰是被噪声抬高的那个。</p>
+<p><strong>例子怎么读（Example 6.7）。</strong>两个非终止状态 A、B。A 处选 right 立即终止、奖励 0；选 left 到 B（奖励 0），B 处有很多动作，每个都立即终止、奖励服从均值 \(-0.1\)、方差 1 的正态分布。所以 left 的真实期望回报是 \(-0.1\)，永远不该选。但 Q-learning 的目标里 \(\max_aQ(B,a)\) 被最大化偏差抬成正数，B 看起来有利可图，于是它长期偏爱 left：\(\varepsilon=0.1,\alpha=0.1,\gamma=1\) 时，即使渐近状态下选 left 的频率也比最优的 5%（\(\varepsilon\)-贪心的探索下限）高出约 5 个百分点。</p>
+<p><strong>数值例（脚本验算）。</strong>把 B 的情形简化为老虎机：10 个动作、估计是独立标准正态噪声。200000 次模拟得 \(\mathbb E[\max_aQ_1(a)]\approx1.5379\)，而真值 \(\max\) 为 0，偏差约 \(+1.54\)。若真值全为 \(-0.1\)（对应 Example 6.7），\(\mathbb E[\max_aQ_1(a)]\approx1.4373\)，仍远大于 0——B 明明是亏的，估计却说它大赚。动作越多、噪声越大，偏差越大。</p>
+<h3 id="s-6-7-2"><span class="num">6.7.2</span> Double 学习与 (6.10)</h3>
+<p>修法是把「选动作」和「估价值」拆到两份独立估计上。维护 \(Q_1,Q_2\)，用 \(Q_1\) 选 \(A^*=\arg\max_aQ_1(a)\)，用 \(Q_2\) 估它的价值 \(Q_2(A^*)\)。若 \(Q_2\) 与 \(Q_1\) 独立且对每个动作无偏，则先条件在 \(Q_1\) 上（此时 \(A^*\) 是确定的）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbb E\bigl[Q_2(A^*)\mid Q_1\bigr]
+&=q(A^*),\\
+\mathbb E\bigl[Q_2(A^*)\bigr]
+&=\mathbb E\bigl[q(A^*)\bigr].
+\end{aligned}
+\]
+</div>
+<p>即对「被选中的那个动作」的真值无偏。注意它估的不是 \(\max_aq(a)\)：\(A^*\) 可能因噪声选错，故 \(\mathbb E[q(A^*)]\le\max_aq(a)\)，相对最大值是轻微低估——用可控的低估换掉系统性的高估。脚本验算同一老虎机：\(\mathbb E[Q_2(\arg\max_aQ_1(a))]\approx0.0011\)（真值 0）；真值 \(-0.1\) 时约为 \(-0.0973\)，偏差基本消除。</p>
+<p>推广到 MDP 就是 Double Q-learning：每步抛硬币决定更新哪张表。若更新 \(Q_1\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+Q_1(S_t,A_t)\leftarrow Q_1(S_t,A_t)
++\alpha\Bigl[R_{t+1}
+&+\gamma Q_2\bigl(S_{t+1},
+\arg\max_aQ_1(S_{t+1},a)\bigr)\\
+&-Q_1(S_t,A_t)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(6.10)</span></div>
+<p>硬币反面则交换 \(Q_1,Q_2\) 的角色。行为策略可用两表之和（或平均）做 \(\varepsilon\)-贪心。每步只更新一张表，所以内存翻倍、每步计算量不变。在 Example 6.7 上，Double Q-learning 选 left 的频率基本贴着 5% 的探索下限，最大化偏差的危害被消除。同理有 Double Sarsa 与 Double Expected Sarsa；习题 6.13 的 \(\varepsilon\)-贪心目标版：更新 \(Q_1\) 时后继项为 \(\sum_a\pi_1(a\mid S_{t+1})Q_2(S_{t+1},a)\)，其中 \(\pi_1\) 是对 \(Q_1\) 的 \(\varepsilon\)-贪心策略，交换角色同理。</p>
+<div class="warn"><span class="tag">坑</span><p>Double Q-learning 不是「两张表都取 \(\max\) 再平均」，那仍有偏差；关键是 \(\arg\max\) 与取值必须来自<strong>不同</strong>的表，且两表用不重叠的经验更新以保持近似独立。另一个误读是以为偏差只来自 \(\max\) 出现在目标里：\(\varepsilon\)-贪心的策略改进同样含 \(\max\)，Sarsa 也有最大化偏差，只是通常较轻。</p></div>
+<hr>
+<h2 id="s-6-8"><span class="num">6.8</span> 博弈、后状态与其他特例</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-8">原文 §6.8</a></p>
+<p>这一节没有编号公式，它指出一类可利用结构加速的任务。常规价值函数评估「轮到我行动」的状态；但在棋类博弈里，知道自己落子后的局面、却不知道对手如何应招。评估<strong>落子后局面</strong>的函数叫后状态价值函数（afterstate value function），后状态即动作的即时效果已经确定、环境（对手）的随机响应尚未发生的状态。</p>
+<p>效率来自共享：不同的（局面，落子）对可能导向同一个后局面，动作价值函数要分别学两遍，后状态价值函数学一次、两处自动一致，经验直接迁移。前提是知道动力学的前半段——自己动作的即时效果（如棋盘规则、排队系统中把顾客派给哪台服务器）——而不需要知道后半段。习题 6.14 的租车问题同理：夜间调车决策的即时效果（两地车辆数）已知，次日需求随机，后状态表示能把许多等价的调车动作合并。本节的一般教训是：状态表示里若含有已知的确定性结构，把价值函数定义在后状态上等于免费获得一份模型知识；但本章的统一框架不依赖它。</p>
+<hr>
+<h2 id="s-6-9"><span class="num">6.9</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch06-temporal-difference-learning.html#s-6-9">原文 §6.9</a></p>
+<p>全章逻辑链：MC 目标 \(G_t\)（6.1）与 TD 目标 \(R_{t+1}+\gamma V(S_{t+1})\)（6.2）都源于 \(v_\pi\) 的两种展开（6.3)(6.4）；TD 误差 \(\delta_t\)（6.5）的期望是 Bellman 残差，MC 误差是 TD 误差的折扣和（6.6）；批量 TD 收敛到确定性等价估计，这解释了它比 MC 高效；控制上把状态换成状态—动作对，得到 Sarsa（6.7，同策略）、Q-learning（6.8，离策略）、Expected Sarsa（6.9，三者统一）；\(\max\) 作用于噪声估计产生最大化偏差，Double Q-learning（6.10）用两份估计拆开选与估。本章的方法是「一步、表格、无模型」版 TD；接下来第 7 章扩到 n 步、第 8 章加入模型、第二部分扩到函数逼近，驱动它们的始终是 TD 误差。另有一条本章未展开的控制路线是 actor–critic（第 13 章）。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(6.1)</td><td>常步长 MC 更新</td><td>目标 \(G_t\)；无偏、高方差、等回合结束</td></tr>
+<tr><td>(6.2)</td><td>TD(0) 更新</td><td>目标 \(R_{t+1}+\gamma V(S_{t+1})\)；采样 + 自举</td></tr>
+<tr><td>(6.3)</td><td>\(v_\pi\) 的回报展开</td><td>由 (3.9)；MC 目标的来历</td></tr>
+<tr><td>(6.4)</td><td>\(v_\pi\) 的 Bellman 展开</td><td>塔式法则；DP/TD 目标的来历</td></tr>
+<tr><td>(6.5)</td><td>TD 误差 \(\delta_t\)</td><td>期望 = Bellman 残差；\(t+1\) 时刻可得</td></tr>
+<tr><td>(6.6)</td><td>MC 误差 = TD 误差折扣和</td><td>需 \(V\) 回合内冻结；归因方式之别</td></tr>
+<tr><td>(6.7)</td><td>Sarsa 更新</td><td>同策略；用实际的 \(A_{t+1}\)</td></tr>
+<tr><td>(6.8)</td><td>Q-learning 更新</td><td>离策略；目标取 \(\max\)，直逼 \(q_*\)</td></tr>
+<tr><td>(6.9)</td><td>Expected Sarsa 更新</td><td>对 \(\pi\) 求期望；含 Q-learning 为特例</td></tr>
+<tr><td>(6.10)</td><td>Double Q-learning 更新</td><td>\(\arg\max\) 与取值分属两表；消最大化偏差</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：把 \(V\)（估计）与 \(v_\pi\)（真值）、\(Q\) 与 \(q_\pi/q_*\) 混写；忘记终止状态价值为 0、更新时仍去读 \(Q(S_{t+1},\cdot)\)；Sarsa 里先更新再选 \(A_{t+1}\)，顺序颠倒；以为 Q-learning 离策略就不需要覆盖所有状态—动作对；用常步长却期待估计停在真值上；把悬崖行走里 Q-learning 的在线表现差误读为「没学到最优」；Double Q-learning 两表都取 \(\max\)。还有一条贯穿全章：TD 目标带偏差（因为 \(V\ne v_\pi\)），但偏差随估计改善而消失，这与 MC 目标的无偏高方差是两种不同的误差结构。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch06-temporal-difference-learning.html">强化学习导论 · 第 6 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>
