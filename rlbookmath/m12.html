@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>资格迹 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m12.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-12"><span class="num">12</span> 资格迹</h1>
+<p>第 7 章用 n 步回报在一步 TD 与蒙特卡洛之间插值，代价是存下最近 n 个特征、更新延迟 n 步。这一章换一种插值方式：把<strong>所有</strong> n 步回报按几何权重平均，得到 λ-回报（§12.1）；再证明这个「向前看」的目标可以等价地（或近似地）改写成「向后看」的实现——维护一个与权重同维的短期记忆向量 \(\mathbf z_t\)（资格迹），每步用当前 TD 误差乘上它更新全部权重，这就是 TD(λ)（§12.2）。全章的主线就是这对概念：<strong>前向视图</strong>（forward view）定义「想学什么」，<strong>后向视图</strong>（backward view）给出「怎么便宜地学」。中间几节把等价性一步步收紧：截断 λ-回报（§12.3）、每步重做全部更新的在线 λ-回报（§12.4）、与之<em>精确</em>等价的 true online TD(λ)（§12.5）、以及星号节 §12.6 里荷兰迹在纯蒙特卡洛中自然出现的推导。后半章把同一套机制搬到动作价值（Sarsa(λ)，§12.7）、可变 \(\lambda_t,\gamma_t\)（§12.8）、离策略（§12.9–12.11）。全章编号公式 (12.1)–(12.30) 逐式推导；原书未编号但关键的式子由伴读自编号（伴 1）–（伴 10），带「伴」字的不是原书编号。数值例由脚本验算，数字照抄脚本输出。</p>
+<hr>
+<h2 id="s-12-1"><span class="num">12.1</span> λ-回报</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-1">原文 §12.1</a></p>
+<p><strong>基础知识。</strong>沿用第 9、10 章的函数逼近设定：\(\hat v(s,\mathbf w)\) 是参数化价值估计，\(T\) 是回合终止时刻（持续性问题可视为 \(T=\infty\)），\(\gamma\) 是折扣率。第 7 章的 n 步回报推广到任意参数化逼近器是</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq{}&amp;R_{t+1}+\gamma R_{t+2}+\cdots
++\gamma^{n-1}R_{t+n}\\
+&amp;+\gamma^n\hat v(S_{t+n},\mathbf w_{t+n-1}),
+\qquad 0\le t\le T-n.
+\end{aligned}
+\]
+<span class="eqtag">(12.1)</span></div>
+<p>读法与 (10.4) 相同：前 n 步用真实奖励、之后自举，自举用手边最新一版权重 \(\mathbf w_{t+n-1}\)。本节的新观察只有一句：<strong>既然每个 n 步回报都是合法的更新目标，它们的任意加权平均（权重为正、和为 1）也是合法目标</strong>。例如 \(\tfrac12G_{t:t+2}+\tfrac12G_{t:t+4}\)。理由是复合回报继承了单个 n 步回报的误差收缩性质（第 7 章 (7.3) 的同类结论）：目标对当前估计的依赖被 \(\gamma^n\) 量级的因子压小，平均后依然如此。这类「平均多个简单更新」的更新叫复合更新（compound update），它的备份图就是各分量备份图并排、上加横线、下标权重。复合更新只能在最长的分量完成时执行——上面那个例子要等到 \(t+4\)——所以最长分量的长度直接决定延迟，这是后面所有取舍的源头。</p>
+<h3 id="s-12-1-1"><span class="num">12.1.1</span> λ-回报 (12.2)(12.3)：几何加权全部 n</h3>
+<p>TD(λ) 对应的平均方式是：<strong>包含全部 n 步回报，权重正比于 \(\lambda^{n-1}\)</strong>，其中 \(\lambda\in[0,1)\) 是迹衰减参数。几何级数 \(\sum_{n\ge1}\lambda^{n-1}=1/(1-\lambda)\)，所以归一化因子是 \((1-\lambda)\)，得到 λ-回报</p>
+<div class="math">
+\[
+G_t^\lambda\doteq(1-\lambda)\sum_{n=1}^{\infty}
+\lambda^{n-1}G_{t:t+n}.
+\]
+<span class="eqtag">(12.2)</span></div>
+<p>权重逐项读：一步回报权重 \(1-\lambda\) 最大，两步 \((1-\lambda)\lambda\)，三步 \((1-\lambda)\lambda^2\)，每多看一步权重乘 \(\lambda\)。回合在 \(T\) 终止后，所有 \(n&gt;T-t\) 的 n 步回报都等于完整回报 \(G_t\)（自举项落在终止状态、取 0），把这段尾巴合并：尾部权重是 \((1-\lambda)\sum_{n=T-t}^{\infty}\lambda^{n-1}=\lambda^{T-t-1}\)，于是</p>
+<div class="math">
+\[
+G_t^\lambda=(1-\lambda)\sum_{n=1}^{T-t-1}
+\lambda^{n-1}G_{t:t+n}+\lambda^{T-t-1}G_t.
+\]
+<span class="eqtag">(12.3)</span></div>
+<p>两个端点立刻读出：\(\lambda=1\) 时主和消失（每项带因子 \(1-\lambda=0\)），只剩 \(G_t\)，即蒙特卡洛；\(\lambda=0\) 时只有 \(n=1\) 项存活（约定 \(0^0=1\)），即一步 TD。中间的 \(\lambda\) 给出连续谱。注意 (12.3) 里完整回报的权重 \(\lambda^{T-t-1}\) 随剩余步数指数衰减——离终点越远，蒙特卡洛成分越被稀释，这是 λ-回报与「等回合结束再学」的本质区别。</p>
+<p><strong>数值例（脚本验算）。</strong>\(\lambda=0.8\)、剩余 5 步（\(T-t=5\)）时，(12.3) 的权重依次是 \(0.2,\ 0.16,\ 0.128,\ 0.1024\)，完整回报的残余权重 \(0.8^4=0.4096\)，总和恰为 1。残余权重不小，是因为回合只剩 5 步、尾巴被合并了；持续性问题里权重按 \((1-\lambda)\lambda^{n-1}\) 无限铺开。\(\lambda\) 的「有效视野」常用 \(1/(1-\lambda)\) 刻画（几何分布的均值）：\(\lambda=0.8\) 时为 5 步。习题 12.2 问的半衰期 \(\tau\) 由 \(\lambda^\tau=\tfrac12\) 解出 \(\tau=\ln\tfrac12/\ln\lambda\)：脚本算得 \(\lambda=0.5\) 时 \(\tau=1\)、\(\lambda=0.9\) 时 \(\tau\approx6.579\)、\(\lambda=0.95\) 时 \(\tau\approx13.513\)。调 \(\lambda\) 时想「希望信用分配回望多少步」，用 \(\tau\) 或 \(1/(1-\lambda)\) 比直接想 \(\lambda\) 的数值直观得多。</p>
+<h3 id="s-12-1-2"><span class="num">12.1.2</span> 递归形式（伴 1）与离线 λ-回报算法 (12.4)</h3>
+<p>习题 12.1 要求把 (12.2) 写成递归式。把 (12.1) 代入 (12.2)，按第一步奖励与后续拆开：每个 \(G_{t:t+n}=R_{t+1}+\gamma G_{t+1:t+n}\)（\(n\ge2\)；\(n=1\) 时 \(G_{t:t+1}=R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)\)）。加权求和后 \(R_{t+1}\) 的系数是 \((1-\lambda)\sum\lambda^{n-1}=1\)；\(n=1\) 项贡献 \((1-\lambda)\gamma\hat v(S_{t+1},\mathbf w_t)\)；\(n\ge2\) 项提出 \(\gamma\lambda\) 后正好是 \(G_{t+1}^\lambda\) 的定义。于是</p>
+<div class="math">
+\[
+G_t^\lambda=R_{t+1}+\gamma\Bigl[(1-\lambda)
+\hat v(S_{t+1},\mathbf w_t)+\lambda G_{t+1}^\lambda\Bigr].
+\]
+<span class="eqtag">（伴 1）</span></div>
+<p>（伴 1）是全章最值得记住的一行：λ-回报等于「一步奖励 + 折扣后的混合后继」，混合比例是 \((1-\lambda)\) 份自举估计、\(\lambda\) 份下一步的 λ-回报。\(\lambda=0\) 退回一步目标，\(\lambda=1\) 退回普通回报递归 \(G_t=R_{t+1}+\gamma G_{t+1}\)。后面 §12.8 的可变参数版、§12.9 的离策略版，都是在（伴 1）的骨架上改系数。</p>
+<p>第一个用 λ-回报的算法是<strong>离线 λ-回报算法</strong>：回合内冻结 \(\mathbf w\)，回合结束后对每个时刻用半梯度规则朝 λ-回报更新一次，</p>
+<div class="math">
+\[
+\mathbf w_{t+1}=\mathbf w_t+\alpha\Bigl[G_t^\lambda
+-\hat v(S_t,\mathbf w_t)\Bigr]\nabla\hat v(S_t,\mathbf w_t),
+\qquad t=0,\dots,T-1.
+\]
+<span class="eqtag">(12.4)</span></div>
+<p>注意 (12.4) 里所有 \(G_t^\lambda\) 中的自举都用回合开始时那一版 \(\mathbf w\)（离线），更新按 \(t\) 顺序依次作用、后一次更新看到前一次改过的 \(\mathbf w_t\)，但目标不变。19 状态随机游走（例 7.1）上的实测（图 12.3）：离线 λ-回报与 n 步方法性能相当，两者都在中间的自举参数处最优，λ 版在最优处略好、高 \(\alpha\) 处也更稳。至此全是前向视图：站在每个状态向前看、决定更新，未来状态被反复处理。下一节的后向视图把计算方向整个翻过来。</p>
+<div class="warn"><span class="tag">坑</span><p>(12.2) 的无穷和在 \(\lambda=1\) 时不成立（归一化因子为 0、级数发散），\(\lambda=1\) 的含义要从 (12.3) 读；实现时也应按 (12.3) 或（伴 1）递归算，不要对 (12.2) 截断求和了事——截断版是 §12.3 的另一个算法。另外 (12.4) 是离线的：回合内不改 \(\mathbf w\)，不要把它的目标与在线更新混写。</p></div>
+<hr>
+<h2 id="s-12-2"><span class="num">12.2</span> TD(λ)</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-2">原文 §12.2</a></p>
+<p><strong>基础知识。</strong>TD(λ) 是资格迹的原始形态：每步都更新（在线）、计算均匀摊在时间里、可用于持续性问题。它近似 §12.1 的离线 λ-回报算法，本节先给出机制，再用习题 12.3、12.4 的等式说明「近似」到底近似在哪里。</p>
+<h3 id="s-12-2-1"><span class="num">12.2.1</span> 资格迹 (12.5)、TD 误差 (12.6)、更新 (12.7)</h3>
+<p>资格迹 \(\mathbf z_t\in\mathbb R^d\) 与权重 \(\mathbf w_t\) 同维：\(\mathbf w\) 是长期记忆，\(\mathbf z\) 是短期记忆。回合开始清零，每步先按 \(\gamma\lambda\) 衰减、再加上当前价值梯度：</p>
+<div class="math">
+\[
+\mathbf z_{-1}=\mathbf 0,\qquad
+\mathbf z_t=\gamma\lambda\mathbf z_{t-1}
++\nabla\hat v(S_t,\mathbf w_t),\qquad 0\le t\le T.
+\]
+<span class="eqtag">(12.5)</span></div>
+<p>把递推展开，\(\mathbf z_t=\sum_{k=0}^{t}(\gamma\lambda)^{t-k}\nabla\hat v(S_k,\mathbf w_k)\)：过去每个状态的梯度都在迹里，年龄每多一步权重乘 \(\gamma\lambda\)。线性情形 \(\nabla\hat v=\mathbf x_t\)，迹就是过去特征向量的衰减和。分量 \(z_{t,i}\) 大，说明 \(w_i\) 最近参与过估值、且参与程度高——它「有资格」在强化信号到来时被修改。强化信号是每步的一步 TD 误差</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)
+-\hat v(S_t,\mathbf w_t),
+\]
+<span class="eqtag">(12.6)</span></div>
+<p>更新是标量误差乘向量迹：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}=\mathbf w_t+\alpha\delta_t\mathbf z_t.
+\]
+<span class="eqtag">(12.7)</span></div>
+<p>顺序不能乱：先按 (12.5) 把当前梯度并入迹，再算 (12.6)，最后 (12.7)。\(\lambda=0\) 时 \(\mathbf z_t=\nabla\hat v(S_t,\mathbf w_t)\)，(12.7) 退回第 9 章半梯度 TD(0)（表格情形即 (6.2)），这就是「TD(0)」名字的来历。\(\lambda=1\) 时迹只按 \(\gamma\) 衰减：\(\delta_t\) 里未折扣的 \(R_{t+1}\) 被传回 \(k\) 步前的状态时恰好乘上 \(\gamma^k\)，与回报中奖励的折扣一致——这是 TD(1) 能等效蒙特卡洛的算术原因。\(\gamma=\lambda=1\) 时迹不衰减，回合制无折扣任务上即蒙特卡洛，但可以在线、可以在持续性折扣任务上跑，这是它比第 5 章蒙特卡洛多出的适用范围。</p>
+<h3 id="s-12-2-2"><span class="num">12.2.2</span> 与离线 λ-回报的关系：冻结权重时精确相等</h3>
+<p>习题 12.3、12.4 给出关键等式。固定 \(\mathbf w\) 不变时，由（伴 1）逐层展开可得 \(G_t^\lambda-\hat v(S_t,\mathbf w)=\sum_{k=t}^{T-1}(\gamma\lambda)^{k-t}\delta_k\)（\(\delta_k\) 全部用同一版 \(\mathbf w\) 算）：每展开一层多出一项 \(\delta\)、系数多乘 \(\gamma\lambda\)，终止处 \(\hat v=0\) 使尾巴消失。于是离线算法 (12.4) 一个回合的总更新是 \(\alpha\sum_t\nabla\hat v(S_t)\sum_{k\ge t}(\gamma\lambda)^{k-t}\delta_k\)；交换求和次序（按 \(\delta_k\) 收集），\(\delta_k\) 的系数变成 \(\alpha\sum_{t\le k}(\gamma\lambda)^{k-t}\nabla\hat v(S_t)=\alpha\mathbf z_k\)，正是 TD(λ) 在权重冻结时每步更新 \(\alpha\delta_k\mathbf z_k\) 的总和。<strong>脚本验算：</strong>随机 4 维线性特征、6 步回合、\(\gamma=0.9\)、\(\lambda=0.7\)、\(\alpha=0.1\)，两种算法的总更新向量逐分量相同 \((0.075129,\ 0.061450,\ 0.199394,\ 0.169603)\)，最大差 \(2.8\times10^{-17}\)（浮点舍入量级）。差别只来自在线版每步真的改 \(\mathbf w\)、后续 \(\delta\) 与梯度随之变化——\(\alpha\) 小时差别小，\(\alpha\) 大时 TD(λ) 可能明显差于离线版甚至不稳定（图 12.6）。这正是 §12.4、§12.5 要修的东西。</p>
+<h3 id="s-12-2-3"><span class="num">12.2.3</span> 线性 TD(λ) 的误差界 (12.8)</h3>
+<p>同策略、线性逼近、步长按 (2.7) 衰减时，TD(λ) 收敛（到依赖 \(\lambda\) 的不动点，非最小误差点）。第 9 章的界 (9.14) 推广为：持续性折扣情形下渐近加权均方误差满足</p>
+<div class="math">
+\[
+\overline{\mathrm{VE}}(\mathbf w_\infty)
+\le\frac{1-\gamma\lambda}{1-\gamma}\,
+\min_{\mathbf w}\overline{\mathrm{VE}}(\mathbf w).
+\]
+<span class="eqtag">(12.8)</span></div>
+<p>因子 \((1-\gamma\lambda)/(1-\gamma)\) 随 \(\lambda\) 增大而减小：\(\lambda=1\) 时因子为 1（界达到最小误差），\(\lambda=0\) 时最松、为 \(1/(1-\gamma)\)，退回 (9.14)。<strong>脚本验算：</strong>\(\gamma=0.9\) 时 \(\lambda=0,0.5,0.9\) 的因子分别是 \(10\)、\(5.5\)、\(1.9\)；\(\gamma=0.99\)、\(\lambda=0.9\) 时仍有 \(10.9\)。但界变紧不等于实际误差变小——\(\lambda=1\) 方差最大，实践中常常最差（原书图 12.14）。(12.8) 说的是不动点的质量下限，不是有限样本的性能排序，读的时候不要把两者混为一谈。</p>
+<div class="key"><span class="tag">结果</span><p>TD(λ) 三件套：迹 (12.5) 记「谁最近参与过估值」，误差 (12.6) 给强化信号，更新 (12.7) 把信号按迹分配回去。权重冻结时它与离线 λ-回报算法的总更新精确相等；在线改权重引入的偏差在 \(\alpha\) 大时不可忽略。</p></div>
+<hr>
+<h2 id="s-12-3"><span class="num">12.3</span> n 步截断 λ-回报方法</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-3">原文 §12.3</a></p>
+<p><strong>基础知识。</strong>离线 λ-回报要等回合结束；持续性问题里 \(G_t^\lambda\) 依赖任意远的奖励，技术上永远算不完。但依赖强度按 \(\lambda\) 逐级衰减，自然的做法是只用未来 h 步数据、把残余权重压到最长的可用 n 步回报上。这一节定义截断版，§12.4 再把它推到「每步用最新视野重做」的极致。</p>
+<p>给定数据视野 h（\(t&lt;h\le T\)），截断 λ-回报定义为</p>
+<div class="math">
+\[
+G_{t:h}^\lambda\doteq(1-\lambda)\sum_{n=1}^{h-t-1}
+\lambda^{n-1}G_{t:t+n}+\lambda^{h-t-1}G_{t:h},
+\qquad 0\le t&lt;h\le T.
+\]
+<span class="eqtag">(12.9)</span></div>
+<p>与 (12.3) 对照：视野 h 扮演了终止时刻 T 的角色，残余权重 \(\lambda^{h-t-1}\) 不再给完整回报 \(G_t\)（还没看到），而是给最长的可用回报 \(G_{t:h}\)。权重和仍为 1（同一几何级数账）。取 \(h=t+n\) 就得到一族延迟 n 步的算法：更新 \(S_t\) 时用上全部 k 步回报（\(1\le k\le n\)）的几何平均，而第 7 章 n 步方法只用 n 步回报一个。状态价值版叫截断 TD(λ)（TTD(λ)），更新式为</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+n}={}&amp;\mathbf w_{t+n-1}
++\alpha\Bigl[G_{t:t+n}^\lambda\\
+&amp;-\hat v(S_t,\mathbf w_{t+n-1})\Bigr]
+\nabla\hat v(S_t,\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">（伴 2）</span></div>
+<p>对 \(0\le t&lt;T\) 成立（\(t+n\ge T\) 时视野取 T）。与 n 步方法一样，回合头 \(n-1\) 步不更新、终止时补做 \(n-1\) 次更新；内存要存 n 步，但每步计算可以做到不随 n 增长，靠的是恒等式</p>
+<div class="math">
+\[
+G_{t:t+k}^\lambda=\hat v(S_t,\mathbf w_{t-1})
++\sum_{i=t}^{t+k-1}(\gamma\lambda)^{i-t}\delta_i',
+\]
+<span class="eqtag">(12.10)</span></div>
+<p>其中 \(\delta_i'\doteq R_{i+1}+\gamma\hat v(S_{i+1},\mathbf w_i)-\hat v(S_i,\mathbf w_{i-1})\)。注意 \(\delta_i'\) 与 (12.6) 的差别：后继项用 \(\mathbf w_i\)、当前项用 \(\mathbf w_{i-1}\)，两个下标错开一格——因为 \(\hat v(S_i,\cdot)\) 在上一步的更新里已经被改过，截断目标要对「更新前的估计」记账，差的这一格正是恒等式成立的关键（习题 12.5：本质仍是「回报 = 估计 + TD 误差的衰减和」，只是权重在变，\(\delta'\) 把变化吸收了）。(12.10) 把目标写成增量形式：视野每延长一步，只多加一项 \((\gamma\lambda)^{k}\delta'\)，所以维护一个累加器即可，\(O(1)\) 每步（线性情形 \(O(d)\)）。</p>
+<p>选 n 的两难：n 大则接近离线 λ-回报，但更新延迟大、影响行为晚；n 小则更新及时，但截断偏差大。下一节的想法是干脆不选——每步都用当前视野把全部历史更新重做一遍。</p>
+<hr>
+<h2 id="s-12-4"><span class="num">12.4</span> 重做更新：在线 λ-回报算法</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-4">原文 §12.4</a></p>
+<p><strong>基础知识。</strong>这一节给出全章的「理想算法」：在线 λ-回报。它不计计算成本，只要求每一步都用当时能拿到的全部数据、以截断 λ-回报为目标把本回合至今的更新从头重做。§12.5 的 true online TD(λ) 是它的精确高效实现，所以先把理想本身定义清楚。</p>
+<p>设回合开始时继承上一回合的权重 \(\mathbf w_0\)。视野推进到 h 时，对每个 \(t&lt;h\) 用截断目标 \(G_{t:h}^\lambda\)（(12.9)）重做更新，起点仍是 \(\mathbf w_0\)。为区分不同视野下算出的权重，记 \(\mathbf w_t^h\) 为「视野 h 的那一遍里、时刻 t 的权重」：每遍的 \(\mathbf w_0^h=\mathbf w_0\) 相同，算法真正输出的是对角线 \(\mathbf w_t=\mathbf w_t^t\)，最终 \(\mathbf w_T^T\) 传给下一回合。头三遍写开是：h=1 时只有 \(\mathbf w_1^1=\mathbf w_0+\alpha[G_{0:1}^\lambda-\hat v(S_0,\mathbf w_0)]\nabla\hat v(S_0,\mathbf w_0)\)（此时 \(G_{0:1}^\lambda=G_{0:1}\)，一步回报）；h=2 时先用 \(G_{0:2}^\lambda\) 重做第一步得 \(\mathbf w_1^2\)，再用 \(G_{1:2}^\lambda\) 做第二步得 \(\mathbf w_2^2\)；h=3 时三步全部重做。一般形式是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}^h={}&amp;\mathbf w_t^h
++\alpha\Bigl[G_{t:h}^\lambda
+-\hat v(S_t,\mathbf w_t^h)\Bigr]\\
+&amp;\times\nabla\hat v(S_t,\mathbf w_t^h),
+\qquad 0\le t&lt;h\le T,
+\end{aligned}
+\]
+<span class="eqtag">（伴 3）</span></div>
+<p>配合 \(\mathbf w_t\doteq\mathbf w_t^t\) 定义算法。目标 \(G_{t:h}^\lambda\) 里 n 步回报的自举用对角线权重 \(\mathbf w_{t+n-1}\)（此前视野已算出的最新版），这是定义的一部分、也是 §12.5 等价性成立的前提。算法是完全在线的：每步产出新 \(\mathbf w_t\)、只用当时已有的数据；代价是每步重扫整个回合至今的历史，总计算量随回合长平方增长，比离线版还贵。回报是性能：不仅回合中途就有更新可用，回合末的权重也比离线版略好（自举用的权重经历过更多有信息量的更新），图 12.8 在随机游走上证实了这点微妙的优势。把权重排成三角阵列（第 h 行是视野 h 的一遍），真正需要的只有对角线——下一节的问题就是：能不能只算对角线、每步 \(O(d)\)？</p>
+<div class="warn"><span class="tag">坑</span><p>（伴 3）里 \(\mathbf w_t^h\) 的上标不是幂、是视野编号；实现或复述时把 \(\mathbf w_t^h\) 与对角线 \(\mathbf w_t\) 混同，会得到另一个算法。脚本验算 §12.5 等价性时，目标自举用对角线权重 \(\mathbf w_{t+n-1}\) 这一条若写错，\(\gamma&lt;1\) 时立刻对不上（\(\gamma=1\) 或 \(\lambda=0\) 时错误会被掩盖）——验算要挑能暴露差别的参数。</p></div>
+<hr>
+<h2 id="s-12-5"><span class="num">12.5</span> True Online TD(λ)</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-5">原文 §12.5</a></p>
+<p><strong>基础知识。</strong>线性逼近 \(\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s)\) 时，在线 λ-回报算法有精确的后向视图实现，叫 true online TD(λ)（「true」是相对 §12.2 只近似的 TD(λ) 而言）。原书不给完整推导（在 van Seijen 等人的论文附录里），§12.6 的星号节给出同类推导的简化版。本节把算法式子逐项拆开，并用脚本验证等价性。</p>
+<p>记 \(\mathbf x_t=\mathbf x(S_t)\)，\(\delta_t\) 仍是 (12.6)。权重更新是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}={}&amp;\mathbf w_t+\alpha\delta_t\mathbf z_t\\
+&amp;+\alpha\bigl(\mathbf w_t^\top\mathbf x_t
+-\mathbf w_{t-1}^\top\mathbf x_t\bigr)
+(\mathbf z_t-\mathbf x_t),
+\end{aligned}
+\]
+<span class="eqtag">（伴 4）</span></div>
+<p>迹的递推是</p>
+<div class="math">
+\[
+\mathbf z_t=\gamma\lambda\mathbf z_{t-1}
++\bigl(1-\alpha\gamma\lambda\mathbf z_{t-1}^\top\mathbf x_t\bigr)
+\mathbf x_t.
+\]
+<span class="eqtag">(12.11)</span></div>
+<p>与 TD(λ) 对照读：（伴 4）第一项 \(\alpha\delta_t\mathbf z_t\) 就是 (12.7)；多出的第二项是修正项，系数 \(\mathbf w_t^\top\mathbf x_t-\mathbf w_{t-1}^\top\mathbf x_t\) 是「上一步更新把当前状态估计改了多少」，乘上 \((\mathbf z_t-\mathbf x_t)\) 把这份改动按迹的分布补记回去——直观上，在线 λ-回报重做更新时目标里的自举用的是新权重，修正项正是为这份「目标也动了」对账。(12.11) 的迹叫<strong>荷兰迹</strong>（dutch trace），与 (12.5) 的<strong>累积迹</strong>（accumulating trace）区别在 \(\mathbf x_t\) 前的系数：累积迹恒为 1，荷兰迹是 \(1-\alpha\gamma\lambda\mathbf z_{t-1}^\top\mathbf x_t\)。若 \(\mathbf x_t\) 与已有迹同向重叠（同一特征反复出现），系数变小甚至为负，防止迹无限累积导致同一步更新被重复计算——§12.6 会看到这个系数是等价推导里自然掉出来的，不是人为设计。</p>
+<p><strong>脚本验算（等价性）。</strong>随机 4 维线性特征、6 步回合，按（伴 3）实现在线 λ-回报（每视野重做、对角线输出），按（伴 4）+(12.11) 实现 true online TD(λ)，比较整条 \(\mathbf w_t\) 序列。四组参数 \((\gamma,\lambda,\alpha)=(1,0.8,0.1)\)、\((0.9,0.7,0.1)\)、\((0.95,1,0.05)\)、\((0.9,0,0.2)\) 下最大逐分量差都在 \(2.3\times10^{-16}\) 以内，即浮点舍入量级——等价是精确的，不是近似。内存与 TD(λ) 相同（多一个标量），每步计算约多 50%（迹更新多一个内积 \(\mathbf z_{t-1}^\top\mathbf x_t\)），仍是 \(O(d)\)。</p>
+<p>伪代码里有个标量 \(V_{\mathrm{old}}\)：每步先算 \(V=\mathbf w^\top\mathbf x\)、\(V'=\mathbf w^\top\mathbf x'\)，\(\delta=R+\gamma V'-V\)，更新 \(\mathbf w\leftarrow\mathbf w+\alpha(\delta+V-V_{\mathrm{old}})\mathbf z-\alpha(V-V_{\mathrm{old}})\mathbf x\)，然后 \(V_{\mathrm{old}}\leftarrow V'\)。<strong>注意 \(V_{\mathrm{old}}\) 存的是未折扣的 \(V'=\mathbf w_t^\top\mathbf x_{t+1}\)</strong>，即上一步对当前状态的旧估计；\(V-V_{\mathrm{old}}\) 因此恰是（伴 4）的修正系数 \(\mathbf w_t^\top\mathbf x_t-\mathbf w_{t-1}^\top\mathbf x_t\)。脚本里若误存 \(\gamma V'\)，\(\gamma=0.9\) 时序列差立刻涨到 \(9.8\times10^{-3}\) 量级——这是实现 true online 最容易踩、又最难凭直觉发现的坑。</p>
+<p>第三种迹是<strong>替换迹</strong>（replacing trace），只对表格或二值特征有定义，逐分量地把被激活分量直接置 1：</p>
+<div class="math">
+\[
+z_{i,t}\doteq\begin{cases}
+1, &amp; \text{若 }x_{i,t}=1,\\
+\gamma\lambda z_{i,t-1}, &amp; \text{否则}.
+\end{cases}
+\]
+<span class="eqtag">(12.12)</span></div>
+<p>替换迹现在被看作荷兰迹的粗糙近似：两者都在抑制重复特征的迹累积，但荷兰迹的抑制量由 \(\alpha\mathbf z^\top\mathbf x\) 精确算出、且对任意实值特征有定义。非线性逼近下荷兰迹不可用（推导依赖线性），累积迹仍是那里的选择。</p>
+<p><strong>数值例（脚本验算）。</strong>同一特征每步重复、\(\gamma=\lambda=1\)、\(\alpha=0.5\)：累积迹 \(z_t\) 依次为 \(1,2,3,4,5,6\) 无界增长；荷兰迹为 \(1,\ 1.5,\ 1.75,\ 1.875,\ 1.9375,\ 1.9688\)，收敛到 \(1/\alpha=2\)，于是 \(\alpha z_t\to1\)——一步更新至多把该特征的估计朝目标挪满一份，不会因重复出现而超调。这就是荷兰迹在瓦片编码等二值特征上通常优于累积迹的算术原因。</p>
+<hr>
+<h2 id="s-12-6"><span class="num">12.6</span> *荷兰迹与蒙特卡洛学习</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-6">原文 §12.6</a></p>
+<p><strong>基础知识（星号节，照常推导）。</strong>这一节证明：资格迹与 TD 学习无关，它在纯蒙特卡洛里也会出现。线性蒙特卡洛（第 9 章）的更新序列可以等价改写成每步 \(O(d)\)、只维护两个辅助向量的增量算法，其中一个辅助向量正是荷兰迹。这是全书唯一完整展示的前向—后向等价推导，true online TD(λ) 的证明是它的复杂版。</p>
+<p>为简化，设回报 \(G\) 是回合末的单个奖励、无折扣。线性梯度蒙特卡洛每步的更新是</p>
+<div class="math">
+\[
+\mathbf w_{t+1}=\mathbf w_t+\alpha\Bigl[G
+-\mathbf w_t^\top\mathbf x_t\Bigr]\mathbf x_t,
+\qquad 0\le t&lt;T.
+\]
+<span class="eqtag">(12.13)</span></div>
+<p>这也是 LMS 规则。所有更新都依赖回合末才知道的 \(G\)，所以算法是离线的，本节不改变这一点；目标只是把计算摊开、免去存储全部 \(\mathbf x_t\)。把最后一步展开：\(\mathbf w_T=\mathbf w_{T-1}+\alpha G\mathbf x_{T-1}-\alpha\mathbf x_{T-1}\mathbf x_{T-1}^\top\mathbf w_{T-1}=(I-\alpha\mathbf x_{T-1}\mathbf x_{T-1}^\top)\mathbf w_{T-1}+\alpha G\mathbf x_{T-1}\)。记<strong>遗忘矩阵</strong> \(F_t\doteq I-\alpha\mathbf x_t\mathbf x_t^\top\)，则 \(\mathbf w_{t+1}=F_t\mathbf w_t+\alpha G\mathbf x_t\)。逐层代入 \(\mathbf w_{T-1}=F_{T-2}\mathbf w_{T-2}+\alpha G\mathbf x_{T-2}\)、\(\mathbf w_{T-2}=\cdots\)，\(G\) 的系数收集成一串 \(F\) 乘积作用在各 \(\mathbf x_k\) 上的和，\(\mathbf w_0\) 的系数是全部 \(F\) 的乘积：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_T={}&amp;F_{T-1}F_{T-2}\cdots F_0\mathbf w_0\\
+&amp;+\alpha G\sum_{k=0}^{T-1}
+F_{T-1}F_{T-2}\cdots F_{k+1}\mathbf x_k\\
+\doteq{}&amp;\mathbf a_{T-1}+\alpha G\mathbf z_{T-1}.
+\end{aligned}
+\]
+<span class="eqtag">(12.14)</span></div>
+<p>（约定空乘积为 \(I\)，故 \(k=T-1\) 项就是 \(\mathbf x_{T-1}\)。）关键在 \(\mathbf z_t\doteq\sum_{k=0}^{t}F_tF_{t-1}\cdots F_{k+1}\mathbf x_k\) 可以递推：把 \(k=t\) 项 \(\mathbf x_t\) 分出，其余每项左乘一个 \(F_t\) 后正好是 \(\mathbf z_{t-1}\) 的定义，于是 \(\mathbf z_t=F_t\mathbf z_{t-1}+\mathbf x_t\)。再代入 \(F_t=I-\alpha\mathbf x_t\mathbf x_t^\top\)：</p>
+\[
+\begin{aligned}
+\mathbf z_t
+&amp;=\mathbf z_{t-1}-\alpha\mathbf x_t\mathbf x_t^\top\mathbf z_{t-1}
++\mathbf x_t\\
+&amp;=\mathbf z_{t-1}
++\bigl(1-\alpha\mathbf z_{t-1}^\top\mathbf x_t\bigr)\mathbf x_t,
+\end{aligned}
+\]
+<p>正是 (12.11) 在 \(\gamma\lambda=1\) 时的荷兰迹。另一个辅助向量 \(\mathbf a_t=F_tF_{t-1}\cdots F_0\mathbf w_0\) 同样递推：\(\mathbf a_t=F_t\mathbf a_{t-1}=\mathbf a_{t-1}-\alpha\mathbf x_t\mathbf x_t^\top\mathbf a_{t-1}\)，初值 \(\mathbf a_0=\mathbf w_0\)、\(\mathbf z_0=\mathbf x_0\)。回合中每步更新 \(\mathbf a_t,\mathbf z_t\)（都不需要 \(G\)），回合末用 (12.14) 一步得到 \(\mathbf w_T\)，与 (12.13) 的结果逐分量相同。结论值得停一下：这里没有 TD、没有自举，荷兰迹纯粹来自「把一串依赖未来量的更新改写成增量形式」的代数。资格迹是长期预测的通用机制，不是 TD 的附属品。</p>
+<div class="warn"><span class="tag">坑</span><p>(12.13) 的简化假设（单奖励、无折扣、\(G\) 与 t 无关）是推导的前提，结论 \(\mathbf z\) 为荷兰迹只在这个设定下逐字成立；一般情形要靠 §12.5 引用的完整证明，不要把本节的 \(F_t\) 推导直接套到带折扣的 TD(λ) 上。另外 \(F_t\) 是 \(d\times d\) 矩阵，推导中只以 \(F_t\mathbf v=\mathbf v-\alpha\mathbf x_t(\mathbf x_t^\top\mathbf v)\) 的形式作用在向量上，实现时绝不能真的构造它。</p></div>
+<hr>
+<h2 id="s-12-7"><span class="num">12.7</span> Sarsa(λ)</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-7">原文 §12.7</a></p>
+<p><strong>基础知识。</strong>把状态价值换成动作价值 \(\hat q(s,a,\mathbf w)\)，机制原样搬过来：n 步回报用第 10 章的动作版 \(G_{t:t+n}=R_{t+1}+\cdots+\gamma^{n-1}R_{t+n}+\gamma^n\hat q(S_{t+n},A_{t+n},\mathbf w_{t+n-1})\)（\(t+n\ge T\) 时为 \(G_t\)），λ-回报仍按 (12.3) 加权。离线 λ-回报的动作版是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}={}&amp;\mathbf w_t
++\alpha\Bigl[G_t^\lambda-\hat q(S_t,A_t,\mathbf w_t)\Bigr]\\
+&amp;\times\nabla\hat q(S_t,A_t,\mathbf w_t),
+\end{aligned}
+\]
+<span class="eqtag">(12.15)</span></div>
+<p>\(t=0,\dots,T-1\)。后向视图 Sarsa(λ) 的更新仍是 \(\mathbf w_{t+1}=\mathbf w_t+\alpha\delta_t\mathbf z_t\)，只是 TD 误差换成动作版</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}+\gamma\hat q(S_{t+1},A_{t+1},\mathbf w_t)
+-\hat q(S_t,A_t,\mathbf w_t),
+\]
+<span class="eqtag">(12.16)</span></div>
+<p>迹换成动作版</p>
+<div class="math">
+\[
+\mathbf z_{-1}=\mathbf 0,\qquad
+\mathbf z_t=\gamma\lambda\mathbf z_{t-1}
++\nabla\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">（伴 5）</span></div>
+<p>控制的接法与第 10 章相同：\(A_{t+1}\) 按 \(\varepsilon\)-贪心（对 \(\hat q(S_{t+1},\cdot,\mathbf w_t)\)）选出，既实际执行、也进 (12.16) 的目标。顺序细节：先选 \(A'\) 再更新 \(\mathbf w\)，否则目标里的动作与实际执行的动作会对不上。线性二值特征时有专门优化：\(\delta\) 只需对激活特征求和，迹更新只动激活分量（累积迹 \(z_i\leftarrow z_i+1\) 或替换迹 \(z_i\leftarrow1\)），但 \(\mathbf w\leftarrow\mathbf w+\alpha\delta\mathbf z\) 仍要扫全部非零迹分量——这正是 §12.12 稀疏实现的话题。</p>
+<p>例 12.1（网格世界）说明迹为何比 n 步更有效率：到达目标拿到正奖励时，一步 Sarsa 只抬高最后一个动作的价值，n 步 Sarsa 等量抬高最后 n 个，Sarsa(λ) 抬高全程所有动作、按新近程度衰减。真实的信用分配通常正是这种衰减形状，所以衰减策略往往最好。例 12.2（山地车）与第 10 章 n 步 Sarsa 同设定对照：变 \(\lambda\) 的 Sarsa(λ)（替换迹）比变 n 的 n 步版学得更有效率；true online Sarsa(λ)（§12.5 的动作版，\(\mathbf x_t=\mathbf x(S_t,A_t)\)，其余不变）又优于累积迹与替换迹两种普通 Sarsa(λ)（图 12.11）。另有截断版 forward Sarsa(λ)，与多层神经网络配合时表现突出——它本质是（伴 2）的动作版，靠存 n 步数据换取目标的准确性。</p>
+<div class="warn"><span class="tag">坑</span><p>Sarsa(λ) 的迹里存的是状态-动作对的梯度：同一状态选了不同动作，迹分量完全不同。实现时若按状态清迹或按状态聚合，等于换了算法。替换迹还有个常见变体「clearing」：每步把未选动作的迹清零，它与不清零版性能不同（图 12.11），复现结果时要注明用的是哪种。</p></div>
+<hr>
+<h2 id="s-12-8"><span class="num">12.8</span> 可变的 λ 与 γ</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-8">原文 §12.8</a></p>
+<p><strong>基础知识。</strong>为给出最终算法的最一般形式，把常数 \(\lambda,\gamma\) 推广为函数：\(\lambda:\mathcal S\times\mathcal A\to[0,1]\)，\(\lambda_t\doteq\lambda(S_t,A_t)\)；\(\gamma:\mathcal S\to[0,1]\)，\(\gamma_t\doteq\gamma(S_t)\)。两者地位不同：\(\gamma(\cdot)\) 改变问题定义（回报本身），\(\lambda(\cdot)\) 只改变解法（自举程度）。</p>
+<p>可变 \(\gamma\) 下回报递归地定义为 \(G_t\doteq R_{t+1}+\gamma_{t+1}G_{t+1}\)，展开是</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t={}&amp;R_{t+1}+\gamma_{t+1}R_{t+2}
++\gamma_{t+1}\gamma_{t+2}R_{t+3}+\cdots\\
+={}&amp;\sum_{k=t}^{\infty}
+\Bigl(\prod_{i=t+1}^{k}\gamma_i\Bigr)R_{k+1},
+\end{aligned}
+\]
+<span class="eqtag">(12.17)</span></div>
+<p>（约定空乘积为 1，\(k=t\) 项即 \(R_{t+1}\)。）为保证和有限，要求 \(\prod_{i=t}^{\infty}\gamma_i=0\) 几乎必然对一切 t 成立。\(\gamma(\cdot)\) 因此叫终止函数：\(\gamma(s)=0\) 的状态等效于终止状态，且它转入起始分布后经验流可以写成单条无限流，不再需要特殊的终止状态、起始分布与终止时刻——回合制被吸收进持续性框架。\(\gamma(s)\) 取中间值对应伪终止（pseudo-termination）：想预测一个量而不打断马尔可夫过程的流动，折扣回报正是这种量。于是状态相关的 \(\gamma\) 统一了回合制与折扣持续制（无折扣持续制仍需第 10 章的平均奖励处理）。</p>
+<p>λ-回报的递归式（伴 1）随之推广。状态版（上标 s 表示自举自状态价值）：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t^{\lambda,s}\doteq{}&amp;R_{t+1}+\gamma_{t+1}
+\Bigl[(1-\lambda_{t+1})\hat v(S_{t+1},\mathbf w_t)\\
+&amp;+\lambda_{t+1}G_{t+1}^{\lambda,s}\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(12.18)</span></div>
+<p>逐项读：\(R_{t+1}\) 不折扣、不受自举影响；后继部分先乘 \(\gamma_{t+1}\)（在 \(S_{t+1}\) 终止则整项消失），再按 \(\lambda_{t+1}\) 分成自举估计与下一步 λ-回报两份。注意下标：\(\gamma\) 与 \(\lambda\) 都取 \(t+1\) 时刻的值，因为它们描述的是「到达 \(S_{t+1}\) 后如何继续」。动作版有两种，Sarsa 形是</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t^{\lambda,a}\doteq{}&amp;R_{t+1}+\gamma_{t+1}
+\Bigl[(1-\lambda_{t+1})
+\hat q(S_{t+1},A_{t+1},\mathbf w_t)\\
+&amp;+\lambda_{t+1}G_{t+1}^{\lambda,a}\Bigr],
+\end{aligned}
+\]
+<span class="eqtag">(12.19)</span></div>
+<p>Expected Sarsa 形把自举项换成对目标策略的期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t^{\lambda,a}\doteq{}&amp;R_{t+1}+\gamma_{t+1}
+\Bigl[(1-\lambda_{t+1})\bar V_t(S_{t+1})\\
+&amp;+\lambda_{t+1}G_{t+1}^{\lambda,a}\Bigr],
+\end{aligned}
+\]
+<span class="eqtag">(12.20)</span></div>
+<p>其中</p>
+<div class="math">
+\[
+\bar V_t(s)\doteq\sum_a\pi(a\mid s)\hat q(s,a,\mathbf w_t).
+\]
+<span class="eqtag">(12.21)</span></div>
+<p>(12.20) 与 (12.19) 的差别只在自举项：一个用实际选中的 \(A_{t+1}\) 的 \(\hat q\)，一个用 \(\pi\) 下的平均。§12.9 会看到 Expected 形在离策略推广时简单得多，所以后面动作版的一般理论都建立在 (12.20) 上。截断版 \(G_{t:h}^{\lambda,s}\)、\(G_{t:h}^{\lambda,a}\) 是习题 12.7：把递归在 h 处截断、尾巴换成自举估计即可，形式与 (12.9) 平行。</p>
+<div class="warn"><span class="tag">坑</span><p>下标错位是本节头号错误源：(12.17) 里 \(R_{k+1}\) 的系数是 \(\prod_{i=t+1}^{k}\gamma_i\)（从 \(t+1\) 乘到 k，不含 \(\gamma_t\) 也不含 \(\gamma_{k+1}\)）；(12.18)–(12.20) 里 \(\lambda\) 取 \(\lambda_{t+1}\) 不是 \(\lambda_t\)。后面迹递推 (12.25)(12.29) 里 \(\gamma_t\lambda_t\) 乘的是旧迹，与这里的 \(t+1\) 下标是同一件事的两个视角，写代码时要对齐。</p></div>
+<hr>
+<h2 id="s-12-9"><span class="num">12.9</span> 带控制变量的离策略迹</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-9">原文 §12.9</a></p>
+<p><strong>基础知识。</strong>数据由行为策略 b 产生、要评估目标策略 \(\pi\) 时，重要性采样比 \(\rho_t\doteq\pi(A_t\mid S_t)/b(A_t\mid S_t)\) 必须进入算法。非截断 λ-回报没有「对整个目标乘重要性权重」的实用做法（不像第 7 章 n 步方法），本节直接走 §7.4 的逐决策重要性采样 + 控制变量路线。本节的推导是全章后向视图变换的模板：前向更新求和、交换求和次序、认出迹递推。</p>
+<h3 id="s-12-9-1"><span class="num">12.9.1</span> 状态版：(12.22)–(12.25)</h3>
+<p>把 (12.18) 按 §7.4 的模式 (7.13) 离策略化：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t^{\lambda,s}\doteq{}&amp;\rho_t\Bigl[R_{t+1}+\gamma_{t+1}
+\bigl((1-\lambda_{t+1})\hat v(S_{t+1},\mathbf w_t)\\
+&amp;+\lambda_{t+1}G_{t+1}^{\lambda,s}\bigr)\Bigr]
++(1-\rho_t)\hat v(S_t,\mathbf w_t).
+\end{aligned}
+\]
+<span class="eqtag">(12.22)</span></div>
+<p>结构读法：方括号内是同策略版 (12.18) 的右端；乘 \(\rho_t\) 做重要性校正；再加控制变量项 \((1-\rho_t)\hat v(S_t,\mathbf w_t)\)——它的期望为零（\(\mathbb E_b[\rho_t]=1\)），不改变目标的期望，但让 \(\rho_t=0\)（行为动作在目标策略下不可能）时目标退化为当前估计、更新为零，而不是把一个不可能动作的后果硬学进来。定义状态版 TD 误差</p>
+<div class="math">
+\[
+\delta_t^s\doteq R_{t+1}+\gamma_{t+1}\hat v(S_{t+1},\mathbf w_t)
+-\hat v(S_t,\mathbf w_t),
+\]
+<span class="eqtag">(12.23)</span></div>
+<p>则 λ-回报可近似写成 TD 误差的加权和（价值函数不变时精确，习题 12.8）：</p>
+<div class="math">
+\[
+G_t^{\lambda,s}\approx\hat v(S_t,\mathbf w_t)
++\rho_t\sum_{k=t}^{\infty}\delta_k^s
+\prod_{i=t+1}^{k}\gamma_i\lambda_i\rho_i.
+\]
+<span class="eqtag">(12.24)</span></div>
+<p>每一项的系数账：\(\delta_k^s\) 要传回 t，先乘 \(\rho_t\)（t 时刻动作的校正），再对中间每步乘 \(\gamma_i\lambda_i\rho_i\)（折扣、自举比例、该步动作的校正）。把 (12.24) 代入前向更新 \(\mathbf w_{t+1}=\mathbf w_t+\alpha[G_t^{\lambda,s}-\hat v(S_t,\mathbf w_t)]\nabla\hat v(S_t,\mathbf w_t)\)，再对 t 求和并交换求和次序（\(\sum_t\sum_{k\ge t}=\sum_k\sum_{t\le k}\)），总更新按 \(\delta_k^s\) 重新收集为 \(\sum_k\alpha\delta_k^s\mathbf z_k\) 的形式，其中 \(\mathbf z_k=\sum_{t=0}^{k}\rho_t\nabla\hat v(S_t,\mathbf w_t)\prod_{i=t+1}^{k}\gamma_i\lambda_i\rho_i\)。验证它满足递推：把 \(t=k\) 项分出，其余每项的乘积都多出一个因子 \(\gamma_k\lambda_k\rho_k\)，提出后正是 \(\mathbf z_{k-1}\)，于是 \(\mathbf z_k=\rho_k\bigl(\gamma_k\lambda_k\mathbf z_{k-1}+\nabla\hat v(S_k,\mathbf w_k)\bigr)\)。换下标 k 为 t，得到一般累积迹</p>
+<div class="math">
+\[
+\mathbf z_t=\rho_t\Bigl(\gamma_t\lambda_t\mathbf z_{t-1}
++\nabla\hat v(S_t,\mathbf w_t)\Bigr).
+\]
+<span class="eqtag">(12.25)</span></div>
+<p>(12.25) 配 (12.7) 的更新 \(\mathbf w_{t+1}=\mathbf w_t+\alpha\delta_t^s\mathbf z_t\) 就是可同策略可离策略的一般 TD(λ)：同策略时 \(\rho_t\equiv1\)，退回 (12.5)（可变参数版）。离策略时它通常好用，但作为半梯度方法不保证稳定（致命三要素，§11.3）——迹解决了「目标期望校正」的一半问题，没解决「更新分布」那一半，§12.11 补另一半。注意 \(\rho_t\) 在 (12.25) 里乘的是整个括号（旧迹和新梯度一起），不是只乘旧迹；\(\rho_t=0\) 时迹被整体清零，这正是「轨迹在此断裂」的正确语义。</p>
+<h3 id="s-12-9-2"><span class="num">12.9.2</span> 动作版：(12.26)–(12.29)</h3>
+<p>动作版从 Expected Sarsa 形 (12.20) 出发，按 (7.14) 的模式离策略化。先写原始形：后继部分分成自举期望 \(\bar V_t(S_{t+1})\) 与「实际动作的 λ-回报相对其估计的超出部分」，超出部分乘 \(\rho_{t+1}\) 校正。整理后得</p>
+<div class="math">
+\[
+\begin{aligned}
+G_t^{\lambda,a}\doteq{}&amp;R_{t+1}+\gamma_{t+1}\Bigl[
+\bar V_t(S_{t+1})\\
+&amp;+\lambda_{t+1}\rho_{t+1}
+\bigl(G_{t+1}^{\lambda,a}
+-\hat q(S_{t+1},A_{t+1},\mathbf w_t)\bigr)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(12.26)</span></div>
+<p>与状态版 (12.22) 对照：这里没有 \((1-\rho)\) 控制变量项，因为校正只作用在「超出期望的部分」上，期望部分 \(\bar V_t\) 本身不需要校正——控制变量的思想被吸收进了式子结构。用期望形 TD 误差 \(\delta_t^a\)（下式 (12.28)），λ-回报同样写成误差和（价值不变时精确，习题 12.10）：</p>
+<div class="math">
+\[
+G_t^{\lambda,a}\approx\hat q(S_t,A_t,\mathbf w_t)
++\sum_{k=t}^{\infty}\delta_k^a
+\prod_{i=t+1}^{k}\gamma_i\lambda_i\rho_i.
+\]
+<span class="eqtag">(12.27)</span></div>
+<p>其中期望形 TD 误差定义为</p>
+<div class="math">
+\[
+\delta_t^a\doteq R_{t+1}+\gamma_{t+1}\bar V_t(S_{t+1})
+-\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">(12.28)</span></div>
+<p>与 (12.24) 的差别：没有外层 \(\rho_t\)——当前动作的价值 \(\hat q(S_t,A_t)\) 是被更新对象本身、不需要校正，校正从下一步动作开始。重复 §12.9.1 的求和交换，得到动作版迹</p>
+<div class="math">
+\[
+\mathbf z_t=\gamma_t\lambda_t\rho_t\mathbf z_{t-1}
++\nabla\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">(12.29)</span></div>
+<p>(12.29) 配 \(\delta_t^a\) (12.28) 与更新 (12.7)，是离策略 Expected Sarsa(λ)：同策略、常数 \(\gamma,\lambda\)、且 \(\delta\) 换回 (12.16) 的采样形时，就是 §12.7 的 Sarsa(λ)。对比 (12.25) 与 (12.29) 中 \(\rho_t\) 的位置：状态版乘整个括号，动作版只乘旧迹——因为状态版当前梯度对应动作 \(A_t\) 的后果、需要校正，动作版当前梯度对应被评估的 \((S_t,A_t)\) 本身、不需要。这是全章最容易记混的一对式子。</p>
+<p>两个提醒。其一，\(\lambda=1\) 时这些离策略算法与蒙特卡洛只是<strong>期望等价</strong>、不是逐回合等价：它们沿轨迹不可撤销地更新，而真蒙特卡洛在轨迹含目标策略下零概率动作时会整段作废；目标里对当前估计的依赖只在期望中抵消。要求逐回合精确等价的方法（PTD(λ)、PQ(λ)）需要额外的暂定权重向量。其二，重要性采样的高方差问题（§11.9）在这里同样存在，\(\rho\) 的连乘出现在 (12.24)(12.27) 的系数里，\(\lambda\) 越大连乘越长。</p>
+<div class="warn"><span class="tag">坑</span><p>(12.25) 与 (12.29) 中 \(\rho_t\) 的位置不同，写反了算法语义就变了；(12.24) 有外层 \(\rho_t\) 而 (12.27) 没有，同理。另一坑：(12.24)(12.27) 的等号只在价值函数冻结时成立，在线更新时是近似——把它们当恒等式去证明在线版的等价性是错的，那正是 true online 需要荷兰迹修正的原因。</p></div>
+<hr>
+<h2 id="s-12-10"><span class="num">12.10</span> 从 Watkins 的 Q(λ) 到 Tree-Backup(λ)</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-10">原文 §12.10</a></p>
+<p><strong>基础知识。</strong>Q-learning 的迹版本有两条路线：Watkins 的 Q(λ) 是原始做法，Tree-Backup(λ)（TB(λ)）是保留「不用重要性采样」这一 Q-learning 标志性优点的现代做法。两者都可放进 §12.9 的框架里看清。</p>
+<p>Watkins 的 Q(λ)：只要实际动作是贪心动作，迹按通常方式衰减；一旦出现第一个非贪心动作，迹被切为零，复合更新的分量序列就此终止（图 12.12）。直觉是 Q-learning 的目标假设后续都走贪心策略，非贪心动作之后的奖励不该再记到之前的动作头上。代价是探索频繁时迹总被切断、长程信用分配失效。</p>
+<p>TB(λ) 的构造：把第 7 章 tree-backup 更新的各长度版本按 λ 几何加权。从 (12.20) 出发，把自举部分按 (7.16) 的模式展开——后继价值写成未选动作的期望部分加上实际动作的 λ-回报超出部分，后者乘目标策略概率 \(\pi(A_{t+1}\mid S_{t+1})\) 而非重要性比：</p>
+\[
+\begin{aligned}
+G_t^{\lambda,a}={}&amp;R_{t+1}+\gamma_{t+1}\Bigl[
+\bar V_t(S_{t+1})\\
+&amp;+\lambda_{t+1}\pi(A_{t+1}\mid S_{t+1})
+\bigl(G_{t+1}^{\lambda,a}
+-\hat q(S_{t+1},A_{t+1},\mathbf w_t)\bigr)\Bigr].
+\end{aligned}
+\]
+<p>与 (12.26) 逐项对照：唯一差别是 \(\rho_{t+1}=\pi/b\) 换成了 \(\pi(A_{t+1}\mid S_{t+1})\)。于是误差和形式是 \(G_t^{\lambda,a}\approx\hat q(S_t,A_t,\mathbf w_t)+\sum_{k\ge t}\delta_k^a\prod_{i=t+1}^{k}\gamma_i\lambda_i\pi(A_i\mid S_i)\)（\(\delta^a\) 仍是 (12.28)），求和交换后迹为</p>
+<div class="math">
+\[
+\mathbf z_t=\gamma_t\lambda_t\pi(A_t\mid S_t)\mathbf z_{t-1}
++\nabla\hat q(S_t,A_t,\mathbf w_t).
+\]
+<span class="eqtag">（伴 6）</span></div>
+<p>（伴 6）配 (12.7) 更新即 TB(λ)。三个特例一次看清：\(\pi\) 为贪心策略时，\(\pi(A_t\mid S_t)\) 在贪心动作处为 1、非贪心处为 0，（伴 6）恰好实现 Watkins 的切迹——Watkins 的 Q(λ) 是 TB(λ) 在贪心目标下的特例；\(\pi=b\)（同策略）时系数是 \(\gamma_t\lambda_t b(A_t\mid S_t)\)，注意这<em>不</em>退回 Sarsa(λ) 的 (12.29)（那里同策略系数是 \(\gamma_t\lambda_t\)），因为 tree-backup 的目标本身与 Sarsa 目标不同（期望自举 vs 采样自举）；\(\lambda=0\) 时退回一步 Expected Sarsa / Q-learning。TB(λ) 系数 \(\pi(A_t\mid S_t)\le1\) 永不放大迹，所以没有重要性采样的方差爆炸；但它仍是半梯度方法，离策略 + 强逼近器下不保证稳定，要保证需接下一节的方法。</p>
+<div class="warn"><span class="tag">坑</span><p>（伴 6）与 (12.29) 只差 \(\pi(A_t\mid S_t)\) 与 \(\rho_t\) 一字，语义完全不同：前者恒 \(\le1\)、切迹式衰减，后者可远大于 1、放大迹。实现 Q(λ) 类算法时先确认自己要的是哪一种；把 Watkins 切迹实现成「非贪心就跳过本步更新」也是错的——切的是迹，当前步的 \(\delta\) 仍要更新当前动作。</p></div>
+<hr>
+<h2 id="s-12-11"><span class="num">12.11</span> 带迹的稳定离策略方法</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-11">原文 §12.11</a></p>
+<p><strong>基础知识。</strong>§12.9 的离策略迹校正了目标的期望，但半梯度更新的分布问题仍在，线性逼近下也可能发散（第 11 章）。本节四个方法都带稳定性保证，全部假设线性逼近，源头是 §11.7 的 Gradient-TD 与 §11.8 的 Emphatic-TD。共同模式：多维护一个辅助向量 \(\mathbf v\)（或强调量），用第二步长 \(\beta&gt;0\) 更新。</p>
+<h3 id="s-12-11-1"><span class="num">12.11.1</span> GTD(λ) 与 GQ(λ)</h3>
+<p>GTD(λ) 是 TDC（§11.7 较好的那个 Gradient-TD）的迹版本，学 \(\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s)\approx v_\pi\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}={}&amp;\mathbf w_t+\alpha\delta_t^s\mathbf z_t\\
+&amp;-\alpha\gamma_{t+1}(1-\lambda_{t+1})
+(\mathbf z_t^\top\mathbf v_t)\mathbf x_{t+1},
+\end{aligned}
+\]
+<span class="eqtag">（伴 7）</span></div>
+<p>其中 \(\delta_t^s\)、\(\mathbf z_t\)、\(\rho_t\) 分别按 (12.23)、(12.25)、(11.1)，辅助向量 \(\mathbf v\)（\(\mathbf v_0=\mathbf 0\)）按</p>
+<div class="math">
+\[
+\mathbf v_{t+1}=\mathbf v_t+\beta\Bigl[\delta_t^s\mathbf z_t
+-(\mathbf v_t^\top\mathbf x_t)\mathbf x_t\Bigr]
+\]
+<span class="eqtag">(12.30)</span></div>
+<p>更新。（伴 7）第一项是普通 TD(λ) 更新，第二项是梯度校正：\((1-\lambda_{t+1})\) 因子表明 \(\lambda=1\)（纯蒙特卡洛、无自举）时校正消失——发散源于自举，校正量正比于自举程度；\(\mathbf z_t^\top\mathbf v_t\) 是辅助向量对「TD 误差方向」的估计，乘 \(\mathbf x_{t+1}\) 把校正加在后继特征方向上。(12.30) 本身是个 LMS 型更新：让 \(\mathbf v_t^\top\mathbf x_t\) 追踪 \(\delta_t^s\) 在迹方向上的投影。</p>
+<p>GQ(λ) 是动作版，学 \(\hat q(s,a,\mathbf w)=\mathbf w^\top\mathbf x(s,a)\approx q_\pi\)（目标策略取 \(\varepsilon\)-贪心时可作控制）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}={}&amp;\mathbf w_t+\alpha\delta_t^a\mathbf z_t\\
+&amp;-\alpha\gamma_{t+1}(1-\lambda_{t+1})
+(\mathbf z_t^\top\mathbf v_t)\bar{\mathbf x}_{t+1},
+\end{aligned}
+\]
+<span class="eqtag">（伴 8）</span></div>
+<p>其中 \(\bar{\mathbf x}_t\doteq\sum_a\pi(a\mid S_t)\mathbf x(S_t,a)\) 是目标策略下的平均特征，\(\delta_t^a=R_{t+1}+\gamma_{t+1}\mathbf w_t^\top\bar{\mathbf x}_{t+1}-\mathbf w_t^\top\mathbf x_t\)（即 (12.28) 的线性形），\(\mathbf z_t\) 按 (12.29)，\(\mathbf v\) 仍按 (12.30)（\(\delta^s\) 换 \(\delta^a\)）。与（伴 7）对照：校正项的 \(\mathbf x_{t+1}\) 换成平均特征 \(\bar{\mathbf x}_{t+1}\)，因为动作版自举的是期望价值、梯度方向是平均特征。</p>
+<h3 id="s-12-11-2"><span class="num">12.11.2</span> HTD(λ) 与 Emphatic TD(λ)</h3>
+<p>HTD(λ) 是 GTD 与 TD 的混合，卖点是<strong>严格推广</strong> TD(λ)：行为策略等于目标策略时它逐字退回 TD(λ)（GTD(λ) 不具备这点），而 TD(λ) 在两者都收敛时通常更快、且只需一个步长。它维护第二组迹 \(\bar{\mathbf z}\)（行为策略的普通累积迹）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}={}&amp;\mathbf w_t+\alpha\delta_t^s\mathbf z_t
++\alpha\bigl[(\mathbf z_t-\bar{\mathbf z}_t)^\top\mathbf v_t\bigr]
+(\mathbf x_t-\gamma_{t+1}\mathbf x_{t+1}),\\
+\mathbf v_{t+1}={}&amp;\mathbf v_t+\beta\Bigl[\delta_t^s\mathbf z_t
+-\bigl(\bar{\mathbf z}_t^\top\mathbf v_t\bigr)
+(\mathbf x_t-\gamma_{t+1}\mathbf x_{t+1})\Bigr],\\
+\mathbf z_t={}&amp;\rho_t\bigl(\gamma_t\lambda_t\mathbf z_{t-1}
++\mathbf x_t\bigr),\qquad \mathbf z_{-1}=\mathbf 0,\\
+\bar{\mathbf z}_t={}&amp;\gamma_t\lambda_t\bar{\mathbf z}_{t-1}
++\mathbf x_t,\qquad \bar{\mathbf z}_{-1}=\mathbf 0.
+\end{aligned}
+\]
+<span class="eqtag">（伴 9）</span></div>
+<p>校正系数 \((\mathbf z_t-\bar{\mathbf z}_t)^\top\mathbf v_t\) 度量「离策略迹与同策略迹的差」：全部 \(\rho\) 为 1 时 \(\mathbf z=\bar{\mathbf z}\)、校正为零、退回 TD(λ)，这就是严格推广的算术来源。</p>
+<p>Emphatic TD(λ) 把 §11.8 的强调思想带迹化：不改更新形式，改的是迹里每个特征的权重（强调量 \(M_t\)）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}&amp;=\mathbf w_t+\alpha\delta_t\mathbf z_t,\\
+\delta_t&amp;=R_{t+1}+\gamma_{t+1}\mathbf w_t^\top\mathbf x_{t+1}
+-\mathbf w_t^\top\mathbf x_t,\\
+\mathbf z_t&amp;=\rho_t\gamma_t\lambda_t\mathbf z_{t-1}
++M_t\mathbf x_t,\qquad \mathbf z_{-1}=\mathbf 0,\\
+M_t&amp;=\lambda_t I_t+(1-\lambda_t)F_t,\\
+F_t&amp;=\rho_{t-1}\gamma_tF_{t-1}+I_t,
+\qquad F_0=i(S_0).
+\end{aligned}
+\]
+<span class="eqtag">（伴 10）</span></div>
+<p>\(I_t\ge0\) 是兴趣（interest，用户指定哪些状态重要），\(F_t\) 是跟随迹（followon trace），\(M_t\ge0\) 是强调量；\(M_t\) 可代入迹式消去、不算额外记忆。同策略时它与普通 TD(λ) 相似但不相同：Emphatic TD(λ) 对任意状态相关 \(\lambda(\cdot)\) 都保证收敛，TD(λ) 只对常数 \(\lambda\) 有保证（Yu 的反例）。代价是方差高、可能收敛慢。四个方法怎么选：要严格推广 TD(λ) 且同策略时不想付代价，选 HTD(λ)；要动作价值控制，选 GQ(λ)；要强调/兴趣加权，选 Emphatic；GTD(λ) 是最标准的 Gradient-TD 迹版。共同前提别忘：线性逼近。</p>
+<div class="warn"><span class="tag">坑</span><p>（伴 7）（伴 8）的校正项带 \((1-\lambda_{t+1})\) 与 \(\gamma_{t+1}\) 两个因子，漏掉任何一个都破坏梯度结构、保证随之失效；\(\beta\) 是第二步长，通常要比 \(\alpha\) 小、且两者比例影响稳定性，不能随手设成相等。另一个坑：把这四个方法的保证读成「离策略 + 深度网络也稳定」——原书明确限定线性逼近，非线性扩展是文献里的事、保证形式不同。</p></div>
+<hr>
+<h2 id="s-12-12"><span class="num">12.12</span> 实现问题</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-12">原文 §12.12</a></p>
+<p>表格情形下朴素实现似乎要每步更新全部状态的价值与迹，\(O(|\mathcal S|)\) 每步。但典型 \(\gamma\lambda\) 下绝大多数状态的迹恒近于零，只有最近访问过的少数状态迹显著非零；只维护这些迹，计算量通常只是一步方法的几倍（倍数取决于 \(\gamma\lambda\) 与其余计算开销）。截断迹（把 \(|z|\) 低于阈值的分量清零并移出活跃集）是标准做法，阈值取得当则近似误差可忽略。函数逼近下迹的相对开销更小：神经网络 + 反向传播时，资格迹大致使每步内存与计算翻倍（多存一个同维向量、多做一次同维乘加）。截断 λ-回报方法（§12.3）在串行机上计算便宜，但总要多存 n 步数据。选实现路线时把账算清：迹方法 \(O(d)\) 内存、每步 \(O(d)\)；n 步/截断方法 \(O(nd)\) 内存、更新延迟 n 步；在线 λ-回报 \(O(T)\) 每步重扫，只作理想参照。</p>
+<hr>
+<h2 id="s-12-13"><span class="num">12.13</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch12-eligibility-traces.html#s-12-13">原文 §12.13</a></p>
+<p>全章逻辑链：λ-回报 (12.2)(12.3) 是全部 n 步回报的几何平均，前向视图定义理想更新 (12.4)；TD(λ) 用资格迹 (12.5) 把同一更新改写成后向视图 (12.7)，权重冻结时两者总更新精确相等、在线时近似；截断版 (12.9) 与在线重做版（伴 3）把理想推到「每步用最新视野」，true online TD(λ)（伴 4）+(12.11) 以荷兰迹精确实现它，§12.6 证明荷兰迹在纯蒙特卡洛中也会自然出现。动作版是 Sarsa(λ) (12.15)(12.16)；可变 \(\gamma_t,\lambda_t\) 把回合制吸收进终止函数 (12.17)–(12.21)；离策略靠控制变量与重要性比进入迹 (12.22)–(12.29)，tree-backup 路线用 \(\pi(A_t\mid S_t)\) 代替 \(\rho_t\)（伴 6），稳定性则由 GTD/GQ/HTD/Emphatic 四个方法补上（伴 7）–（伴 10）、(12.30)。一句话：前向视图想清楚「学什么」，后向视图解决「怎么便宜地学」，资格迹是两者之间的翻译机制。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(12.1)</td><td>参数化 n 步回报</td><td>自举用 \(\mathbf w_{t+n-1}\)</td></tr>
+<tr><td>(12.2)</td><td>λ-回报（无穷和形）</td><td>\(\lambda\in[0,1)\)；几何权重</td></tr>
+<tr><td>(12.3)</td><td>λ-回报（回合形）</td><td>残余权重 \(\lambda^{T-t-1}\) 给 \(G_t\)</td></tr>
+<tr><td>(12.4)</td><td>离线 λ-回报更新</td><td>回合内冻结 \(\mathbf w\)</td></tr>
+<tr><td>(12.5)</td><td>累积迹递推</td><td>衰减 \(\gamma\lambda\)；TD(λ) 的记忆</td></tr>
+<tr><td>(12.6)</td><td>状态版 TD 误差</td><td>强化信号</td></tr>
+<tr><td>(12.7)</td><td>TD(λ) 权重更新</td><td>\(\alpha\delta_t\mathbf z_t\)；全章母式</td></tr>
+<tr><td>(12.8)</td><td>线性 TD(λ) 误差界</td><td>因子 \((1-\gamma\lambda)/(1-\gamma)\)；同策略</td></tr>
+<tr><td>(12.9)</td><td>截断 λ-回报</td><td>视野 h 代替 T</td></tr>
+<tr><td>(12.10)</td><td>截断目标的增量形</td><td>\(\delta'\) 下标错开一格；\(O(1)\) 维护</td></tr>
+<tr><td>(12.11)</td><td>荷兰迹递推</td><td>系数 \(1-\alpha\gamma\lambda\mathbf z_{t-1}^\top\mathbf x_t\)</td></tr>
+<tr><td>(12.12)</td><td>替换迹</td><td>仅表格/二值特征；荷兰迹的粗近似</td></tr>
+<tr><td>(12.13)</td><td>线性蒙特卡洛更新</td><td>单奖励、无折扣的简化设定</td></tr>
+<tr><td>(12.14)</td><td>蒙特卡洛的迹式改写</td><td>\(\mathbf w_T=\mathbf a_{T-1}+\alpha G\mathbf z_{T-1}\)</td></tr>
+<tr><td>(12.15)</td><td>离线 λ-回报（动作版）</td><td>Sarsa(λ) 的前向视图</td></tr>
+<tr><td>(12.16)</td><td>动作版 TD 误差</td><td>采样后继动作</td></tr>
+<tr><td>(12.17)</td><td>可变 \(\gamma\) 的回报</td><td>终止函数；统一回合/折扣</td></tr>
+<tr><td>(12.18)</td><td>λ-回报递归（状态版）</td><td>下标取 \(t+1\)</td></tr>
+<tr><td>(12.19)</td><td>λ-回报递归（Sarsa 形）</td><td>自举用实际 \(A_{t+1}\)</td></tr>
+<tr><td>(12.20)</td><td>λ-回报递归（Expected 形）</td><td>自举用 \(\bar V_t\)；离策略推广的起点</td></tr>
+<tr><td>(12.21)</td><td>\(\bar V_t(s)\) 定义</td><td>\(\pi\) 下 \(\hat q\) 的期望</td></tr>
+<tr><td>(12.22)</td><td>离策略 λ-回报（状态版）</td><td>控制变量 \((1-\rho_t)\hat v\)</td></tr>
+<tr><td>(12.23)</td><td>\(\delta_t^s\)</td><td>可变 \(\gamma_{t+1}\)</td></tr>
+<tr><td>(12.24)</td><td>λ-回报的误差和形（状态）</td><td>冻结权重时精确；有外层 \(\rho_t\)</td></tr>
+<tr><td>(12.25)</td><td>一般迹（状态版）</td><td>\(\rho_t\) 乘整个括号</td></tr>
+<tr><td>(12.26)</td><td>离策略 λ-回报（动作版）</td><td>只校正超出期望部分</td></tr>
+<tr><td>(12.27)</td><td>λ-回报的误差和形（动作）</td><td>无外层 \(\rho_t\)</td></tr>
+<tr><td>(12.28)</td><td>\(\delta_t^a\)（期望形）</td><td>自举用 \(\bar V_t(S_{t+1})\)</td></tr>
+<tr><td>(12.29)</td><td>一般迹（动作版）</td><td>\(\rho_t\) 只乘旧迹</td></tr>
+<tr><td>(12.30)</td><td>辅助向量 \(\mathbf v\) 更新</td><td>GTD/GQ 共用；第二步长 \(\beta\)</td></tr>
+<tr><td>（伴 1）</td><td>λ-回报递归式</td><td>\((1-\lambda)\) 自举 + \(\lambda\) 继续</td></tr>
+<tr><td>（伴 2）</td><td>TTD(λ) 更新</td><td>延迟 n 步；用全部 k 步回报</td></tr>
+<tr><td>（伴 3）</td><td>在线 λ-回报更新</td><td>每视野重做；对角线输出</td></tr>
+<tr><td>（伴 4）</td><td>true online 权重更新</td><td>修正项对账目标变化</td></tr>
+<tr><td>（伴 5）</td><td>Sarsa(λ) 迹</td><td>状态-动作梯度入迹</td></tr>
+<tr><td>（伴 6）</td><td>TB(λ) 迹</td><td>系数 \(\pi(A_t\mid S_t)\)；含 Watkins 特例</td></tr>
+<tr><td>（伴 7）</td><td>GTD(λ) 更新</td><td>校正正比于 \(1-\lambda_{t+1}\)</td></tr>
+<tr><td>（伴 8）</td><td>GQ(λ) 更新</td><td>校正方向用平均特征</td></tr>
+<tr><td>（伴 9）</td><td>HTD(λ) 方程组</td><td>同策略严格退回 TD(λ)</td></tr>
+<tr><td>（伴 10）</td><td>Emphatic TD(λ) 方程组</td><td>强调量 \(M_t\) 入迹</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：(12.2) 在 \(\lambda=1\) 时按无穷和硬算；迹更新与 \(\delta\) 计算顺序颠倒（先并入当前梯度再算误差）；true online 的 \(V_{\mathrm{old}}\) 误存折扣后的 \(\gamma V'\)；把替换迹/荷兰迹用到非线性逼近上；Sarsa(λ) 按状态而非状态-动作对维护迹；(12.17)–(12.20) 的 \(\gamma,\lambda\) 下标取错一格；(12.25) 与 (12.29) 中 \(\rho_t\) 位置记反；把 (12.24)(12.27) 当在线恒等式；Watkins 切迹实现成跳过更新；GTD/GQ 校正项漏 \((1-\lambda_{t+1})\) 或 \(\gamma_{t+1}\) 因子、\(\beta\) 与 \(\alpha\) 设成同量级；把 (12.8) 的界当有限样本性能排序、以为 \(\lambda=1\) 最好；验算等价性时只挑 \(\gamma=1\) 或 \(\lambda=0\) 的参数，掩盖下标错误。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch12-eligibility-traces.html">强化学习导论 · 第 12 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

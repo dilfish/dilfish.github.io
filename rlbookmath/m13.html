@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>策略梯度方法 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m13.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-13"><span class="num">13</span> 策略梯度方法</h1>
+<p>前十二章几乎全是<strong>动作价值方法</strong>：先学动作价值，再按价值选动作，策略本身只是价值估计的副产品（唯一的例外是 §2.8 的梯度赌博机，那一节其实是本章在单状态情形下的预演）。本章换一条路：直接学一个<strong>参数化策略</strong> \(\pi(a\mid s,\boldsymbol\theta)=\Pr\{A_t=a\mid S_t=s,\boldsymbol\theta_t=\boldsymbol\theta\}\)，其中 \(\boldsymbol\theta\in\mathbb R^{d'}\) 是策略参数向量，选动作时不必查任何价值函数。价值函数仍可用来帮着学 \(\boldsymbol\theta\)，但不参与动作选择；若同时学，两套参数分开记：策略用 \(\boldsymbol\theta\)，价值的权重向量仍用 \(\mathbf w\in\mathbb R^d\)，如 \(\hat v(s,\mathbf w)\)。注意两个维度记号不同：\(d'\) 是策略参数的维数，\(d\) 是价值权重的维数，伪代码里写迹向量维数时要分清。</p>
+<p>本章的方法统称<strong>策略梯度方法</strong>：先定义一个标量性能指标 \(J(\boldsymbol\theta)\)，再沿它的梯度做随机梯度上升。同时学策略与价值的方法叫 <strong>actor–critic 方法</strong>：actor 指学到的策略（负责选动作），critic 指学到的价值函数（通常是状态价值，负责评判）。全章编号公式 (13.1)–(13.20)，逐式推导如下；原书没有编号但关键的式子（证明中间步、最优基线、高斯策略的资格向量等）由本伴读自编号（伴 1）–（伴 12），带「伴」字的编号不是原书编号。数值例全部由脚本验算，数字照抄脚本输出。回合制情形先行（§13.1–13.5），持续性情形在 §13.6 用平均奖励重述，结论形式几乎不变。</p>
+<h3 id="s-13-0-1"><span class="num">13.0</span> 本章母式 (13.1)：随机梯度上升</h3>
+<p>一切策略梯度方法都是同一个骨架的不同实例化：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}\doteq\boldsymbol\theta_t
++\alpha\,\widehat{\nabla J(\boldsymbol\theta_t)}.
+\]
+<span class="eqtag">(13.1)</span></div>
+<p>其中 \(\widehat{\nabla J(\boldsymbol\theta_t)}\in\mathbb R^{d'}\) 是梯度的一个随机估计，其期望（近似）正比于真梯度 \(\nabla J(\boldsymbol\theta_t)\)，\(\alpha&gt;0\) 是步长。读这条式子要抓住三点。其一，它是<strong>上升</strong>不是下降：\(J\) 是要最大化的性能，与第 9 章对误差做梯度下降方向相反，写代码时符号最容易抄反。其二，估计只需<strong>正比于</strong>真梯度即可，比例常数可以吸收进本来就任意的 \(\alpha\)——§13.2 的定理在回合制情形恰好只给出正比关系，这正是它够用的原因。其三，(13.1) 本身什么都没说：\(J\) 怎么定义、梯度怎么采样，才是全章的内容。回合制下 \(J\) 是起始状态的价值（(13.4)），持续性下 \(J\) 是平均奖励率（(13.15)）；采样方式从蒙特卡洛回报（REINFORCE）一路换到一步自举（actor–critic），骨架始终是 (13.1)。</p>
+<hr>
+<h2 id="s-13-1"><span class="num">13.1</span> 策略参数化及其优势</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-1">原文 §13.1</a></p>
+<p><strong>基础知识。</strong>策略参数化几乎没有限制，唯一硬要求是可微：\(\nabla\pi(a\mid s,\boldsymbol\theta)\)（\(\pi\) 对 \(\boldsymbol\theta\) 各分量的偏导组成的列向量）对一切 \(s\in\mathcal S\)、\(a\in\mathcal A(s)\)、\(\boldsymbol\theta\in\mathbb R^{d'}\) 存在且有限。实践中还要求策略永不变成确定性的，即 \(\pi(a\mid s,\boldsymbol\theta)\in(0,1)\) 对一切 \(s,a,\boldsymbol\theta\) 成立，以保证探索不熄火——后面所有更新里 \(\pi\) 都出现在分母上，\(\pi=0\) 会直接让更新无定义，这条要求不只是为了探索，也是为了公式本身。</p>
+<h3 id="s-13-1-1"><span class="num">13.1.1</span> 软最大偏好 (13.2) 与线性偏好 (13.3)</h3>
+<p>离散动作集不大时，最常用的参数化是先给每个状态—动作对一个数值<strong>偏好</strong> \(h(s,a,\boldsymbol\theta)\in\mathbb R\)，再用指数软最大把偏好变成概率：</p>
+<div class="math">
+\[
+\pi(a\mid s,\boldsymbol\theta)
+\doteq\frac{e^{h(s,a,\boldsymbol\theta)}}
+{\sum_b e^{h(s,b,\boldsymbol\theta)}}.
+\]
+<span class="eqtag">(13.2)</span></div>
+<p>分母只是归一化常数，保证每个状态下概率和为 1；\(e\approx2.71828\) 是自然对数底。这种参数化叫<strong>动作偏好上的软最大</strong>。两个立刻可读的性质：偏好整体加常数不改变 \(\pi\)（分子分母同乘 \(e^c\)），所以偏好只有<strong>差值</strong>有意义，参数有一个冗余自由度；任意有限偏好都给出 \(\pi\in(0,1)\)，自动满足上面的探索要求，确定性策略只能作为偏好差趋于无穷时的极限出现。</p>
+<p>偏好本身可以任意参数化：可以是深度神经网络的输出（\(\boldsymbol\theta\) 是全部连接权重），也可以是最简单的线性形式：</p>
+<div class="math">
+\[
+h(s,a,\boldsymbol\theta)\doteq\boldsymbol\theta^\top\mathbf x(s,a),
+\]
+<span class="eqtag">(13.3)</span></div>
+<p>其中特征向量 \(\mathbf x(s,a)\in\mathbb R^{d'}\) 用 §9.5 的任何方法构造。线性偏好下资格向量 \(\nabla\ln\pi(a\mid s,\boldsymbol\theta)\) 有闭式 (13.9)，§13.3 末尾推导；短走廊例子用的正是 (13.2)+(13.3)，且所有状态共享同一组特征，逼近误差是刻意设计出来的。</p>
+<h3 id="s-13-1-2"><span class="num">13.1.2</span> 三个优势：逼近确定性、任意随机性、表示简单</h3>
+<p><strong>优势一：可以逼近确定性策略。</strong>\(\varepsilon\)-贪心永远留 \(\varepsilon\) 的概率随机选动作，最优确定性策略在它那里不可达。软最大偏好不同：偏好不收敛到某个「真值」，而是被梯度持续驱动；若最优策略是确定性的，最优动作的偏好会被推得比次优动作无限高（只要参数化容许），\(\pi\) 随之任意接近确定性。对比一个易混的方案：对动作价值做软最大选择并不能逼近确定性，因为价值估计收敛到有限的真值，差值有限，概率就停在 0、1 之间；给它加温度参数再退火理论上可行，但退火日程需要事先知道价值差的量级，正是想避免的先验。</p>
+<p><strong>优势二：可以学到任意的随机策略。</strong>函数逼近下，最佳的近似策略可能本身就是随机的；不完全信息博弈（如扑克诈唬）里最优打法也常常是按特定概率混着做两件事。动作价值方法没有自然的机制去找这种随机最优策略，策略参数化有——下面的例子把这点算成数字。</p>
+<p><strong>数值例（脚本验算）：短走廊（Example 13.1）。</strong>三个非终止状态排成走廊，目标在最右端，每步奖励 \(-1\)。每状态只有向右、向左两个动作；第 1、3 状态动作含义正常（第 1 状态向左原地不动），第 2 状态动作<strong>反转</strong>：按向右实际向左移，按向左实际向右移。函数逼近让三个状态看起来完全相同：\(\mathbf x(s,\text{right})=[1,0]^\top\)、\(\mathbf x(s,\text{left})=[0,1]^\top\) 对一切 \(s\) 成立，于是策略只能用同一个概率 \(p=\Pr\{\text{right}\}\) 应付所有状态。动作价值方法加 \(\varepsilon\)-贪心只能在两个策略间选：处处以 \(1-\varepsilon/2\) 向右，或处处以 \(1-\varepsilon/2\) 向左。取 \(\varepsilon=0.1\)，脚本解线性方程 \(v=-1+Pv\) 得：\(p=0.95\) 时起始状态价值 \(v(s_0)=-44.21\)，\(p=0.05\) 时 \(v(s_0)=-82.11\)，与原书图中的 \(-44\)、\(-82\) 一致。而把 \(p\) 当自由变量扫描，脚本得最优 \(p=0.5858\)、\(v(s_0)=-11.66\)（原书约 0.59 与 \(-11.6\)），且 \(p=0.59\) 处 \(v=(-11.66,-9.96,-5.08)\)。直觉是：第 2 状态的反转使「处处向右」在中间状态被弹回起点，「处处向左」则在第 1 状态原地打转；中间概率让轨迹以合理频率穿过反转状态，代价小得多。这个例子里最优的<strong>近似</strong>策略是内点随机策略，任何近确定性策略都差三倍以上——这就是优势二的全部含量。</p>
+<p><strong>优势三：策略可能比价值简单，且参数化可注入先验。</strong>有些问题的最优策略结构简单、价值函数却复杂（原书举 Tetris 为例），此时策略方法学得更快、渐近更好，反之则价值方法占优，没有普适胜负。更实际的一点：选参数化形式本身就是注入先验知识的手段（例如 §13.7 的高斯策略预设了动作分布的形状），原书认为这常常是使用策略方法最重要的理由。</p>
+<div class="warn"><span class="tag">坑</span><p>软最大偏好的平移不变性意味着 \(\boldsymbol\theta\) 沿「所有偏好同加常数」的方向没有梯度信号，参数可能无界漂移而 \(\pi\) 不变；实现时不必处理，但解读 \(\boldsymbol\theta\) 的绝对大小没有意义，只有偏好差有意义。另一个坑是把 (13.2) 与「对 \(\hat q\) 做软最大」混为一谈：前者的 \(h\) 是自由参数、被推向无穷，后者的 \(\hat q\) 收敛到真值，两者的渐近行为完全不同。</p></div>
+<hr>
+<h2 id="s-13-2"><span class="num">13.2</span> 策略梯度定理</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-2">原文 §13.2</a></p>
+<p><strong>基础知识。</strong>连续参数化还有一个理论优势：动作概率随 \(\boldsymbol\theta\) 平滑变化，而 \(\varepsilon\)-贪心的概率可以在价值估计任意小变化跨过并列点时突变。平滑性使「近似梯度上升」成为可能，也使收敛保证强于动作价值方法。本节先处理回合制：假设每回合从固定（非随机）起始状态 \(s_0\) 开始，性能定义为起始状态在参数化策略下的真价值：</p>
+<div class="math">
+\[
+J(\boldsymbol\theta)\doteq v_{\pi_{\boldsymbol\theta}}(s_0),
+\]
+<span class="eqtag">(13.4)</span></div>
+<p>其中 \(\pi_{\boldsymbol\theta}\) 是 \(\boldsymbol\theta\) 决定的策略。本节起回合制讨论默认无折扣（\(\gamma=1\)），算法框里保留 \(\gamma\) 的一般形式，差别在 §13.3 说明。</p>
+<h3 id="s-13-2-1"><span class="num">13.2.1</span> 难点：状态分布也依赖 \(\boldsymbol\theta\)</h3>
+<p>为什么梯度不好算：性能同时取决于「在每个状态选什么动作」和「会访问哪些状态」，两者都被 \(\boldsymbol\theta\) 影响。前者的影响可由参数化直接求导；后者是环境动力学的事，通常未知。若梯度表达式里含有状态分布对 \(\boldsymbol\theta\) 的导数，就没法从样本估计。策略梯度定理的全部价值，是给出一个<strong>不含状态分布导数</strong>的精确表达式。先把结论写出来，再完整证明。</p>
+<div class="math">
+\[
+\nabla J(\boldsymbol\theta)\propto
+\sum_s\mu(s)\sum_a q_\pi(s,a)\,\nabla\pi(a\mid s,\boldsymbol\theta),
+\]
+<span class="eqtag">(13.5)</span></div>
+<p>其中 \(\nabla\) 是对 \(\boldsymbol\theta\) 各分量的偏导列向量，\(\pi\) 是 \(\boldsymbol\theta\) 对应的策略，\(\mu\) 是 \(\pi\) 下的同策略状态分布（第 9、10 章的同一记号，定义见下）。符号 \(\propto\) 是「正比于」：回合制下比例常数是<strong>平均回合长度</strong>，持续性下常数是 1、关系实为等式（§13.6）。读 (13.5) 的方式：每个状态按访问频率 \(\mu(s)\) 加权，状态内每个动作按其价值 \(q_\pi(s,a)\) 加权 \(\nabla\pi(a\mid s,\boldsymbol\theta)\)——即「把概率质量朝高价值动作方向挪」；状态分布的导数一项都不剩。</p>
+<h3 id="s-13-2-2"><span class="num">13.2.2</span> 完整证明：分布导数如何被展开吸收</h3>
+<p>证明只用初等微积分与换序求和。为简洁，以下 \(\pi\) 对 \(\boldsymbol\theta\) 的依赖隐含不写，所有梯度都对 \(\boldsymbol\theta\)。起点是价值的两种写法 \(v_\pi(s)=\sum_a\pi(a\mid s)q_\pi(s,a)\) 与 \(q_\pi(s,a)=\sum_{s',r}p(s',r\mid s,a)[r+v_\pi(s')]\)（无折扣版）。对前者用乘积法则，再把 \(\nabla q_\pi\) 用后者展开（\(p\) 与 \(r\) 不依赖 \(\boldsymbol\theta\)，只有 \(v_\pi(s')\) 依赖）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla v_\pi(s)
+&=\nabla\sum_a\pi(a\mid s)q_\pi(s,a)\\
+&=\sum_a\Bigl[\nabla\pi(a\mid s)q_\pi(s,a)
++\pi(a\mid s)\nabla q_\pi(s,a)\Bigr]\\
+&=\sum_a\Bigl[\nabla\pi(a\mid s)q_\pi(s,a)\\
+&\qquad+\pi(a\mid s)\sum_{s'}p(s'\mid s,a)\nabla v_\pi(s')\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 1）</span></div>
+<p>（伴 1）是理解全章的钥匙：\(\nabla v_\pi(s)\) 被拆成「本地项」\(\sum_a\nabla\pi(a\mid s)q_\pi(s,a)\)（只涉及当前状态的动作概率导数，可算）加「传播项」（按一步转移概率加权的后继状态梯度 \(\nabla v_\pi(s')\)）。状态分布对 \(\boldsymbol\theta\) 的依赖没有被忽略，而是被<strong>编码进传播项</strong>：改 \(\boldsymbol\theta\) 会改变到达各状态的概率，这件事在递推里表现为梯度沿轨迹向前传播。接下来把传播项里的 \(\nabla v_\pi(s')\) 再用（伴 1）展开，如此反复展开（unrolling）：每展开一层，多出一批「在第 \(k\) 步到达的状态 \(x\) 处的本地项」，系数是 \(k\) 步到达概率。展开到无穷（回合制下终止状态的 \(v\equiv0\)、梯度为 0，级数收尾），得</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla v_\pi(s)
+&=\sum_x\sum_{k=0}^{\infty}\Pr(s\to x,k,\pi)
+\sum_a\nabla\pi(a\mid x)q_\pi(x,a),\\
+\eta(s)&\doteq\sum_{k=0}^{\infty}\Pr(s_0\to s,k,\pi),\qquad
+\mu(s)\doteq\frac{\eta(s)}{\sum_{s'}\eta(s')}.
+\end{aligned}
+\]
+<span class="eqtag">（伴 2）</span></div>
+<p>其中 \(\Pr(s\to x,k,\pi)\) 是 \(\pi\) 下从 \(s\) 出发 \(k\) 步到达 \(x\) 的概率。\(\eta(s)\) 是从 \(s_0\) 出发一个回合内访问 \(s\) 的<strong>期望次数</strong>（\(k=0\) 项保证 \(\eta(s_0)\ge1\)），\(\sum_{s'}\eta(s')\) 是平均回合长度，\(\mu\) 是把 \(\eta\) 归一化成的分布——这正是第 9 章同策略分布的回合制定义。把 \(s=s_0\) 代入（伴 2）第一行，左端就是 \(\nabla J(\boldsymbol\theta)=\nabla v_\pi(s_0)\)，右端先写成 \(\sum_s\eta(s)\sum_a\nabla\pi(a\mid s)q_\pi(s,a)\)，再提出常数 \(\sum_{s'}\eta(s')\)、用 \(\mu\) 替换 \(\eta/\sum\eta\)，即得 (13.5)，比例常数是平均回合长度。证明完毕。</p>
+<p>回头看分布导数去了哪里：它从未被单独求导。（伴 1）的传播项把「分布如何变」换成了「梯度如何沿一步转移传播」，展开后传播权重恰好是到达概率本身——而到达概率不需要求导、不需要知道动力学，因为<strong>按 \(\pi\) 采样轨迹时，状态出现的频率自动就是 \(\mu\)</strong>。这就是定理可用的根本原因：表达式里剩下的 \(\mu\) 是采样分布本身，不是它的导数。</p>
+<p><strong>数值例（脚本验算）：定理两边对账。</strong>两状态回合制 MDP，标量参数 \(\theta\)，偏好 \(h(s,a)=\theta u(s,a)\)，\(u=\bigl(\begin{smallmatrix}1&amp;0\\0&amp;1\end{smallmatrix}\bigr)\)，无折扣。取 \(\theta=0.7\)，脚本解线性方程得 \(\pi=\bigl(\begin{smallmatrix}0.6682&amp;0.3318\\0.3318&amp;0.6682\end{smallmatrix}\bigr)\)、\(v=(2.6909,2.5780)\)、\(q=\bigl(\begin{smallmatrix}2.8624&amp;2.3454\\2.0145&amp;2.8578\end{smallmatrix}\bigr)\)、期望访问次数 \(\eta=(1.3888,0.7955)\)，平均回合长度 \(\sum_s\eta(s)=2.1843\)，\(\mu=(0.6358,0.3642)\)。有限差分求得真梯度 \(dJ/d\theta=0.307918\)；定理右端用 \(\eta\) 加权得 \(\sum_s\eta(s)\sum_a q_\pi(s,a)\nabla\pi(a\mid s)=0.307918\)，逐位对齐；用 \(\mu\) 加权得 \(0.140967\)，两者之比 \(0.307918/0.140967=2.1843\)，恰为平均回合长度。比例常数不是修辞，是这个数。</p>
+<div class="key"><span class="tag">结果</span><p>策略梯度定理 (13.5)：\(\nabla J\) 正比于按同策略分布 \(\mu\) 加权、按动作价值 \(q_\pi\) 加权的 \(\nabla\pi\) 之和，不含状态分布的导数。证明机制是递推（伴 1）加展开（伴 2）：分布依赖被吸收进到达概率权重，而权重由采样自动实现。</p></div>
+<hr>
+<h2 id="s-13-3"><span class="num">13.3</span> REINFORCE：蒙特卡洛策略梯度</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-3">原文 §13.3</a></p>
+<p><strong>基础知识。</strong>策略是随机梯度上升 (13.1)：找一个可采样、期望正比于 \(\nabla J\) 的量。(13.5) 右端是按 \(\mu\) 加权的状态和；按 \(\pi\) 行动时状态恰以 \(\mu\) 的比例出现，所以状态和可以换成对 \(S_t\) 的期望：</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla J(\boldsymbol\theta)
+&\propto\sum_s\mu(s)\sum_a q_\pi(s,a)\nabla\pi(a\mid s,\boldsymbol\theta)\\
+&=\mathbb E_\pi\Bigl[\sum_a q_\pi(S_t,a)\nabla\pi(a\mid S_t,\boldsymbol\theta)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(13.6)</span></div>
+<p>注意 (13.6) 中 \(S_t\) 的分布是 \(\mu\)（同策略稳态/访问分布），不是任意时刻的边际分布——在回合制里这对应「随机抽一个回合、再按访问次数比例抽一步」。实现上每回合每步都更新，长期平均自动实现这个加权（比例常数吸收进 \(\alpha\)）。</p>
+<h3 id="s-13-3-1"><span class="num">13.3.1</span> 全动作方法 (13.7)：先停一停</h3>
+<p>到 (13.6) 已经可以实例化 (13.1)：把 \(q_\pi\) 换成学到的近似 \(\hat q\)，方括号内的量直接当随机梯度：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}\doteq\boldsymbol\theta_t
++\alpha\sum_a\hat q(S_t,a,\mathbf w)\nabla\pi(a\mid S_t,\boldsymbol\theta).
+\]
+<span class="eqtag">(13.7)</span></div>
+<p>更新涉及全部动作，故称<strong>全动作方法</strong>（all-actions method）。它要求对每个动作都有价值估计 \(\hat q(S_t,a,\mathbf w)\)，且 \(\hat q\) 的偏差直接进梯度；原书认为它有前途、值得进一步研究（文献中即 expected policy gradient 一类），但本节的主角是只用实际所选动作 \(A_t\) 的 REINFORCE。</p>
+<h3 id="s-13-3-2"><span class="num">13.3.2</span> 引入 \(A_t\)：乘除 \(\pi\) 的技巧与对数导数</h3>
+<p>再把动作和也换成期望：(13.6) 的内层和缺少 \(\pi(a\mid S_t,\boldsymbol\theta)\) 权重，不是 \(\pi\) 下的期望。补救办法是乘除同一个 \(\pi\)，等式不变、形式变成期望；然后把期望换成样本 \(A_t\sim\pi(\cdot\mid S_t,\boldsymbol\theta)\)；最后把 \(q_\pi(S_t,A_t)\) 换成回报 \(G_t\)，因为 \(\mathbb E_\pi[G_t\mid S_t,A_t]=q_\pi(S_t,A_t)\)，期望不变：</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla J(\boldsymbol\theta)
+&\propto\mathbb E_\pi\Bigl[\sum_a\pi(a\mid S_t,\boldsymbol\theta)\,
+q_\pi(S_t,a)\frac{\nabla\pi(a\mid S_t,\boldsymbol\theta)}
+{\pi(a\mid S_t,\boldsymbol\theta)}\Bigr]\\
+&=\mathbb E_\pi\Bigl[q_\pi(S_t,A_t)
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta)}
+{\pi(A_t\mid S_t,\boldsymbol\theta)}\Bigr]\\
+&=\mathbb E_\pi\Bigl[G_t
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta)}
+{\pi(A_t\mid S_t,\boldsymbol\theta)}\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 3）</span></div>
+<p>方括号内就是要的采样量。分数向量有一个恒等式化简：由 \(\nabla\ln x=\nabla x/x\)，</p>
+<div class="math">
+\[
+\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta)
+=\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta)}
+{\pi(A_t\mid S_t,\boldsymbol\theta)},\qquad
+\mathbb E_\pi\bigl[\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta)\,\big|\,S_t\bigr]=0.
+\]
+<span class="eqtag">（伴 4）</span></div>
+<p>这个向量原书称<strong>资格向量</strong>（eligibility vector），文献中更常叫 score function；它是算法中唯一出现策略参数化的地方。第二个等式是后面基线无偏性的根：\(\mathbb E_\pi[\nabla\ln\pi\mid S_t]=\sum_a\pi(a\mid S_t)\nabla\pi(a\mid S_t)/\pi(a\mid S_t)=\sum_a\nabla\pi(a\mid S_t)=\nabla\sum_a\pi(a\mid S_t)=\nabla1=0\)。直觉上，资格向量指向「让 \(A_t\) 在未来访问 \(S_t\) 时更可能被重复选择」的参数方向，除以 \(\pi(A_t\mid S_t,\boldsymbol\theta)\) 是为了纠正采样频率的偏袒：常被选的动作更新次数多，若不除以概率，它们会仅凭出现频率胜出，与回报高低无关。</p>
+<h3 id="s-13-3-3"><span class="num">13.3.3</span> REINFORCE 更新 (13.8) 与伪代码的两处出入</h3>
+<p>把（伴 3）的采样量代入 (13.1)，得 REINFORCE 更新：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}\doteq\boldsymbol\theta_t
++\alpha G_t\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+{\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+=\boldsymbol\theta_t+\alpha G_t\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta_t).
+\]
+<span class="eqtag">(13.8)</span></div>
+<p>读法：回报 \(G_t\) 为正就沿资格向量方向推 \(\boldsymbol\theta\)（提高 \(A_t\) 的概率），为负就反向推，推幅正比于 \(|G_t|\)、反比于该动作原本的概率。REINFORCE 用完整回报 \(G_t\)（含 \(t\) 之后直到回合结束的全部奖励），是蒙特卡洛方法，只对回合制有定义，且所有更新要在回合结束后回望着做：先按当前 \(\boldsymbol\theta\) 生成整回合 \(S_0,A_0,R_1,\ldots,S_{T-1},A_{T-1},R_T\)，再对每步 \(t\) 算 \(G_t=\sum_{k=t+1}^{T}\gamma^{k-t-1}R_k\) 并更新。理论上它的期望更新方向恰为性能梯度方向，\(\alpha\) 足够小时期望性能改进，\(\alpha\) 递减时在标准随机逼近条件下收敛到局部最优；实践上蒙特卡洛回报方差大，学习可能很慢——原书图 13.1 中短走廊上最好的步长约 \(\alpha=2^{-13}\)，1000 回合才接近最优值，步长差一倍（\(2^{-12}\) 或 \(2^{-14}\)）都明显更差。</p>
+<p>伪代码与 (13.8) 有两处表面出入，都要交代。其一，伪代码写紧凑形式 \(\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta)\)，与分数形式等价，即（伴 4）。其二，伪代码多一个因子 \(\gamma^t\)：正文讨论无折扣情形，算法框给出一般折扣形式。折扣情形下定理、证明与推导都要相应调整（\(\eta\) 换成折扣访问权重），结论是更新多乘 \(\gamma^t\)——越靠后的步对 \(J(\boldsymbol\theta)=v_{\pi}(s_0)\) 的折扣贡献越小，梯度权重随之衰减。实现折扣版时漏掉 \(\gamma^t\) 是常见错误：它等价于优化另一个目标。习题 13.2 就是把这套推广做完。</p>
+<h3 id="s-13-3-4"><span class="num">13.3.4</span> 线性软最大的资格向量 (13.9)（习题 13.3）</h3>
+<p>软最大偏好 (13.2) 加线性偏好 (13.3) 时资格向量有闭式。推导：\(\ln\pi(a\mid s,\boldsymbol\theta)=h(s,a,\boldsymbol\theta)-\ln\sum_b e^{h(s,b,\boldsymbol\theta)}\)，对 \(\boldsymbol\theta\) 求梯度，\(\nabla h(s,a,\boldsymbol\theta)=\mathbf x(s,a)\)，第二项的梯度是 \(\sum_b e^{h(s,b,\boldsymbol\theta)}\mathbf x(s,b)/\sum_b e^{h(s,b,\boldsymbol\theta)}=\sum_b\pi(b\mid s,\boldsymbol\theta)\mathbf x(s,b)\)，相减得</p>
+<div class="math">
+\[
+\nabla\ln\pi(a\mid s,\boldsymbol\theta)
+=\mathbf x(s,a)-\sum_b\pi(b\mid s,\boldsymbol\theta)\mathbf x(s,b).
+\]
+<span class="eqtag">(13.9)</span></div>
+<p>读法：所选动作的特征减去按当前策略平均的特征——「实际选的」减「平均会选的」。它自动满足（伴 4）的零均值：对 \(a\sim\pi\) 取期望，两项相等相消。<strong>数值例（脚本验算）：</strong>短走廊式特征 \(\mathbf x(s,\text{right})=[1,0]^\top\)、\(\mathbf x(s,\text{left})=[0,1]^\top\)，取 \(\boldsymbol\theta=[0.5,-0.2]^\top\)，则 \(\pi(\text{right})=0.6682\)、\(\pi(\text{left})=0.3318\)；(13.9) 给出 \(\nabla\ln\pi(\text{right}\mid s,\boldsymbol\theta)=[0.3318,-0.3318]^\top\)、\(\nabla\ln\pi(\text{left}\mid s,\boldsymbol\theta)=[-0.6682,0.6682]^\top\)，与有限差分逐位一致。注意两个向量方向相反、模长之比恰为概率之反比：越意外的动作，资格向量越长，这正是 \(1/\pi\) 纠偏的几何形态。</p>
+<div class="warn"><span class="tag">坑</span><p>REINFORCE 的三处易错：其一，\(G_t\) 是从 \(t\) 起的回报，不含 \(R_t\) 及更早的奖励——\(A_t\) 影响不了过去，把过去奖励算进来只添方差不添信号（其期望乘资格向量虽为零，样本层面全是噪声）。其二，同一回合内每步更新用的 \(\boldsymbol\theta\)：伪代码在回合内逐个更新 \(\boldsymbol\theta\)，但轨迹是旧 \(\boldsymbol\theta\) 生成的，这是同策略随机梯度的标准近似，\(\alpha\) 大时偏差不可忽略。其三，折扣版漏 \(\gamma^t\)（见上）。</p></div>
+<hr>
+<h2 id="s-13-4"><span class="num">13.4</span> 带基线的 REINFORCE</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-4">原文 §13.4</a></p>
+<p><strong>基础知识。</strong>REINFORCE 的病是方差：\(G_t\) 的绝对水平（这个状态本来就好还是坏）与「哪个动作更好」无关，却全额进入更新。治法是减去一个只依赖状态的<strong>基线</strong> \(b(s)\)，只让超出基线的部分驱动更新。定理随之推广为</p>
+<div class="math">
+\[
+\nabla J(\boldsymbol\theta)\propto
+\sum_s\mu(s)\sum_a\bigl[q_\pi(s,a)-b(s)\bigr]
+\nabla\pi(a\mid s,\boldsymbol\theta).
+\]
+<span class="eqtag">(13.10)</span></div>
+<p>基线可以是任意函数、甚至随机变量，只要不随 \(a\) 变。无偏性证明只有一行：被减掉的部分恒为零，</p>
+<div class="math">
+\[
+\sum_a b(s)\nabla\pi(a\mid s,\boldsymbol\theta)
+=b(s)\nabla\sum_a\pi(a\mid s,\boldsymbol\theta)
+=b(s)\nabla1=0,
+\]
+</div>
+<p>这与（伴 4）的零均值是同一件事的两种写法。注意条件是「不依赖 \(a\)」：基线可以依赖状态、可以是学到的 \(\hat v(S_t,\mathbf w)\)、可以带噪声，但一旦依赖所选动作，无偏性即失效（动作依赖基线需另行修正，不在本章范围）。</p>
+<h3 id="s-13-4-1"><span class="num">13.4.1</span> 更新 (13.11) 与方差账</h3>
+<p>沿 §13.3 相同的采样步骤（乘除 \(\pi\)、换样本、\(q_\pi\) 换 \(G_t\)），得带基线的 REINFORCE：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}\doteq\boldsymbol\theta_t
++\alpha\bigl[G_t-b(S_t)\bigr]
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+{\pi(A_t\mid S_t,\boldsymbol\theta_t)}.
+\]
+<span class="eqtag">(13.11)</span></div>
+<p>\(b\equiv0\) 时退回 (13.8)，所以这是严格推广。基线不改变更新的期望，却能大幅改变方差：§2.8 的梯度赌博机已见过同一现象，那里基线是标量（迄今奖励的平均）；MDP 里基线必须随状态变——有的状态所有动作价值都高，需要高基线才能分辨高下；有的状态整体低，基线也应低。自然选择是状态价值估计 \(b(S_t)=\hat v(S_t,\mathbf w)\)，此时 \(G_t-\hat v(S_t,\mathbf w)\) 是「回报超出预期多少」，即优势的蒙特卡洛估计。</p>
+<p>基线取多好才够？固定状态 \(s\)，把更新（除去 \(\alpha\)）记为 \(X(b)=[G-b]\,\nabla\ln\pi(A\mid s,\boldsymbol\theta)\)，对 \(b\) 最小化 \(\mathbb E[\|X(b)\|^2\mid s]\)（期望与 \(b\) 无关，最小化二阶矩即最小化方差），一阶条件给出方差最优基线</p>
+<div class="math">
+\[
+b^*(s)=\frac{\mathbb E_\pi\bigl[G\,\|\nabla\ln\pi(A\mid s,\boldsymbol\theta)\|^2\,\big|\,s\bigr]}
+{\mathbb E_\pi\bigl[\|\nabla\ln\pi(A\mid s,\boldsymbol\theta)\|^2\,\big|\,s\bigr]}.
+\]
+<span class="eqtag">（伴 5）</span></div>
+<p>（伴 5）是按资格向量模长平方加权的回报平均，与 \(v_\pi(s)=\mathbb E_\pi[G\mid s]\) 一般不同：模长大的（低概率）动作在方差里权重更高，最优基线向它们的回报倾斜。实践中仍多用 \(\hat v\) 作基线，因为它易学、且通常接近最优——下面的数字说明差距有多小。</p>
+<p><strong>数值例（脚本验算）：基线方差账。</strong>单状态、两个动作，标量参数使 \(\pi(a_1)=0.6\)，资格向量（标量 score）为 \(a_1\) 时 \(0.4\)、\(a_2\) 时 \(-0.6\)；动作价值 \(q=(10,8)\)，回报 \(G=q_A+\text{噪声}\)，噪声 \(\pm2\) 等概率。真梯度 \(dJ/d\theta=(10-8)\times0.6\times0.4=0.48\)。脚本枚举四个结果得：无基线时更新（除 \(\alpha\)）期望 \(0.4800\)、方差 \(19.5456\)（标准差 \(4.4210\)）；基线取 \(b=v_\pi=9.2\) 时期望仍 \(0.4800\)、方差 \(0.9984\)（标准差 \(0.9992\)），方差降为原来的约 \(1/19.58\)；基线取（伴 5）的最优 \(b^*=8.8\) 时方差 \(0.9600\)，只比 \(v_\pi\) 基线再好约 \(4\%\)。两点结论：期望三行相同验证无偏性；\(v_\pi\) 基线已拿走绝大部分方差收益，追逐 \(b^*\) 的边际收益很小——这正是实践中用 \(\hat v\) 的理由。剩余方差 \(0.9984\) 来自回报噪声 \(\pm2\) 本身，基线无能为力，那是 §13.5 用自举换方差要处理的部分。</p>
+<h3 id="s-13-4-2"><span class="num">13.4.2</span> 学基线：两个步长</h3>
+<p>既然 \(\boldsymbol\theta\) 用蒙特卡洛学，\(\mathbf w\) 也用蒙特卡洛学：每回合结束后对每步先算 \(G_t\)，再做半梯度式的价值更新与策略更新，</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w&\leftarrow\mathbf w
++\alpha^{\mathbf w}\bigl[G_t-\hat v(S_t,\mathbf w)\bigr]\nabla\hat v(S_t,\mathbf w),\\
+\boldsymbol\theta&\leftarrow\boldsymbol\theta
++\alpha^{\boldsymbol\theta}\gamma^t
+\bigl[G_t-\hat v(S_t,\mathbf w)\bigr]\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta).
+\end{aligned}
+\]
+<span class="eqtag">（伴 6）</span></div>
+<p>两个步长 \(\alpha^{\boldsymbol\theta}\) 与 \(\alpha^{\mathbf w}\)（(13.11) 的 \(\alpha\) 即 \(\alpha^{\boldsymbol\theta}\)）。\(\alpha^{\mathbf w}\) 相对好定：线性情形有 §9.6 的经验法则 \(\alpha^{\mathbf w}=0.1/\mathbb E[\|\nabla\hat v(S_t,\mathbf w)\|^2]\) 量级。\(\alpha^{\boldsymbol\theta}\) 难定得多：最优值取决于奖励的量级与策略参数化形式，没有普适法则，只能试。原书图 13.2 中短走廊上带基线版取 \(\alpha^{\boldsymbol\theta}=2^{-9}\)、\(\alpha^{\mathbf w}=2^{-6}\)（基线 \(\hat v(s,\mathbf w)=w\) 只是一个标量，连状态都不区分），学习速度仍远快于无基线版的最优步长 \(\alpha=2^{-13}\)：基线带来的不只是方差下降，还有可用步长放大四倍——方差小了，步子才敢迈大。</p>
+<div class="warn"><span class="tag">坑</span><p>基线无偏的条件是「不依赖动作」，但实现中 \(\hat v(S_t,\mathbf w)\) 的 \(\mathbf w\) 若刚用本步的 \(G_t\) 更新过（先更新 \(\mathbf w\) 再更新 \(\boldsymbol\theta\)，如伪代码顺序），基线便通过 \(\mathbf w\) 间接依赖了本步回报，严格无偏性被破坏；\(\alpha^{\mathbf w}\) 小时影响可忽略，但要意识到伪代码顺序是近似而非精确。另一坑：把基线取成与状态无关的全局平均回报——状态间价值水平差得远时，这等于没减对，方差收益大打折扣。</p></div>
+<hr>
+<h2 id="s-13-5"><span class="num">13.5</span> Actor–Critic 方法</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-5">原文 §13.5</a></p>
+<p><strong>基础知识。</strong>带基线的 REINFORCE 中，\(\hat v\) 只在转移的第一个状态上求值，用来给回报定基线；它在动作执行之前作出，评判不了这个动作本身。Actor–critic 的关键一步是让价值函数也在转移的<strong>第二个</strong>状态上求值：一步回报 \(G_{t:t+1}=R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w)\) 是实际回报的一个估计，可以用来评判刚执行的动作。此时价值函数叫 <strong>critic</strong>（评判者），策略叫 <strong>actor</strong>（行动者）。一步回报方差远小于完整回报、且可在线增量计算，代价是引入偏差；偏差大小可用 n 步回报与资格迹调节（第 7、12 章）。一个常被误解的点：梯度估计的偏差<strong>不是自举本身造成的</strong>——即使 critic 用蒙特卡洛方法学，只要 \(\hat v\neq v_\pi\)，把 \(G_t\) 换成含 \(\hat v\) 的量，期望就不再等于真梯度。基线部分无偏（§13.4），偏差全部来自「用估计代替回报」那一半。</p>
+<h3 id="s-13-5-1"><span class="num">13.5.1</span> 一步 actor–critic (13.12)–(13.14)</h3>
+<p>一步版是 TD 方法（TD(0)、Sarsa(0)、Q-learning）的对应物：完全在线、增量，不需要资格迹。把 (13.11) 的完整回报换成一步回报、基线取 \(\hat v(S_t,\mathbf w)\)：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}\doteq\boldsymbol\theta_t
++\alpha\bigl[G_{t:t+1}-\hat v(S_t,\mathbf w)\bigr]
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+{\pi(A_t\mid S_t,\boldsymbol\theta_t)}.
+\]
+<span class="eqtag">(13.12)</span></div>
+<p>展开一步回报 \(G_{t:t+1}=R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w)\)（\(S_{t+1}\) 终止时 \(\hat v\) 项取 0）：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}
+=\boldsymbol\theta_t
++\alpha\bigl[R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w)-\hat v(S_t,\mathbf w)\bigr]
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+{\pi(A_t\mid S_t,\boldsymbol\theta_t)}.
+\]
+<span class="eqtag">(13.13)</span></div>
+<p>方括号正是第 6 章的 TD 误差，记为 \(\delta_t\)，于是更新压缩成最常引用的形式：</p>
+<div class="math">
+\[
+\boldsymbol\theta_{t+1}
+=\boldsymbol\theta_t+\alpha\delta_t
+\frac{\nabla\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+{\pi(A_t\mid S_t,\boldsymbol\theta_t)}
+=\boldsymbol\theta_t+\alpha\delta_t\nabla\ln\pi(A_t\mid S_t,\boldsymbol\theta_t),
+\]
+<span class="eqtag">(13.14)</span></div>
+<p>其中</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w)-\hat v(S_t,\mathbf w).
+\]
+<span class="eqtag">（伴 7）</span></div>
+<p>同一个 \(\delta_t\) 同时驱动 critic 的半梯度 TD(0) 更新 \(\mathbf w\leftarrow\mathbf w+\alpha^{\mathbf w}\delta_t\nabla\hat v(S_t,\mathbf w)\) 与 actor 的更新 (13.14)（伪代码中 actor 一侧还带 \(\gamma^t\) 因子 \(I\)，\(I\) 从 1 开始每步乘 \(\gamma\)，与 §13.3 的折扣约定一致）。读 (13.14)：\(\delta_t&gt;0\) 表示「这一步的实际结果比 critic 预期好」，于是提高 \(A_t\) 的概率；\(\delta_t&lt;0\) 则降低。critic 越准，\(\delta_t\) 越接近优势 \(q_\pi(S_t,A_t)-v_\pi(S_t)\) 的无偏样本；critic 不准时，\(\delta_t\) 系统性偏向 critic 的错误，actor 会朝「迎合 critic 偏见」的方向学——这是 actor–critic 实践中最主要的失效模式，两个步长的相对大小（critic 要学得比 actor 快）由此而来。</p>
+<p>与 REINFORCE 对比方差来源：REINFORCE 的 \(G_t\) 含 \(t\) 之后全部随机性（动作采样、转移、奖励），actor–critic 的 \(\delta_t\) 只含一步随机性，其余用 \(\hat v\) 的期望代替。§13.4 数值例中基线消不掉的回报噪声，在这里大部分被自举吸收，换来的是 \(\hat v\) 近似误差带来的偏差。偏差—方差的旋钮是 n：n 步版把 (13.12) 的 \(G_{t:t+1}\) 换成 \(G_{t:t+n}\)，\(\lambda\) 回报版换成 \(G_t^\lambda\)，n 越大越接近无偏的 REINFORCE、方差越大。后向视角同样直接：actor 与 critic 各用一条资格迹，\(\mathbf z^{\mathbf w}\leftarrow\gamma\lambda^{\mathbf w}\mathbf z^{\mathbf w}+\nabla\hat v(S,\mathbf w)\)、\(\mathbf z^{\boldsymbol\theta}\leftarrow\gamma\lambda^{\boldsymbol\theta}\mathbf z^{\boldsymbol\theta}+I\nabla\ln\pi(A\mid S,\boldsymbol\theta)\)，再 \(\mathbf w\leftarrow\mathbf w+\alpha^{\mathbf w}\delta\mathbf z^{\mathbf w}\)、\(\boldsymbol\theta\leftarrow\boldsymbol\theta+\alpha^{\boldsymbol\theta}\delta\mathbf z^{\boldsymbol\theta}\)，迹衰减率 \(\lambda^{\mathbf w},\lambda^{\boldsymbol\theta}\in[0,1]\) 可以不同。一步版是 \(\lambda=0\) 的特例。</p>
+<div class="warn"><span class="tag">坑</span><p>actor–critic 三处易错：其一，\(\delta_t\) 必须用更新前的 \(\mathbf w\) 算完再同时更新 \(\mathbf w\) 与 \(\boldsymbol\theta\)，边改边算会让 actor 用到「偷看过本步结果」的 critic。其二，终止状态 \(\hat v(S_{t+1},\mathbf w)\) 必须置 0，不能用网络对终止状态的输出。其三，把 \(\delta_t\) 当作无偏优势用在需要无偏性的场合（如离线评估）：它只在 \(\hat v=v_\pi\) 时无偏，一般情形下偏差随 critic 误差走。</p></div>
+<hr>
+<h2 id="s-13-6"><span class="num">13.6</span> 持续性问题的策略梯度</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-6">原文 §13.6</a></p>
+<p><strong>基础知识。</strong>持续性问题没有回合边界，性能用平均奖励率定义（§10.3 的同一设定）：</p>
+<div class="math">
+\[
+\begin{aligned}
+J(\boldsymbol\theta)\doteq r(\pi)
+&=\lim_{h\to\infty}\frac1h\sum_{t=1}^{h}
+\mathbb E\bigl[R_t\mid S_0,A_{0:t-1}\sim\pi\bigr]\\
+&=\lim_{t\to\infty}\mathbb E\bigl[R_t\mid S_0,A_{0:t-1}\sim\pi\bigr]\\
+&=\sum_s\mu(s)\sum_a\pi(a\mid s)\sum_{s',r}p(s',r\mid s,a)\,r,
+\end{aligned}
+\]
+<span class="eqtag">(13.15)</span></div>
+<p>其中 \(\mu(s)=\lim_{t\to\infty}\Pr\{S_t=s\mid A_{0:t}\sim\pi\}\) 是稳态分布，假设它存在且与 \(S_0\) 无关（遍历性假设）。第二、三行的等号与 (10.7) 同理：期望奖励收敛则时间平均收敛到同值，再按状态条件展开取极限。稳态分布的特征方程是「在 \(\mu\) 下按 \(\pi\) 走一步，分布不变」：</p>
+<div class="math">
+\[
+\sum_s\mu(s)\sum_a\pi(a\mid s,\boldsymbol\theta)p(s'\mid s,a)
+=\mu(s'),\qquad\forall s'\in\mathcal S.
+\]
+<span class="eqtag">(13.16)</span></div>
+<p>这与 (10.8) 是同一条方程；下面的证明关键一步正是用它消项，与 §10.4 证明中用 (10.8) 消项是同一手法。</p>
+<h3 id="s-13-6-1"><span class="num">13.6.1</span> 差分回报 (13.17) 与定理的持续性版本</h3>
+<p>持续性情形的价值用<strong>差分回报</strong>定义（每步奖励先减平均奖励率再求和，无折扣）：</p>
+<div class="math">
+\[
+G_t\doteq R_{t+1}-r(\pi)+R_{t+2}-r(\pi)+R_{t+3}-r(\pi)+\cdots,
+\]
+<span class="eqtag">(13.17)</span></div>
+<p>\(v_\pi(s)=\mathbb E_\pi[G_t\mid S_t=s]\)、\(q_\pi(s,a)=\mathbb E_\pi[G_t\mid S_t=s,A_t=a]\) 随之是差分价值，只定到加常数（§10.3）。结论是：换上这套定义后，策略梯度定理 (13.5) <strong>原样成立</strong>，且比例常数变为 1，即</p>
+<div class="math">
+\[
+\nabla J(\boldsymbol\theta)
+=\sum_s\mu(s)\sum_a q_\pi(s,a)\nabla\pi(a\mid s,\boldsymbol\theta)
+\]
+</div>
+<p>是等式而非正比。前向与后向视角的更新方程也全部不变，只是 \(\delta_t\) 换成差分版（见 §13.6.3）。</p>
+<h3 id="s-13-6-2"><span class="num">13.6.2</span> 持续性证明：多出一项 \(\nabla r(\boldsymbol\theta)\)，靠 \(\mu\) 加权消掉</h3>
+<p>证明与回合制同构，差别只在 \(q_\pi\) 的展开里多了一项 \(-r(\boldsymbol\theta)\)，而 \(r\) 本身依赖 \(\boldsymbol\theta\)，求导时多出 \(-\nabla r(\boldsymbol\theta)\)。仍隐含 \(\pi\) 对 \(\boldsymbol\theta\) 的依赖。由 \(v_\pi(s)=\sum_a\pi(a\mid s)q_\pi(s,a)\) 与 \(q_\pi(s,a)=\sum_{s',r}p(s',r\mid s,a)[r-r(\boldsymbol\theta)+v_\pi(s')]\)，乘积法则给出</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla v_\pi(s)
+&=\sum_a\Bigl[\nabla\pi(a\mid s)q_\pi(s,a)
++\pi(a\mid s)\nabla q_\pi(s,a)\Bigr]\\
+&=\sum_a\Bigl[\nabla\pi(a\mid s)q_\pi(s,a)\\
+&\qquad+\pi(a\mid s)\Bigl(-\nabla r(\boldsymbol\theta)
++\sum_{s'}p(s'\mid s,a)\nabla v_\pi(s')\Bigr)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">（伴 8）</span></div>
+<p>注意 \(\sum_a\pi(a\mid s)=1\)，所以 \(-\nabla r(\boldsymbol\theta)\) 项的系数是 1。把 \(\nabla r(\boldsymbol\theta)=\nabla J(\boldsymbol\theta)\) 移到左端：</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla J(\boldsymbol\theta)
+={}&\sum_a\Bigl[\nabla\pi(a\mid s)q_\pi(s,a)\\
+&\qquad+\pi(a\mid s)\sum_{s'}p(s'\mid s,a)\nabla v_\pi(s')\Bigr]
+-\nabla v_\pi(s).
+\end{aligned}
+\]
+<span class="eqtag">（伴 9）</span></div>
+<p>左端与 \(s\) 无关，所以右端也与 \(s\) 无关，可以放心地对 \(s\) 按 \(\mu(s)\) 加权求和而不改变其值（\(\sum_s\mu(s)=1\)）。展开后后两项是</p>
+<div class="math">
+\[
+\begin{aligned}
+&\sum_s\mu(s)\sum_a\pi(a\mid s)\sum_{s'}p(s'\mid s,a)\nabla v_\pi(s')
+-\sum_s\mu(s)\nabla v_\pi(s)\\
+&=\sum_{s'}\Bigl[\sum_s\mu(s)\sum_a\pi(a\mid s)p(s'\mid s,a)\Bigr]
+\nabla v_\pi(s')
+-\sum_s\mu(s)\nabla v_\pi(s)\\
+&=\sum_{s'}\mu(s')\nabla v_\pi(s')-\sum_s\mu(s)\nabla v_\pi(s)=0,
+\end{aligned}
+\]
+</div>
+<p>其中第二步交换求和次序，第三步用稳态方程 (13.16) 把方括号换成 \(\mu(s')\)，两项逐项相消。剩下的正是 \(\sum_s\mu(s)\sum_a q_\pi(s,a)\nabla\pi(a\mid s)\)，即等式版 (13.5)。证毕。对比回合制证明：那里靠无穷展开把传播项变成访问次数 \(\eta\)，比例常数是平均回合长度；这里靠 \(\mu\) 加权加稳态方程直接消项，常数是 1。两种证明消掉的都是同一个东西——状态分布对 \(\boldsymbol\theta\) 的依赖——只是持续性情形有稳态分布可用，消得更干净。</p>
+<h3 id="s-13-6-3"><span class="num">13.6.3</span> 持续性 actor–critic：多一个慢变量 \(\bar R\)</h3>
+<p>算法层面与回合制后向视角版几乎同构，差别三处：没有回合重置，状态一直走下去；没有 \(\gamma^t\) 因子 \(I\)（无折扣、无起始时刻）；TD 误差换成差分版并多维护一个平均奖励估计 \(\bar R\)：</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta&\doteq R-\bar R+\hat v(S',\mathbf w)-\hat v(S,\mathbf w),\\
+\bar R&\leftarrow\bar R+\alpha^{\bar R}\delta,\\
+\mathbf z^{\mathbf w}&\leftarrow\lambda^{\mathbf w}\mathbf z^{\mathbf w}
++\nabla\hat v(S,\mathbf w),\\
+\mathbf z^{\boldsymbol\theta}&\leftarrow\lambda^{\boldsymbol\theta}\mathbf z^{\boldsymbol\theta}
++\nabla\ln\pi(A\mid S,\boldsymbol\theta),\\
+\mathbf w&\leftarrow\mathbf w+\alpha^{\mathbf w}\delta\mathbf z^{\mathbf w},\qquad
+\boldsymbol\theta\leftarrow\boldsymbol\theta+\alpha^{\boldsymbol\theta}\delta\mathbf z^{\boldsymbol\theta}.
+\end{aligned}
+\]
+<span class="eqtag">（伴 10）</span></div>
+<p>步长 \(\alpha^{\bar R}&gt;0\) 控制 \(\bar R\) 跟踪 \(r(\pi)\) 的速度；\(\bar R\) 是慢变量，应比 \(\mathbf w\)、\(\boldsymbol\theta\) 的有效变化慢（与 §10.5 差分 Sarsa 中 \(\bar R\) 的双时间尺度要求一致）。注意 \(\delta\) 里减的是估计 \(\bar R\) 而非真 \(r(\pi)\)：\(\bar R\) 的误差会同时偏移 critic 与 actor 的更新，但如 §10.3 所述，差分价值只定到加常数、\(\delta\) 对整体偏移不变，系统靠 \(\bar R\leftarrow\bar R+\alpha^{\bar R}\delta\) 的负反馈自行校准。</p>
+<hr>
+<h2 id="s-13-7"><span class="num">13.7</span> 连续动作的策略参数化</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-7">原文 §13.7</a></p>
+<p><strong>基础知识。</strong>策略方法处理大动作空间、乃至连续动作空间的方式，是不逐个计算动作概率，而是学动作分布的统计量。最常用的是高斯（正态）分布：动作取实数，均值与标准差由状态决定。先复习正态密度本身：</p>
+<div class="math">
+\[
+p(x)\doteq\frac{1}{\sigma\sqrt{2\pi}}
+\exp\Bigl(-\frac{(x-\mu)^2}{2\sigma^2}\Bigr),
+\]
+<span class="eqtag">(13.18)</span></div>
+<p>其中 \(\mu\)、\(\sigma\) 是均值与标准差，式中的 \(\pi\approx3.14159\) 是圆周率、不是策略——同一字母两种含义，本节要靠上下文区分。\(p(x)\) 是<strong>密度</strong>不是概率：它可以大于 1（\(\sigma\) 小时峰值 \(1/(\sigma\sqrt{2\pi})\) 很大），只有曲线下的面积（积分）是概率，总面积为 1。</p>
+<h3 id="s-13-7-1"><span class="num">13.7.1</span> 高斯策略 (13.19) 与参数化 (13.20)</h3>
+<p>把均值与标准差换成依赖状态的参数化函数逼近器，就得到高斯策略：</p>
+<div class="math">
+\[
+\pi(a\mid s,\boldsymbol\theta)\doteq
+\frac{1}{\sigma(s,\boldsymbol\theta)\sqrt{2\pi}}
+\exp\Bigl(-\frac{\bigl(a-\mu(s,\boldsymbol\theta)\bigr)^2}
+{2\sigma(s,\boldsymbol\theta)^2}\Bigr),
+\]
+<span class="eqtag">(13.19)</span></div>
+<p>其中 \(\mu:\mathcal S\times\mathbb R^{d'}\to\mathbb R\)、\(\sigma:\mathcal S\times\mathbb R^{d'}\to\mathbb R^+\)。具体形式上把参数向量分成两部分 \(\boldsymbol\theta=[\boldsymbol\theta_\mu,\boldsymbol\theta_\sigma]^\top\)：均值用线性逼近，标准差必须为正，用线性函数的指数：</p>
+<div class="math">
+\[
+\mu(s,\boldsymbol\theta)\doteq\boldsymbol\theta_\mu^\top\mathbf x_\mu(s),
+\qquad
+\sigma(s,\boldsymbol\theta)\doteq\exp\bigl(\boldsymbol\theta_\sigma^\top\mathbf x_\sigma(s)\bigr),
+\]
+<span class="eqtag">(13.20)</span></div>
+<p>\(\mathbf x_\mu(s)\)、\(\mathbf x_\sigma(s)\) 是状态特征（§9.5 的方法构造，可以相同也可以不同）。至此本章全部算法（REINFORCE、带基线、actor–critic、持续性版）原样适用于实值动作，只需把资格向量换成高斯版。探索程度由 \(\sigma\) 本身控制且可学：\(\sigma\) 大探索多，梯度会把 \(\sigma\) 调到与收益相称的水平，这是动作价值方法加 \(\varepsilon\)-贪心做不到的（连续动作上连 \(\arg\max\) 都无从谈起）。</p>
+<h3 id="s-13-7-2"><span class="num">13.7.2</span> 高斯资格向量（习题 13.4）与数值例</h3>
+<p>对 (13.19) 取对数：\(\ln\pi(a\mid s,\boldsymbol\theta)=-\ln\sigma(s,\boldsymbol\theta)-\tfrac12\ln(2\pi)-(a-\mu(s,\boldsymbol\theta))^2/(2\sigma(s,\boldsymbol\theta)^2)\)。先对 \(\boldsymbol\theta_\mu\) 求梯度：只有 \(\mu\) 项相关，\(\nabla_{\boldsymbol\theta_\mu}\mu(s,\boldsymbol\theta)=\mathbf x_\mu(s)\)，链式法则给出 \(\frac{a-\mu(s,\boldsymbol\theta)}{\sigma(s,\boldsymbol\theta)^2}\mathbf x_\mu(s)\)。再对 \(\boldsymbol\theta_\sigma\) 求梯度：\(\sigma=\exp(\boldsymbol\theta_\sigma^\top\mathbf x_\sigma(s))\) 给出 \(\nabla_{\boldsymbol\theta_\sigma}\sigma=\sigma\mathbf x_\sigma(s)\)，即 \(\nabla_{\boldsymbol\theta_\sigma}\ln\sigma=\mathbf x_\sigma(s)\)；把 \(\ln\pi\) 看成 \(\ln\sigma\) 的函数求导再乘 \(\mathbf x_\sigma(s)\)，整理得</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla\ln\pi(a\mid s,\boldsymbol\theta_\mu)
+&=\frac{a-\mu(s,\boldsymbol\theta)}{\sigma(s,\boldsymbol\theta)^2}\,
+\mathbf x_\mu(s),\\
+\nabla\ln\pi(a\mid s,\boldsymbol\theta_\sigma)
+&=\Bigl(\frac{\bigl(a-\mu(s,\boldsymbol\theta)\bigr)^2}
+{\sigma(s,\boldsymbol\theta)^2}-1\Bigr)\mathbf x_\sigma(s).
+\end{aligned}
+\]
+<span class="eqtag">（伴 11）</span></div>
+<p>读法：均值部分的资格向量正比于「动作偏离均值多少个 \(\sigma^2\)」——回报好就把均值朝 \(a\) 拉，拉力随偏离线性增长、随 \(\sigma^2\) 衰减（\(\sigma\) 大时单个样本对均值位置的信息量小）。标准差部分看的是标准化偏离的平方与 1 的差：\(|a-\mu|&gt;\sigma\) 时为正（回报好则放大 \(\sigma\)，鼓励这种大胆偏离），\(|a-\mu|&lt;\sigma\) 时为负。两部分都满足（伴 4）的零均值：\(\mathbb E[a-\mu]=0\)、\(\mathbb E[(a-\mu)^2/\sigma^2]=1\)。方差则分别是 \(\|\mathbf x_\mu(s)\|^2/\sigma^2\) 与 \(2\|\mathbf x_\sigma(s)\|^2\)（标准化变量 \(z=(a-\mu)/\sigma\) 满足 \(\operatorname{Var}(z)=1\)、\(\operatorname{Var}(z^2-1)=2\)）：\(\sigma\) 越小，均值梯度的方差越大，这是高斯策略学到后期 \(\sigma\) 收缩时更新变噪的来源，步长往往要随之减小。</p>
+<p><strong>数值例（脚本验算）。</strong>取 \(\mu=1.0\)、\(\sigma=0.5\)、实际动作 \(a=1.7\)（特征取标量 1）。（伴 11）给出均值部分 \((1.7-1.0)/0.25=2.8000\)，标准差部分 \((0.7/0.5)^2-1=0.9600\)，与有限差分逐位一致；此时密度 \(\pi(a\mid s,\boldsymbol\theta)=0.2995\)，峰值密度 \(1/(0.5\sqrt{2\pi})=0.7979\)。脚本数值积分验证 \(\mathbb E[\nabla\ln\pi]\) 两部分均为 0（量级 \(10^{-14}\) 以内），且 \(\operatorname{Var}\) 均值部分为 \(1/\sigma^2=4.0000\)。注意密度 \(0.2995\) 不是「选 \(a=1.7\) 的概率」——连续动作取任一精确值的概率都是 0，REINFORCE 更新里除以 \(\pi\) 的那一步在对数形式下自动处理，不需要也不应该把密度当概率代入离散公式。</p>
+<h3 id="s-13-7-3"><span class="num">13.7.3</span> 伯努利—逻辑单元（习题 13.5）</h3>
+<p>离散与连续之间还有一个常用特例：二值动作 \(A_t\in\{0,1\}\)，偏好差是输入特征的线性函数 \(h(s,1,\boldsymbol\theta)-h(s,0,\boldsymbol\theta)=\boldsymbol\theta^\top\mathbf x(s)\)。由 (13.2)，\(\pi(1\mid s,\boldsymbol\theta)=e^{h(s,1,\boldsymbol\theta)}/(e^{h(s,0,\boldsymbol\theta)}+e^{h(s,1,\boldsymbol\theta)})\)，分子分母同除 \(e^{h(s,1,\boldsymbol\theta)}\) 得逻辑函数 \(P\doteq\pi(1\mid s,\boldsymbol\theta)=1/(1+\exp(-\boldsymbol\theta^\top\mathbf x(s)))\)。再求资格向量：\(a=1\) 时 \(\nabla\ln P=(1-P)\mathbf x(s)\)（用逻辑函数导数 \(f'=f(1-f)\)），\(a=0\) 时 \(\nabla\ln(1-P)=-P\mathbf x(s)\)，合并写成</p>
+<div class="math">
+\[
+\nabla\ln\pi(a\mid s,\boldsymbol\theta)
+=\bigl(a-\pi(1\mid s,\boldsymbol\theta)\bigr)\mathbf x(s),
+\qquad a\in\{0,1\}.
+\]
+<span class="eqtag">（伴 12）</span></div>
+<p>形式与 (13.9) 一致：实际动作减期望动作，再乘特征。REINFORCE 更新即 \(\boldsymbol\theta\leftarrow\boldsymbol\theta+\alpha G_t(A_t-P_t)\mathbf x(S_t)\)。这类单元是 §9.7 神经网络中随机神经元的原型，（伴 12）说明策略梯度与反向传播在二值情形下是同一个式子。</p>
+<div class="warn"><span class="tag">坑</span><p>高斯策略三处易错：其一，\(\sigma\) 必须用指数（或 softplus 等正值化）参数化，直接线性输出 \(\sigma\) 会在训练中变负、密度无定义。其二，\(\sigma\) 学得太小会使探索熄火且均值梯度方差按 \(1/\sigma^2\) 爆炸，实践中常给 \(\sigma\) 设下限或单独用更小的步长学 \(\boldsymbol\theta_\sigma\)。其三，多维动作时 (13.19) 默认各维独立（对角协方差），动作间相关性学不到，需要时须换全协方差参数化，资格向量随之变复杂。</p></div>
+<hr>
+<h2 id="s-13-8"><span class="num">13.8</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch13-policy-gradient-methods.html#s-13-8">原文 §13.8</a></p>
+<p>全章逻辑链：策略直接参数化 \(\pi(a\mid s,\boldsymbol\theta)\)，按随机梯度上升 (13.1) 学；软最大偏好 (13.2)(13.3) 给出离散情形的标准形式，能逼近确定性、能学任意随机策略（短走廊最优 \(p\approx0.586\)、\(v\approx-11.66\)，脚本验算）、能注入先验。理论支柱是策略梯度定理 (13.5)：性能梯度不含状态分布的导数，回合制下正比常数是平均回合长度（数值例中 \(2.1843\)），持续性下是等式。由定理采样得 REINFORCE (13.8)（无偏、高方差）；减状态基线得 (13.11)（仍无偏，数值例中方差降为约 \(1/19.58\)，且 \(v_\pi\) 基线接近方差最优 \(b^*\)）；把回报换成一步自举得 actor–critic (13.12)–(13.14)（有偏、低方差、可在线）。持续性情形换平均奖励 (13.15)、稳态方程 (13.16)、差分回报 (13.17)，定理与算法形式不变。连续动作靠高斯策略 (13.18)–(13.20) 与资格向量（伴 11）。一句话：动作价值方法问「每个动作多好」，策略梯度方法问「朝哪个方向改参数能让性能上升」，定理保证后一个问题可以只用同策略样本回答。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(13.1)</td><td>随机梯度上升母式</td><td>估计只需正比于真梯度，常数吸收进 \(\alpha\)</td></tr>
+<tr><td>(13.2)</td><td>软最大动作偏好</td><td>\(\pi\in(0,1)\) 自动成立；偏好只有差值有意义</td></tr>
+<tr><td>(13.3)</td><td>线性偏好 \(\boldsymbol\theta^\top\mathbf x(s,a)\)</td><td>资格向量有闭式 (13.9)</td></tr>
+<tr><td>(13.4)</td><td>回合制性能 \(J(\boldsymbol\theta)=v_{\pi_{\boldsymbol\theta}}(s_0)\)</td><td>固定起始状态；正文默认 \(\gamma=1\)</td></tr>
+<tr><td>(13.5)</td><td>策略梯度定理</td><td>不含分布导数；回合制常数是平均回合长度，持续性为等式</td></tr>
+<tr><td>(13.6)</td><td>定理的状态期望形式</td><td>\(S_t\sim\mu\)，同策略采样自动实现</td></tr>
+<tr><td>(13.7)</td><td>全动作更新</td><td>需全部动作的 \(\hat q\)；偏差直接进梯度</td></tr>
+<tr><td>(13.8)</td><td>REINFORCE 更新</td><td>无偏、高方差；折扣版多 \(\gamma^t\)</td></tr>
+<tr><td>(13.9)</td><td>线性软最大资格向量</td><td>所选特征减策略平均特征</td></tr>
+<tr><td>(13.10)</td><td>带基线的定理</td><td>基线任意但不得依赖动作</td></tr>
+<tr><td>(13.11)</td><td>带基线 REINFORCE</td><td>无偏降方差；基线取 \(\hat v\) 近最优</td></tr>
+<tr><td>(13.12)</td><td>一步 actor–critic（一步回报形式）</td><td>用 \(G_{t:t+1}\) 代完整回报，引入偏差</td></tr>
+<tr><td>(13.13)</td><td>一步 actor–critic（展开形式）</td><td>方括号即 TD 误差；终止时 \(\hat v\) 项为 0</td></tr>
+<tr><td>(13.14)</td><td>一步 actor–critic（\(\delta_t\) 形式）</td><td>同一 \(\delta_t\) 驱动 actor 与 critic</td></tr>
+<tr><td>(13.15)</td><td>持续性性能 \(J(\boldsymbol\theta)=r(\pi)\)</td><td>需遍历性；与 (10.6)(10.7) 同一定义</td></tr>
+<tr><td>(13.16)</td><td>稳态分布方程</td><td>证明中消项的关键，与 (10.8) 相同</td></tr>
+<tr><td>(13.17)</td><td>差分回报</td><td>每步减 \(r(\pi)\)；价值只定到加常数</td></tr>
+<tr><td>(13.18)</td><td>正态密度</td><td>密度可大于 1，面积才是概率；\(\pi\) 是圆周率</td></tr>
+<tr><td>(13.19)</td><td>高斯策略</td><td>\(\mu,\sigma\) 依赖状态；\(\sigma\) 可学即探索可学</td></tr>
+<tr><td>(13.20)</td><td>\(\mu\) 线性、\(\sigma\) 指数线性</td><td>保证 \(\sigma&gt;0\)；参数分 \(\boldsymbol\theta_\mu,\boldsymbol\theta_\sigma\)</td></tr>
+<tr><td>（伴 1）（伴 2）</td><td>回合制定理证明：递推与展开</td><td>\(\eta\) 是期望访问次数，\(\mu=\eta/\sum\eta\)</td></tr>
+<tr><td>（伴 3）（伴 4）</td><td>乘除 \(\pi\) 的采样推导；对数导数与零均值</td><td>基线无偏性的根</td></tr>
+<tr><td>（伴 5）（伴 6）</td><td>方差最优基线；学基线的双步长更新</td><td>\(v_\pi\) 基线已近最优</td></tr>
+<tr><td>（伴 7）</td><td>TD 误差 \(\delta_t\) 定义</td><td>actor–critic 的共同信号</td></tr>
+<tr><td>（伴 8）–（伴 10）</td><td>持续性证明两步；持续性 actor–critic 更新</td><td>靠 (13.16) 消项；多慢变量 \(\bar R\)</td></tr>
+<tr><td>（伴 11）（伴 12）</td><td>高斯资格向量；伯努利—逻辑资格向量</td><td>习题 13.4、13.5 的结论</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：把 (13.1) 写成梯度下降（符号反）；解读软最大偏好的绝对大小而非差值；把对 \(\hat q\) 的软最大当成 (13.2)；REINFORCE 的 \(G_t\) 误含 \(t\) 之前的奖励；折扣版漏 \(\gamma^t\)；基线依赖动作（或经刚更新的 \(\mathbf w\) 间接依赖本步回报）破坏无偏性；基线取全局平均而非状态相关；actor–critic 中边改 \(\mathbf w\) 边算 \(\delta_t\)、终止状态 \(\hat v\) 不置 0、把 \(\delta_t\) 当无偏优势；critic 学得比 actor 慢，actor 迎合 critic 的偏见；持续性版忘记 \(\bar R\) 是慢变量或误加 \(\gamma^t\)；高斯策略 \(\sigma\) 不做正值化、无下限导致探索熄火与梯度方差爆炸；把高斯密度当概率代入离散公式；混淆 (13.18) 的圆周率 \(\pi\) 与策略 \(\pi\)。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch13-policy-gradient-methods.html">强化学习导论 · 第 13 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>

@@ -11,6 +11,9 @@ window.SERIES = {
     { file: 'm07.html', num: '7', title: 'n 步自举' },
     { file: 'm08.html', num: '8', title: '表格型方法的规划与学习' },
     { file: 'm09.html', num: '9', title: '同策略预测与近似' },
-    { file: 'm10.html', num: '10', title: '同策略控制与近似' }
+    { file: 'm10.html', num: '10', title: '同策略控制与近似' },
+    { file: 'm11.html', num: '11', title: '离策略方法与近似' },
+    { file: 'm12.html', num: '12', title: '资格迹' },
+    { file: 'm13.html', num: '13', title: '策略梯度方法' }
   ]
 };

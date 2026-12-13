@@ -12,6 +12,9 @@ window.SERIES = {
     { file: 'ch07-n-step-bootstrapping.html', num: '7', title: 'n 步自举' },
     { file: 'ch08-planning-and-learning-with-tabular-methods.html', num: '8', title: '表格型方法的规划与学习' },
     { file: 'ch09-on-policy-prediction-with-approximation.html', num: '9', title: '同策略预测与近似' },
-    { file: 'ch10-on-policy-control-with-approximation.html', num: '10', title: '同策略控制与近似' }
+    { file: 'ch10-on-policy-control-with-approximation.html', num: '10', title: '同策略控制与近似' },
+    { file: 'ch11-off-policy-methods-with-approximation.html', num: '11', title: '离策略方法与近似' },
+    { file: 'ch12-eligibility-traces.html', num: '12', title: '资格迹' },
+    { file: 'ch13-policy-gradient-methods.html', num: '13', title: '策略梯度方法' }
   ]
 };

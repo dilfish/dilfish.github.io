@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>带近似的离策略方法 · 强化学习的数学</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5f8f'/%3E%3Ctext x='16' y='23' font-size='17' text-anchor='middle' fill='white' font-family='Georgia,serif'%3E%CF%80%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../assets/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/css/math.css">
+</head>
+<body data-page="m11.html" data-series="rlbookmath">
+<header class="topbar">
+<a class="btn" href="../index.html" title="全部文档">&#9776;</a>
+<a class="brand" href="index.html">强化学习的数学</a>
+</header>
+<main>
+<article>
+
+<h1 id="s-11"><span class="num">11</span> 带近似的离策略方法</h1>
+<p>第 9、10 章的函数逼近都是<strong>同策略</strong>的：产生数据的策略就是被评估（或被改进）的策略，更新分布恰好是同策略分布 \(\mu_\pi\)，半梯度 TD 因此稳定。这一章把数据来源换成另一个<strong>行为策略</strong> \(b\)，要学的仍是<strong>目标策略</strong> \(\pi\) 的价值 \(\hat v\approx v_\pi\) 或 \(\hat q\approx q_\pi\)。原书把离策略的困难拆成两半：其一是<strong>更新目标</strong>不对——样本动作来自 \(b\) 而非 \(\pi\)，要用第 5、7 章的重要性采样修正；其二是<strong>更新分布</strong>不对——被更新的状态按 \(b\) 的分布出现，而不是 \(\mu_\pi\)，而同策略分布正是半梯度方法稳定性的支柱。第一半容易（§11.1 直译），第二半会让最简单的线性 TD(0) 发散到无穷（§11.2 的反例），三要素齐备即「致命三元组」（§11.3）。后半章是两条修复路线：把目标函数换成可学的投影贝尔曼误差并做真正的随机梯度下降（Gradient-TD，§11.7），或给更新重新加权、把分布掰回同策略（Emphatic-TD，§11.8）；中间 §11.4–11.6 先把几何与「可学性」讲透，说明为什么最自然的贝尔曼误差目标走不通。全章编号公式 (11.1)–(11.29) 逐式推导；原书未编号但关键的式子由伴读自编号（伴 1）–（伴 8），带「伴」字的不是原书编号。数值例由脚本验算，数字照抄脚本输出。</p>
+<hr>
+<h2 id="s-11-1"><span class="num">11.1</span> 半梯度方法</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-1">原文 §11.1</a></p>
+<p><strong>基础知识。</strong>设定沿用前两章：\(\hat v(s,\mathbf w)\)、\(\hat q(s,a,\mathbf w)\) 对 \(\mathbf w\in\mathbb R^d\) 可微，\(\alpha&gt;0\) 步长，\(\gamma\) 折扣率。预测问题中 \(\pi,b\) 都固定；控制问题中 \(\pi\) 是对 \(\hat q\) 贪心的策略、\(b\) 是更探索的策略（如 \(\varepsilon\)-贪心），两者都随学习变化。把第 7 章的表格离策略算法改成半梯度版，动作只有一个：更新对象从表项 \(V\) 或 \(Q\) 换成权重 \(\mathbf w\)，误差信号乘上 \(\nabla\hat v\) 或 \(\nabla\hat q\)。这类方法只修了「目标」那一半困难，没修「分布」那一半，所以可能发散；但表格情形是它的特例且保证稳定，实践中也常用，故仍是出发点。</p>
+<h3 id="s-11-1-1"><span class="num">11.1.1</span> 重要性采样比 (11.1) 与一步 TD (11.2)–(11.4)</h3>
+<p>单步重要性采样比是两个策略在实际采取的动作上的概率之比：</p>
+<div class="math">
+\[
+\rho_t\doteq\rho_{t:t}\doteq
+\frac{\pi(A_t\mid S_t)}{b(A_t\mid S_t)}.
+\]
+<span class="eqtag">(11.1)</span></div>
+<p>它的作用是换测度：对任意只依赖 \((S_t,A_t)\) 的量 \(f\)，有 \(\mathbb E_b[\rho_t f]=\sum_a b(a\mid S_t)\frac{\pi(a\mid S_t)}{b(a\mid S_t)}f=\mathbb E_\pi[f]\)（要求 \(b(a\mid s)&gt;0\) 只要 \(\pi(a\mid s)&gt;0\)，即覆盖条件）。特别地 \(\mathbb E_b[\rho_t]=1\)。一步状态价值算法是半梯度离策略 TD(0)，与同策略版（第 9 章）只差一个 \(\rho_t\) 因子：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\rho_t\delta_t\nabla\hat v(S_t,\mathbf w_t),
+\]
+<span class="eqtag">(11.2)</span></div>
+<p>其中 TD 误差按设定分两种。回合制折扣情形：</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}
++\gamma\hat v(S_{t+1},\mathbf w_t)
+-\hat v(S_t,\mathbf w_t),
+\]
+<span class="eqtag">(11.3)</span></div>
+<p>持续性无折扣情形则用平均奖励估计 \(\bar R_t\) 做差分（第 10 章的设定），无 \(\gamma\)：</p>
+<div class="math">
+\[
+\delta_t\doteq R_{t+1}-\bar R_t
++\hat v(S_{t+1},\mathbf w_t)
+-\hat v(S_t,\mathbf w_t).
+\]
+<span class="eqtag">(11.4)</span></div>
+<p>为什么 \(\rho_t\) 乘在整步更新上、而不是只乘目标里的自举项？因为要修正的是「这一步更新在期望意义下对应哪个策略」：同策略 TD 的期望更新是 \(\mathbb E_\pi[\delta_t\nabla\hat v(S_t,\mathbf w_t)]\)，样本却来自 \(b\)；乘 \(\rho_t\) 后 \(\mathbb E_b[\rho_t\delta_t\nabla\hat v]=\mathbb E_\pi[\delta_t\nabla\hat v]\)（注意 \(\delta_t\) 里的 \(R_{t+1},S_{t+1}\) 在给定 \((S_t,A_t)\) 后与策略无关，换测度只动 \(A_t\) 的分布）。但请注意这个等式只在<strong>给定 \(S_t\)</strong> 时成立：\(S_t\) 本身仍按 \(b\) 的分布出现，这正是第二半困难——期望更新是 \(\sum_s\mu_b(s)\,\mathbb E_\pi[\delta\nabla\hat v\mid s]\)，权重是 \(\mu_b\) 而非 \(\mu_\pi\)。§11.2 的发散全部来自这个 \(\mu_b\neq\mu_\pi\)。</p>
+<h3 id="s-11-1-2"><span class="num">11.1.2</span> Expected Sarsa (11.5)：不用重要性采样的例外</h3>
+<p>动作价值的一步算法是半梯度 Expected Sarsa：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\delta_t\nabla\hat q(S_t,A_t,\mathbf w_t),
+\]
+<span class="eqtag">(11.5)</span></div>
+<p>其中回合制 \(\delta_t\doteq R_{t+1}+\gamma\sum_a\pi(a\mid S_{t+1})\hat q(S_{t+1},a,\mathbf w_t)-\hat q(S_t,A_t,\mathbf w_t)\)，持续制把 \(\gamma\sum_a\pi\hat q\) 换成 \(-\bar R_t+\sum_a\pi(a\mid S_{t+1})\hat q(S_{t+1},a,\mathbf w_t)\)。它<strong>不用</strong>重要性采样：目标里对后继动作的期望已经按 \(\pi\) 解析地求和了，不需要靠采样动作来代表 \(\pi\)；被更新的 \((S_t,A_t)\) 是实际发生的、正在学它的价值，表格情形下显然不必加权。函数逼近下则不那么显然——所有 \((s,a)\) 共享 \(\mathbf w\)，也许该对不同 \((s,a)\) 的更新区别加权——原书明说这个问题要等理论更成熟才能定论。读 (11.5) 时记住：不用 \(\rho_t\) 不等于分布问题消失，\((S_t,A_t)\) 的出现频率仍由 \(b\) 决定。</p>
+<h3 id="s-11-1-3"><span class="num">11.1.3</span> n 步版 (11.6)–(11.8)</h3>
+<p>多步版状态与动作价值都要用重要性采样。n 步半梯度 Sarsa 是</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+n}\doteq\mathbf w_{t+n-1}
+&+\alpha\rho_{t+1}\cdots\rho_{t+n}\\
+&\times\Bigl[G_{t:t+n}
+-\hat q(S_t,A_t,\mathbf w_{t+n-1})\Bigr]\\
+&\times\nabla\hat q(S_t,A_t,\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">(11.6)</span></div>
+<p>其中回合制 \(G_{t:t+n}\doteq R_{t+1}+\gamma R_{t+2}+\cdots+\gamma^{n-1}R_{t+n}+\gamma^n\hat q(S_{t+n},A_{t+n},\mathbf w_{t+n-1})\)，持续制 \(G_{t:t+n}\doteq R_{t+1}-\bar R_t+\cdots+R_{t+n}-\bar R_{t+n-1}+\hat q(S_{t+n},A_{t+n},\mathbf w_{t+n-1})\)（原书对回合末尾略有含糊：\(k\ge T\) 时取 \(\rho_k=1\)，\(t+n\ge T\) 时 \(G_{t:t+n}=G_t\)）。连乘 \(\rho_{t+1}\cdots\rho_{t+n}\) 的来历与 (11.1) 相同、逐层换测度：目标里 \(n\) 步动作序列是在 \(b\) 下采的，要让期望对应 \(\pi\) 下的序列，每一步都要乘比值。代价也在这里：连乘的方差随 \(n\) 指数式膨胀（§11.9），这是离策略多步方法难用的主因。注意连乘从 \(\rho_{t+1}\) 开始、不含 \(\rho_t\)：被更新的 \(A_t\) 是给定的起点，不需要修正，要修正的是目标里后续动作的分布。</p>
+<p>第 7 章还有一个完全不用重要性采样的离策略算法：n 步树备份（tree backup）。它的半梯度版更新形式与同策略 n 步一样、没有 \(\rho\) 连乘：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+n}\doteq\mathbf w_{t+n-1}
+&+\alpha\Bigl[G_{t:t+n}
+-\hat q(S_t,A_t,\mathbf w_{t+n-1})\Bigr]\\
+&\times\nabla\hat q(S_t,A_t,\mathbf w_{t+n-1}),
+\end{aligned}
+\]
+<span class="eqtag">(11.7)</span></div>
+<p>离策略性全藏在回报的定义里：</p>
+<div class="math">
+\[
+\begin{aligned}
+G_{t:t+n}\doteq\hat q(S_t,A_t,\mathbf w_{t+n-1})
+&+\sum_{k=t}^{t+n-1}\gamma^{k-t}\delta_k\\
+&\times\prod_{i=t+1}^{k}\pi(A_i\mid S_i),
+\end{aligned}
+\]
+<span class="eqtag">(11.8)</span></div>
+<p>其中 \(\delta_k\) 是 (11.5) 的 Expected Sarsa 误差。推导思路：从 \(\hat q(S_t,A_t)\) 出发，每往前展开一步，就按 \(\pi\) 的概率给「实际走的那条分支」记一份 TD 误差修正；没走的分支不靠采样、而是靠 \(\delta_k\) 里的 \(\sum_a\pi(a\mid S_{k+1})\hat q\) 解析求和。所以权重是 \(\prod\pi(A_i\mid S_i)\le1\) 而非比值 \(\prod\rho_i\)，不会爆炸——这是树备份方差小的根源。\(n=1\) 时 (11.8) 退化为 \(\hat q+\delta_t\)，(11.7) 即 (11.5)。习题 11.1、11.2 是把 n 步离策略 TD 与 n 步 \(Q(\sigma)\) 同样直译，套路相同：表格更新换成 \(\alpha\times\)误差\(\times\nabla\hat q\)，\(\rho\) 连乘照抄。</p>
+<div class="warn"><span class="tag">坑</span><p>三处易错：其一，(11.2) 的 \(\rho_t\) 乘整步更新，漏乘或只乘自举项都使期望更新不再对应 \(\pi\)；其二，(11.6) 的连乘不含 \(\rho_t\)、含 \(\rho_{t+n}\)（自举动作 \(A_{t+n}\) 也是 \(b\) 采的），下标错一位是常见实现 bug；其三，Expected Sarsa 与树备份「不用重要性采样」只指目标修正，更新分布仍是 \(b\) 的，稳定性问题原样保留——下一节就发散给你看。</p></div>
+<hr>
+<h2 id="s-11-2"><span class="num">11.2</span> 离策略发散的例子</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-2">原文 §11.2</a></p>
+<p><strong>基础知识。</strong>本节用三个反例说明：更新分布偏离同策略分布时，半梯度方法可以不收敛、甚至权重冲向无穷。先看最小的 \(w\to2w\) 例子建立直觉，再看完整的 Baird 反例，最后看「每步都做最优最小二乘拟合也救不了」的 Tsitsiklis–Van Roy 反例。</p>
+<h3 id="s-11-2-1"><span class="num">11.2.1</span> \(w\to2w\)：一步更新就是放大器</h3>
+<p>设两个状态的估计价值分别是 \(w\) 与 \(2w\)（线性逼近，特征为标量 \(1\) 与 \(2\)，参数只有一个分量 \(w\)）。第一个状态只有一个动作，确定性地转到第二个状态、奖励 0。初始 \(w=10\)，两状态估计为 10 与 20；\(\gamma\) 接近 1 时 TD 误差接近 10，看起来第一个状态被低估了，\(\alpha=0.1\) 的更新把 \(w\) 抬到约 11——但第二个状态的估计也随之抬到约 22，下次同样的转移给出约 11 的误差、<strong>比上次还大</strong>，\(w\) 被抬到约 12.1，如此无穷放大。把账写精确：\(\delta_t=0+\gamma\cdot2w_t-w_t=(2\gamma-1)w_t\)，且此处只有一个动作故 \(\rho_t=1\)，(11.2) 给出</p>
+<div class="math">
+\[
+w_{t+1}=w_t+\alpha(2\gamma-1)w_t
+=\bigl[1+\alpha(2\gamma-1)\bigr]w_t.
+\]
+<span class="eqtag">(伴 1)</span></div>
+<p>更新就是乘一个常数。常数大于 1 当且仅当 \(\gamma&gt;1/2\)，此时 \(|w_t|\) 几何增长、符号由初值决定；\(\alpha\) 只影响速度、不影响发散与否（只要 \(\alpha&gt;0\)）。<strong>脚本验算：</strong>\(\gamma=0.99,\alpha=0.1\) 时放大因子 \(1.0980\)，\(w\) 依次为 \(10.0000,10.9800,12.0560,13.2375,14.5348,15.9592\)，100 步后约 \(1.149\times10^5\)；而 \(\gamma=0.4\) 时因子 \(0.9800\)，收缩。关键在「这条转移反复发生、而别的转移从不更新」：离策略下完全可能——\(b\) 在别的转移上选了 \(\pi\) 永不选的动作，那里 \(\rho_t=0\)、不更新。同策略则不可能：从 \(w\) 状态走到 \(2w\) 状态后，必须再从 \(2w\) 状态走出去，那一步会把 \(w\) 拉回来，除非走向价值更高的状态、而那个状态又要走向更高……承诺最终必须兑现，系统被拴住。离策略下承诺可以做出、然后被一个 \(\pi\) 永不采取的动作一笔勾销。</p>
+<h3 id="s-11-2-2"><span class="num">11.2.2</span> Baird 反例与期望更新 (11.9)</h3>
+<p>\(w\to2w\) 只是大 MDP 的一个片段，Baird 反例是一个完整的 MDP：7 个非终止状态、2 个动作。虚线动作等概率去上面 6 个状态之一，实线动作去第 7 个状态；\(b\) 以 \(6/7,1/7\) 选虚线、实线，于是 \(b\) 下后继分布是 7 状态均匀分布（也是每回合的起始分布）；\(\pi\) 恒选实线，同策略分布集中在第 7 状态。奖励恒 0，\(\gamma=0.99\)。线性参数化：上面 6 个状态 \(\hat v(s_i)=2w_i+w_8\)，第 7 状态 \(\hat v=w_7+2w_8\)，\(\mathbf w\in\mathbb R^8\)。真值 \(v_\pi\equiv0\)，\(\mathbf w=\mathbf0\) 精确表示（其实解很多：8 个参数对 7 个状态，且特征向量组线性无关）——表面上是对线性逼近非常有利的情形。然而半梯度 TD(0) (11.2) 的权重发散到无穷，任何正步长都如此；甚至把随机性与异步性都去掉、做期望式的 DP 同步更新也发散：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{k+1}\doteq\mathbf w_k
++\frac{\alpha}{|\mathcal S|}\sum_s\Bigl(
+&\mathbb E_\pi\bigl[R_{t+1}
++\gamma\hat v(S_{t+1},\mathbf w_k)\mid S_t=s\bigr]\\
+&-\hat v(s,\mathbf w_k)\Bigr)
+\nabla\hat v(s,\mathbf w_k).
+\end{aligned}
+\]
+<span class="eqtag">(11.9)</span></div>
+<p>(11.9) 就是把 (11.2) 的期望更新按均匀分布 \(\mu(s)=1/7\) 写出来：每个状态权重相同，而同策略分布几乎全压在第 7 状态。发散的机制与 \(w\to2w\) 同源：上面 6 个状态的更新都把目标指向第 7 状态的高估计、抬高共享的 \(w_8\)，而 \(w_8\) 抬高又抬高所有状态的估计，形成正反馈；唯一能「还债」的第 7 状态更新在均匀分布下只占 \(1/7\) 权重，压不住另外 \(6/7\)。若把更新分布换回同策略分布，收敛有保证、误差界如 (9.14)。</p>
+<p><strong>脚本验算（期望更新的线性代数账）。</strong>线性情形 (11.9) 是线性迭代 \(\mathbf w\leftarrow\mathbf w+\alpha A\mathbf w\)，其中 \(A=\frac17X^\top(\gamma PX-X)\)，\(X\) 为 \(7\times8\) 特征矩阵、\(P\) 为 \(\pi\) 下转移矩阵（每行都去第 7 状态）。取原书图 11.2 的 \(\alpha=0.01\)、初值 \(\mathbf w=(1,1,1,1,1,1,10,1)^\top\)（此时 \(\hat v=(3,3,3,3,3,3,12)\)）：更新矩阵 \(I+\alpha A\) 的谱半径为 \(1.002393&gt;1\)，存在放大模态；迭代范数 \(\|\mathbf w\|\) 从 \(10.3441\) 涨到 10 次扫描后 \(10.6095\)、100 次后 \(16.8263\)、1000 次后 \(436.8560\)（其中 \(w_8\) 涨到 \(335.0012\)），与原书图 11.2 右图一致。作为对照，只更新第 7 状态（同策略分布的极端版）的更新矩阵谱半径为 \(1.000000\)，没有放大模态（等于 1 的模态对应 \(\hat v\equiv0\) 的解方向）。这组数字说明发散不是采样噪声或步长问题：期望更新本身就是一个谱半径大于 1 的线性系统，减小 \(\alpha\) 只是让谱半径更贴近 1、发散更慢。</p>
+<p>类似的反例对 Q-learning 也存在，这尤其令人不安，因为 Q-learning 在表格情形的收敛保证是最强的。一种希望是：\(b\) 与 \(\pi\) 足够接近（如 \(\varepsilon\)-贪心）时 Q-learning 仍收敛——据原书所知这种情形从未观察到发散，但也没有理论分析。</p>
+<h3 id="s-11-2-3"><span class="num">11.2.3</span> 最小二乘拟合也救不了 (11.10)，与 averager</h3>
+<p>自然的补救想法：每步不朝目标挪一小步，而是直接把价值函数换成对期望一步回报的最佳最小二乘拟合。Baird 反例里特征线性无关、每步可精确拟合，于是退化为表格 DP、当然稳定；但一般情形（精确拟合不可能）下仍不稳定。Tsitsiklis–Van Roy 反例把 \(w\to2w\) 补上终止状态：状态一估计 \(w\)、以概率 \(1-\varepsilon\) 去状态二（估计 \(2w\)）、以概率 \(\varepsilon\) 终止；状态二确定性终止（图示细节见原文）；奖励恒 0、真值恒 0、\(w=0\) 精确。每步选 \(w_{k+1}\) 最小化估计与期望一步回报之间的均方误差：</p>
+<div class="math">
+\[
+\begin{aligned}
+w_{k+1}&=\arg\min_{w\in\mathbb R}\sum_{s\in\mathcal S}
+\Bigl(\hat v(s,w)
+-\mathbb E_\pi\bigl[R_{t+1}
++\gamma\hat v(S_{t+1},w_k)\mid S_t=s\bigr]\Bigr)^2\\
+&=\arg\min_{w\in\mathbb R}
+\Bigl(w-2\gamma w_k\Bigr)^2
++\Bigl(2w-\gamma(1-\varepsilon)2w_k\Bigr)^2\\
+&=\frac{\gamma(6-4\varepsilon)}{5}\,w_k.
+\end{aligned}
+\]
+<span class="eqtag">(11.10)</span></div>
+<p>最后一行是初等微积分：对 \(w\) 求导，\(2(w-2\gamma w_k)+4\bigl(2w-2\gamma(1-\varepsilon)w_k\bigr)=0\)，即 \(5w=(6\gamma-4\gamma\varepsilon)w_k\)。于是迭代仍是乘常数，常数大于 1 即发散：条件为 \(\gamma&gt;5/(6-4\varepsilon)\)。脚本验算：\(\varepsilon=0\) 时阈值 \(0.8333\)、\(\gamma=0.99\) 的放大因子 \(1.1880\)；\(\varepsilon=0.1\) 时阈值 \(0.8929\)、因子 \(1.1088\)。教训是：不稳定不在「步子太小/太糙」，而在「拟合的对象本身」——把 \(\gamma\)-折扣的自举目标投影回可表示子空间，这个复合映射可以是扩张的（§11.4 用几何语言重述）。</p>
+<p>另一条补救路线是换逼近器：不外推的逼近方法（averager，如最近邻、局部加权回归）有稳定性保证；但瓦片编码、神经网络这类会外推的流行方法不在其中。习题 11.3 是在 Baird 反例上跑一步半梯度 Q-learning、经验地看权重发散。</p>
+<div class="key"><span class="tag">结果</span><p>发散的元凶不是噪声、不是步长、不是拟合精度，而是更新分布与同策略分布的错位：自举目标把「别处的高估计」当承诺，而离策略分布让还债的那步更新权重不足。线性情形下这就是更新矩阵谱半径是否大于 1 的问题。</p></div>
+<hr>
+<h2 id="s-11-3"><span class="num">11.3</span> 致命三元组</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-3">原文 §11.3</a></p>
+<p><strong>基础知识。</strong>本节没有新公式，是把 §11.2 的教训提炼成判据：不稳定与发散的危险出现在三要素同时齐备时——<strong>函数逼近</strong>（用远少于状态数的参数泛化，如线性逼近或神经网络）、<strong>自举</strong>（更新目标含已有估计，如 DP 与 TD，而非只用真实奖励与完整回报，如蒙特卡洛）、<strong>离策略训练</strong>（训练转移的分布不是目标策略产生的；DP 那种均匀扫过所有状态也算离策略）。三者缺一，危险即可避免。注意危险与控制、广义策略迭代无关——预测问题里三要素齐备就够了；也与「学习」和环境不确定性无关——DP 这种环境完全已知的规划方法同样发散。</p>
+<p>逐个看能否舍弃其一。<strong>函数逼近</strong>最不能舍：需要能扩展到大问题、强表达力的方法，至少是多特征的线性逼近；状态聚合或复杂度随数据增长的非参数方法太弱或太贵，最小二乘类方法（如 LSTD）是参数数 \(d\) 的二次复杂度、大问题用不起。<strong>自举</strong>可以舍，代价是计算与数据效率：蒙特卡洛要保存预测到回报之间的全部信息、计算集中在回报到达时，而自举加资格迹（第 12 章）可以就地处理数据、用完即弃，这在专用硬件上差别巨大；数据效率上第 7、9、10 章的实验反复显示适度自举远胜蒙特卡洛（自举利用了「回到同一状态即可复用」的马尔可夫性），尽管表示差时自举也会伤性能、且渐近误差界 (9.14) 更差。折中是选长 n 步更新或大的自举参数 \(\lambda\)（第 12 章），但自举能力本身极值得保留。<strong>离策略</strong>看似可舍——同策略的 Sarsa 往往够用——但它对更远的图景必不可少：智能体要并行学习大量价值函数与策略（预测各种感官事件、眼动后的所见、走路耗时、投篮命中率……），这些预测各自对应一个目标策略，而行为策略只有一个，不可能与所有目标策略相同；一条经验流喂给许多预测问题，靠的正是离策略学习。</p>
+<div class="warn"><span class="tag">坑</span><p>「致命三元组」是危险判据、不是发散定理：三要素齐备只说可能发散（如 \(b\) 与 \(\pi\) 接近时实践中常无事），缺一则说有办法保证稳定。把 DQN 之类经验上能跑的系统当作三元组无害的证据、或把三元组当作必然发散，都是误读。</p></div>
+<hr>
+<h2 id="s-11-4"><span class="num">11.4</span> 线性价值函数的几何</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-4">原文 §11.4</a></p>
+<p><strong>基础知识。</strong>把价值函数看成向量：状态枚举为 \(\mathcal S=\{s_1,\dots,s_{|\mathcal S|}\}\) 后，\(v\) 就是 \(|\mathcal S|\) 维向量 \([v(s_1),\dots,v(s_{|\mathcal S|})]^\top\)。参数 \(\mathbf w\in\mathbb R^d\)（\(d\ll|\mathcal S|\)）张成一个低维子空间——线性逼近时是一个平面（原书图 11.3 用 3 状态 2 参数示意）；真值 \(v_\pi\) 一般不在子空间内。「最接近 \(v_\pi\) 的可表示函数」有多个候选答案，取决于用哪种误差度量，本节把四种度量（VE、BE、PBE、TDE）与投影算子一次定义清，后面两条修复路线各选一种。</p>
+<h3 id="s-11-4-1"><span class="num">11.4.1</span> 加权范数 (11.11) 与投影 (11.12)</h3>
+<p>状态重要性不同（出现频率或关心程度不同，§9.2），用分布 \(\mu\)（常取同策略分布）加权定义范数：</p>
+<div class="math">
+\[
+\|v\|_\mu^2\doteq\sum_{s\in\mathcal S}\mu(s)v(s)^2.
+\]
+<span class="eqtag">(11.11)</span></div>
+<p>于是 §9.2 的均方价值误差就是 \(\overline{\mathrm{VE}}(\mathbf w)=\|v_{\mathbf w}-v_\pi\|_\mu^2\)，其中 \(v_{\mathbf w}\) 是参数 \(\mathbf w\) 对应的可表示价值函数。投影算子 \(\Pi\) 把任意价值函数映到子空间中离它最近的点：</p>
+<div class="math">
+\[
+\Pi v=v_{\mathbf w},\qquad
+\mathbf w=\arg\min_{\mathbf w\in\mathbb R^d}
+\|v-v_{\mathbf w}\|_\mu^2.
+\]
+<span class="eqtag">(11.12)</span></div>
+<p>\(\Pi v_\pi\) 是 VE 意义下的最佳逼近，蒙特卡洛方法（慢地）收敛到的就是它；TD 方法收敛到的则是另一个点（见下 PBE）。</p>
+<h3 id="s-11-4-2"><span class="num">11.4.2</span> 投影矩阵 (11.13)–(11.15)</h3>
+<p>线性逼近时投影是线性映射，可写成 \(|\mathcal S|\times|\mathcal S|\) 矩阵。记 \(D\) 为对角元 \(\mu(s)\) 的对角阵、\(X\) 为行是特征 \(\mathbf x(s)^\top\) 的 \(|\mathcal S|\times d\) 矩阵（§9.4 的记号）：</p>
+<div class="math">
+\[
+\Pi\doteq X\bigl(X^\top DX\bigr)^{-1}X^\top D,
+\]
+<span class="eqtag">(11.13)</span></div>
+<p>逆不存在时用伪逆。推导是加权最小二乘的正规方程：最小化 \(\|v-X\mathbf w\|_\mu^2=(v-X\mathbf w)^\top D(v-X\mathbf w)\)，对 \(\mathbf w\) 求导得 \(X^\top DX\mathbf w=X^\top Dv\)，解出 \(\mathbf w\) 再代回 \(X\mathbf w\) 即 (11.13)。配套的矩阵写法：</p>
+<div class="math">
+\[
+\|v\|_\mu^2=v^\top Dv,
+\qquad
+v_{\mathbf w}=X\mathbf w.
+\]
+<span class="eqtag">(11.14)(11.15)</span></div>
+<p>两个常用性质：\(\Pi\) 幂等（\(\Pi^2=\Pi\)，投影两次与一次相同）且在 \(\|\cdot\|_\mu\) 下非扩张（\(\|\Pi v\|_\mu\le\|v\|_\mu\)，投影只会缩短）。§11.2 的发散用几何语言说就是：贝尔曼算子（下节）在 \(\|\cdot\|_\mu\) 下的压缩性依赖 \(\mu\) 与 \(\pi\) 匹配；\(\mu\) 换成 \(\mu_b\) 后，复合映射 \(\Pi\mathcal B_\pi\) 可以扩张，迭代发散。</p>
+<h3 id="s-11-4-3"><span class="num">11.4.3</span> 贝尔曼方程 (11.16)、贝尔曼误差 (11.17)–(11.19)</h3>
+<p>\(v_\pi\) 的贝尔曼方程是</p>
+<div class="math">
+\[
+v_\pi(s)=\sum_a\pi(a\mid s)\sum_{s',r}
+p(s',r\mid s,a)\bigl[r+\gamma v_\pi(s')\bigr],
+\quad\forall s\in\mathcal S.
+\]
+<span class="eqtag">(11.16)</span></div>
+<p>\(v_\pi\) 是唯一精确满足 (11.16) 的函数。把近似 \(v_{\mathbf w}\) 代进去，左右两边之差就是状态 \(s\) 处的<strong>贝尔曼误差</strong>：</p>
+<div class="math">
+\[
+\begin{aligned}
+\bar\delta_{\mathbf w}(s)\doteq
+\Bigl(&\sum_a\pi(a\mid s)\sum_{s',r}
+p(s',r\mid s,a)\\
+&\times\bigl[r+\gamma v_{\mathbf w}(s')\bigr]\Bigr)
+-v_{\mathbf w}(s)
+\end{aligned}
+\]
+<span class="eqtag">(11.17)</span></div>
+<div class="math">
+\[
+=\mathbb E_\pi\bigl[R_{t+1}
++\gamma v_{\mathbf w}(S_{t+1})
+-v_{\mathbf w}(S_t)\mid S_t=s,A_t\sim\pi\bigr],
+\]
+<span class="eqtag">(11.18)</span></div>
+<p>即贝尔曼误差是 TD 误差 (11.3) 的期望（在该状态、按 \(\pi\) 选动作时）。全部状态的贝尔曼误差组成向量 \(\bar{\boldsymbol\delta}_{\mathbf w}\)，其加权范数平方是<strong>均方贝尔曼误差</strong>：</p>
+<div class="math">
+\[
+\overline{\mathrm{BE}}(\mathbf w)
+\doteq\|\bar{\boldsymbol\delta}_{\mathbf w}\|_\mu^2.
+\]
+<span class="eqtag">(11.19)</span></div>
+<p>BE 一般压不到 0（压到 0 即 \(v_{\mathbf w}=v_\pi\)）；线性情形有唯一最小点（图 11.3 的 min BE），一般不同于 VE 最优点 \(\Pi v_\pi\)。§11.5 讨论以 BE 为目标的方法，并最终否定它。</p>
+<h3 id="s-11-4-4"><span class="num">11.4.4</span> 贝尔曼算子 (11.20)(11.21) 与投影贝尔曼误差 (11.22)</h3>
+<p>贝尔曼算子 \(\mathcal B_\pi:\mathbb R^{|\mathcal S|}\to\mathbb R^{|\mathcal S|}\) 定义为</p>
+<div class="math">
+\[
+(\mathcal B_\pi v)(s)\doteq
+\sum_a\pi(a\mid s)\sum_{s',r}
+p(s',r\mid s,a)\bigl[r+\gamma v(s')\bigr],
+\]
+<span class="eqtag">(11.20)</span></div>
+<p>对所有 \(s,v\) 成立。于是贝尔曼误差向量可写成 \(\bar{\boldsymbol\delta}_{\mathbf w}=\mathcal B_\pi v_{\mathbf w}-v_{\mathbf w}\)。无逼近的 DP 反复作用 \(\mathcal B_\pi\) 收敛到唯一不动点</p>
+<div class="math">
+\[
+v_\pi=\mathcal B_\pi v_\pi,
+\]
+<span class="eqtag">(11.21)</span></div>
+<p>即 (11.16) 的算子写法。有逼近时 \(\mathcal B_\pi v_{\mathbf w}\) 一般落到子空间外、无法表示，必须再投影回来：迭代 \(\Pi\mathcal B_\pi\)。投影回来的贝尔曼误差 \(\Pi\bar{\boldsymbol\delta}_{\mathbf w}\) 的大小是<strong>均方投影贝尔曼误差</strong>：</p>
+<div class="math">
+\[
+\overline{\mathrm{PBE}}(\mathbf w)
+\doteq\|\Pi\bar{\boldsymbol\delta}_{\mathbf w}\|_\mu^2.
+\]
+<span class="eqtag">(11.22)</span></div>
+<p>线性逼近时总存在使 PBE 为 0 的点——§9.4 的 TD 不动点 \(\mathbf w_{\mathrm{TD}}\)，即满足 \(v_{\mathbf w}=\Pi\mathcal B_\pi v_{\mathbf w}\) 的点。它一般不同于 VE、BE 的最优点；半梯度 TD 在离策略下未必稳定地收敛到它，§11.7、11.8 的方法则保证收敛到它。四种误差的关系一句话：VE 量「离真值多远」（目标对但不可直接算），BE 量「离满足贝尔曼方程多远」，PBE 量「贝尔曼误差在可表示子空间内的分量」，TDE（下节）量「单样本 TD 误差的平方期望」——后者把随机性也罚了进去，是四者中最天真的。</p>
+<hr>
+<h2 id="s-11-5"><span class="num">11.5</span> 在贝尔曼误差上做梯度下降</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-5">原文 §11.5</a></p>
+<p><strong>基础知识。</strong>随机梯度下降（SGD，§9.3）的更新在期望意义下等于某目标函数的负梯度，因此（期望意义下）总是下山、通常稳定、收敛性好；此前算法里只有蒙特卡洛是真 SGD，同/离策略、线性/非线性都稳健，只是慢。半梯度方法不是 SGD，离策略下会发散。本节与下节考察最流行的目标函数——贝尔曼误差——原书的结论是它是个弯路：本节先看它在例子上收敛到错误的值，下节证明它根本不可学。</p>
+<h3 id="s-11-5-1"><span class="num">11.5.1</span> 均方 TD 误差与朴素残差梯度 (11.23)</h3>
+<p>先看一个更天真的目标：TD 误差平方的期望，即均方 TD 误差</p>
+<div class="math">
+\[
+\begin{aligned}
+\overline{\mathrm{TDE}}(\mathbf w)
+&\doteq\sum_s\mu(s)\,
+\mathbb E_\pi\bigl[\delta_t^2\mid S_t=s,A_t\sim\pi\bigr]\\
+&=\sum_s\mu(s)\,
+\mathbb E_b\bigl[\rho_t\delta_t^2\mid S_t=s,A_t\sim b\bigr]\\
+&=\mathbb E_b\bigl[\rho_t\delta_t^2\bigr]
+\quad(\mu\text{ 为 }b\text{ 下的分布时}).
+\end{aligned}
+\]
+<span class="eqtag">(伴 2)</span></div>
+<p>最后一行是 SGD 需要的形式：目标是可从经验中采样的期望。对单样本 \(\rho_t\delta_t^2\) 求梯度（注意 \(\delta_t=R_{t+1}+\gamma\hat v(S_{t+1},\mathbf w_t)-\hat v(S_t,\mathbf w_t)\) 对 \(\mathbf w\) 的导数含后继项）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}
+&=\mathbf w_t-\frac{\alpha}{2}\nabla\bigl(\rho_t\delta_t^2\bigr)
+=\mathbf w_t-\alpha\rho_t\delta_t\nabla\delta_t\\
+&=\mathbf w_t+\alpha\rho_t\delta_t
+\Bigl[\nabla\hat v(S_t,\mathbf w_t)
+-\gamma\nabla\hat v(S_{t+1},\mathbf w_t)\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(11.23)</span></div>
+<p>与半梯度 TD (11.2) 相比只多了最后一项 \(-\gamma\nabla\hat v(S_{t+1},\mathbf w_t)\)——把梯度补全，就成了真 SGD，收敛稳健。这叫<strong>朴素残差梯度</strong>算法。问题是它收敛到的地方未必好。</p>
+<p><strong>A-split 例子（原书例 11.2）与脚本验算。</strong>三状态回合制 MRP：从 A 出发，等概率去 B（再终止、奖励 1）或 C（再终止、奖励 0），A 处奖励 0，\(\gamma=1\)，同策略、表格表示（每状态独立参数，本应是 trivial 的问题）。真值 \(v(A)=1/2,v(B)=1,v(C)=0\)。朴素残差梯度却收敛到 \(v(B)=3/4,v(C)=1/4\)（\(v(A)=1/2\) 正确）。算 TDE（两步平均）：真值处第一步 \(|\delta|=1/2\)、平方 \(1/4\)，第二步 \(\delta=0\)，平均 \(1/8=0.1250\)；朴素解处每步 \(|\delta|=1/4\)、平方 \(1/16\)，平均 \(1/16=0.0625\)——更小。脚本对 TDE 求梯度解线性方程组，极小点确为 \((0.5,0.75,0.25)\)。根源：TDE 罚的是单样本 \(\delta_t^2\)，其中含转移随机性带来的不可约方差；把 B、C 的价值往中间拉，能减小第一步的 \(|\delta|\)（时间平滑），代价是第二步出现误差，净 TDE 反而更低。最小化 TDE 做的是时间平滑，不是准确预测——哪怕表格表示、真值可精确表示，它也找错。</p>
+<h3 id="s-11-5-2"><span class="num">11.5.2</span> 残差梯度：双采样问题</h3>
+<p>更好的想法是最小化 BE (11.19)：精确价值处 BE 为 0，A-split 不成问题。重复上面的推导但用期望 TD 误差（期望均以 \(S_t\) 为条件）：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}
+&=\mathbf w_t-\frac{\alpha}{2}
+\nabla\Bigl(\mathbb E_\pi[\delta_t]^2\Bigr)
+=\mathbf w_t-\frac{\alpha}{2}
+\nabla\Bigl(\mathbb E_b[\rho_t\delta_t]^2\Bigr)\\
+&=\mathbf w_t
+-\alpha\,\mathbb E_b[\rho_t\delta_t]\,
+\nabla\mathbb E_b[\rho_t\delta_t]\\
+&=\mathbf w_t+\alpha\,
+\mathbb E_b\bigl[\rho_t\bigl(R_{t+1}
++\gamma\hat v(S_{t+1},\mathbf w)\bigr)
+-\hat v(S_t,\mathbf w)\bigr]\\
+&\qquad\times\Bigl(\nabla\hat v(S_t,\mathbf w)
+-\gamma\,\mathbb E_b\bigl[\rho_t
+\nabla\hat v(S_{t+1},\mathbf w)\bigr]\Bigr).
+\end{aligned}
+\]
+<span class="eqtag">(伴 3)</span></div>
+<p>这叫<strong>残差梯度</strong>算法。若把所有期望都用单样本代替，几乎退化为 (11.23)（状态价值情形 \(\rho_t\) 的处理有细微差别，动作价值情形则完全一致）——但那是朴素的，因为 (伴 3) 里后继状态 \(S_{t+1}\) 出现在两个相乘的期望中，要无偏估计乘积需要两个独立的后继样本，而真实交互每步只给一个。两个补救：环境确定性时两个样本必然相同，朴素版即合法；或用模拟器回滚到 \(S_t\) 再采一个独立后继。两种情形下残差梯度保证收敛到 BE 的极小点（线性时唯一），且对非线性逼近也稳健。</p>
+<p>但仍有三重不满。其一，经验上慢、远慢于半梯度方法（甚至有人提议先用半梯度、再渐切换到残差梯度换取保证）。其二，收敛到的值似乎仍是错的：表格情形没问题（贝尔曼方程可精确满足），但真有函数逼近时 BE 目标本身选错了点——A-presplit 例子（原书例 11.3）：回合等概率从 \(A_1\) 或 \(A_2\) 开始，两者在逼近器看来完全相同（共享一个参数，如同一个 A），\(A_1\to B\)（奖励 0）再终止得 1，\(A_2\to C\) 再终止得 0，B、C 各有独立参数。外部观察与 A-split 完全一致，真值仍是 B 为 1、C 为 0、A 的最佳共享值 \(1/2\)；半梯度 TD 收敛到这组理想值，朴素残差梯度收敛到 \(3/4,1/4\)。此例转移确定性，残差梯度与朴素版相同，于是 \(3/4,1/4\) 也就是 BE 的极小点——确定性问题里 BE 与 TDE 处处相等，最小化 BE 继承了同样的失败模式。其三是下节的可学性问题，同属 BE 目标本身的毛病。</p>
+<div class="warn"><span class="tag">坑</span><p>「真 SGD」只保证收敛到目标的极小点，不保证目标选得对。TDE 把转移噪声也当误差罚，BE 在逼近下偏好时间平滑的解；给半梯度 TD 补上 \(-\gamma\nabla\hat v(S_{t+1})\) 换来稳定性、却换走了解的正确性，这是本节最容易被「梯度补全」叙事掩盖的账。</p></div>
+<hr>
+<h2 id="s-11-6"><span class="num">11.6</span> 贝尔曼误差不可学</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-6">原文 §11.6</a></p>
+<p><strong>基础知识。</strong>这里的「可学」（learnable）不是机器学习里「多项式样本可学」的效率概念，而是更基本的：给无限多经验数据，能否算出/估出该量。许多看似有意义的量由 MDP 内部结构定义、却不能从可观测的特征向量、动作、奖励序列中确定，称不可学。本节证明 BE 不可学——这是不用它作目标的最强理由；顺带说明 VE 也不可学、但其最优点可学。</p>
+<p>先看两个 MRP（单动作 MDP）：所有状态特征相同（\(x=1\)，估计值同为 \(w\)），可观测的只有奖励序列。左 MRP 单状态自环、每步等概率发 0 或 2；右 MRP 两状态、每步等概率停留或切换，一状态恒发 0、另一状态恒发 2，初始状态等概率。两者产生的可观测数据分布完全相同（无穷串等概率 0/2），无限数据也分不清是哪个 MRP——状态数、随机/确定都不可学。VE 同样不可学：\(\gamma=0\) 时三状态真值依次 1、0、2，取 \(w=1\)，左 MRP 的 VE 为 0、右 MRP 为 1；数据分布相同而 VE 不同，VE 不是数据分布的函数。</p>
+<p>但 VE 有出路：上例中 \(w=1\) 对两个 MRP 都是最优（设 \(\mu\) 在右 MRP 两状态上相同）。这不是巧合——数据分布相同的所有 MDP 有相同的 VE 最优参数。证明经由一个明显可学的目标：均方回报误差 RE，即估计与实际回报之差平方的期望。同策略下</p>
+<div class="math">
+\[
+\begin{aligned}
+\overline{\mathrm{RE}}(\mathbf w)
+&\doteq\mathbb E\Bigl[\bigl(G_t
+-\hat v(S_t,\mathbf w)\bigr)^2\Bigr]\\
+&=\overline{\mathrm{VE}}(\mathbf w)
++\mathbb E\Bigl[\bigl(G_t-v_\pi(S_t)\bigr)^2\Bigr].
+\end{aligned}
+\]
+<span class="eqtag">(11.24)</span></div>
+<p>推导（习题 11.4）：先按 \(S_t=s\) 条件展开期望，在误差里加减 \(v_\pi(s)\)：\(G_t-\hat v=(G_t-v_\pi(s))+(v_\pi(s)-\hat v)\)，平方展开的交叉项 \(2\,\mathbb E[G_t-v_\pi(s)\mid s]\,(v_\pi(s)-\hat v)\) 因 \(\mathbb E[G_t\mid S_t=s]=v_\pi(s)\) 而为零，剩下的正是 (11.24)。第二项是回报的方差、不依赖 \(\mathbf w\)，所以 RE 与 VE 最优点相同：VE 不可学，但优化它的参数可学（蒙特卡洛优化的正是 RE）。</p>
+<p>BE 则不同：它不可学，且其极小点也不可学。原书例 11.4 给出一对数据分布相同的 MRP：左 MRP 两状态 A、B 表示可区分；右 MRP 三状态 A、B、\(B'\)，其中 B 与 \(B'\) 外观相同、共享参数（\(\mathbf w\) 两分量分别给 A 与 B/\(B'\)），三状态等时占用、\(\mu(s)=1/3\)。两者可观测数据相同：单个 A 后跟奖励 0，然后若干个表观 B、每个后跟奖励 1、最后一个后跟 \(-1\)，循环往复，\(k\) 个 B 的概率同为 \(2^{-k}\)。取 \(\mathbf w=\mathbf0\)：左 MRP 这是精确解、BE 为 0；右 MRP 在 B 与 \(B'\) 处平方误差各 1，\(\overline{\mathrm{BE}}=\frac13\cdot1+\frac13\cdot1=\frac23\)。数据分布相同而 BE 不同，BE 不可学。更进一步，极小点也不同：左 MRP 对任何 \(\gamma\) 极小点都是 \(\mathbf w=\mathbf0\)；右 MRP 的极小点是 \(\gamma\) 的复杂函数，\(\gamma\to1\) 时趋于 \((-1/2,0)^\top\)。直觉上 A 有专属参数、后继价值近 0、本应取 0，但把 \(\hat v(A)\) 压负能减小「从 B 进入 A」那步的误差（那步奖励 \(-1\) 意味着 B 应比 A 高 1，而 B 近 0，于是 A 被往 \(-1\) 拉），\(-1/2\) 是进出 A 两步误差的折中。结论：BE 的极小点不能仅从数据估计，需要数据之外的 MDP 知识；原则上无法把 BE 当学习目标追求。</p>
+<p>原书图 11.4 把这层关系画成包含关系：数据分布完全决定可学目标的最优点；蒙特卡洛目标（RE）可学，自举目标里 PBE 可学（下节），而 VE、BE 本身不可学（VE 的最优点可学、BE 的不可学）。</p>
+<div class="key"><span class="tag">结果</span><p>目标函数的选择先过可学性这一关：只依赖可观测数据分布的目标（RE、PBE）才可能被 SGD 真正优化；BE 连极小点都不是数据分布的函数，残差梯度的双采样困难只是它不可学的表面症状。</p></div>
+<hr>
+<h2 id="s-11-7"><span class="num">11.7</span> Gradient-TD 方法</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-7">原文 §11.7</a></p>
+<p><strong>基础知识。</strong>本节对 PBE (11.22) 做 SGD。Gradient-TD 是真 SGD，离策略、非线性逼近下都有稳健收敛性；线性情形 PBE 有精确零点即 TD 不动点 \(\mathbf w_{\mathrm{TD}}\)。最小二乘法（§9.8）也能求它，但复杂度 \(O(d^2)\)；目标是 \(O(d)\) 的 SGD，代价是计算量约翻倍、且要维护第二个参数向量。以下设线性逼近 \(\hat v(s,\mathbf w)=\mathbf w^\top\mathbf x(s)\)，记 \(\mathbf x_t=\mathbf x(S_t)\)。</p>
+<h3 id="s-11-7-1"><span class="num">11.7.1</span> PBE 的矩阵展开 (11.25)(11.26) 与梯度 (11.27)</h3>
+<p>把 (11.22) 用矩阵写开：</p>
+<div class="math">
+\[
+\begin{aligned}
+\overline{\mathrm{PBE}}(\mathbf w)
+&=\|\Pi\bar{\boldsymbol\delta}_{\mathbf w}\|_\mu^2
+=(\Pi\bar{\boldsymbol\delta}_{\mathbf w})^\top
+D(\Pi\bar{\boldsymbol\delta}_{\mathbf w})\\
+&=\bar{\boldsymbol\delta}_{\mathbf w}^\top
+\Pi^\top D\Pi\,
+\bar{\boldsymbol\delta}_{\mathbf w}\\
+&=\bar{\boldsymbol\delta}_{\mathbf w}^\top
+DX\bigl(X^\top DX\bigr)^{-1}X^\top D\,
+\bar{\boldsymbol\delta}_{\mathbf w}
+\end{aligned}
+\]
+<span class="eqtag">(11.25)</span></div>
+<p>第二行用 (11.14)，第三行用 (11.13) 与恒等式 \(\Pi^\top D\Pi=DX(X^\top DX)^{-1}X^\top D\)（把 \(\Pi=X(X^\top DX)^{-1}X^\top D\) 代入、利用 \(D\) 对称与中间项相消即得）。再 regroup 成三因子乘积：</p>
+<div class="math">
+\[
+\overline{\mathrm{PBE}}(\mathbf w)
+=\Bigl(X^\top D\bar{\boldsymbol\delta}_{\mathbf w}\Bigr)^\top
+\bigl(X^\top DX\bigr)^{-1}
+\Bigl(X^\top D\bar{\boldsymbol\delta}_{\mathbf w}\Bigr).
+\]
+<span class="eqtag">(11.26)</span></div>
+<p>对 \(\mathbf w\) 求梯度（中间矩阵与 \(\mathbf w\) 无关、且对称，用二次型求导法则）：</p>
+<div class="math">
+\[
+\nabla\overline{\mathrm{PBE}}(\mathbf w)
+=2\Bigl[\nabla\bigl(X^\top D
+\bar{\boldsymbol\delta}_{\mathbf w}\bigr)\Bigr]^\top
+\bigl(X^\top DX\bigr)^{-1}
+\Bigl(X^\top D\bar{\boldsymbol\delta}_{\mathbf w}\Bigr).
+\]
+<span class="eqtag">(伴 4)</span></div>
+<p>要做 SGD，需每步采一个期望等于上式（负半）的量。取 \(\mu\) 为 \(b\) 下的状态分布，三因子都能写成该分布下的期望。末因子：\(X^\top D\bar{\boldsymbol\delta}_{\mathbf w}=\sum_s\mu(s)\mathbf x(s)\bar\delta_{\mathbf w}(s)=\mathbb E[\rho_t\delta_t\mathbf x_t]\)，正是半梯度 TD (11.2) 更新方向的期望（\(\rho_t\) 把动作分布从 \(b\) 换到 \(\pi\)，与 §11.1 同理）。首因子是这个期望的梯度转置：\(\nabla\mathbb E[\rho_t\delta_t\mathbf x_t]^\top=\mathbb E[\rho_t\nabla\delta_t^\top\mathbf x_t^\top]=\mathbb E[\rho_t(\gamma\mathbf x_{t+1}-\mathbf x_t)\mathbf x_t^\top]\)（用回合制 \(\delta_t=R_{t+1}+\mathbf w^\top(\gamma\mathbf x_{t+1}-\mathbf x_t)\)，对 \(\mathbf w\) 求导即得）。中因子是特征外积期望的逆：\(X^\top DX=\sum_s\mu(s)\mathbf x(s)\mathbf x(s)^\top=\mathbb E[\mathbf x_t\mathbf x_t^\top]\)。代回得</p>
+<div class="math">
+\[
+\begin{aligned}
+\nabla\overline{\mathrm{PBE}}(\mathbf w)
+=2\,\mathbb E\bigl[\rho_t
+(\gamma\mathbf x_{t+1}-\mathbf x_t)
+\mathbf x_t^\top\bigr]
+&\bigl(\mathbb E[\mathbf x_t\mathbf x_t^\top]\bigr)^{-1}\\
+&\times\mathbb E[\rho_t\delta_t\mathbf x_t].
+\end{aligned}
+\]
+<span class="eqtag">(11.27)</span></div>
+<p>进展并不显然：三因子乘积里首末两因子都依赖 \(\mathbf x_{t+1}\)、不独立，分别采样再相乘会得到有偏梯度估计——和残差梯度的双采样问题同源。分别估计存储三因子则要存两个 \(d\times d\) 矩阵并求逆，\(O(d^2)\)。Gradient-TD 的巧思是只存后两因子的乘积：矩阵乘向量仍是向量。</p>
+<h3 id="s-11-7-2"><span class="num">11.7.2</span> 第二参数向量 (11.28) 与 LMS 更新</h3>
+<p>记第二个待学向量为 \(\mathbf v\)（注意与价值函数无关，只是辅助参数）：</p>
+<div class="math">
+\[
+\mathbf v\approx
+\bigl(\mathbb E[\mathbf x_t\mathbf x_t^\top]\bigr)^{-1}
+\mathbb E[\rho_t\delta_t\mathbf x_t].
+\]
+<span class="eqtag">(11.28)</span></div>
+<p>这是线性最小二乘的正规方程解：\(\mathbf v\) 是用特征 \(\mathbf x_t\) 拟合 \(\rho_t\delta_t\) 的最佳线性预测系数，即最小化 \(\mathbb E[(\mathbf v^\top\mathbf x_t-\rho_t\delta_t)^2]\)。增量求解它正是经典 LMS 规则（带重要性采样比）：</p>
+<div class="math">
+\[
+\mathbf v_{t+1}\doteq\mathbf v_t
++\beta\bigl(\rho_t\delta_t
+-\mathbf v_t^\top\mathbf x_t\bigr)\mathbf x_t,
+\]
+<span class="eqtag">(伴 5)</span></div>
+<p>\(\beta&gt;0\) 是第二个步长。存储与每步计算都是 \(O(d)\)。直觉：\(\mathbf v^\top\mathbf x_t\) 学的是「在状态 \(S_t\) 处、按 \(\pi\) 修正后的期望 TD 误差」的线性近似——即贝尔曼误差在特征空间上的投影系数，这正是 PBE 里被投影的那部分。</p>
+<h3 id="s-11-7-3"><span class="num">11.7.3</span> GTD2 与 TDC：(11.29) 的两种采样</h3>
+<p>有了 \(\mathbf v_t\approx\)(11.28)，主参数按 SGD 更新：</p>
+<div class="math">
+\[
+\begin{aligned}
+\mathbf w_{t+1}
+&=\mathbf w_t-\frac{\alpha}{2}
+\nabla\overline{\mathrm{PBE}}(\mathbf w_t)\\
+&=\mathbf w_t+\alpha\,
+\mathbb E\bigl[\rho_t
+(\mathbf x_t-\gamma\mathbf x_{t+1})
+\mathbf x_t^\top\bigr]
+\bigl(\mathbb E[\mathbf x_t\mathbf x_t^\top]\bigr)^{-1}
+\mathbb E[\rho_t\delta_t\mathbf x_t]
+\end{aligned}
+\]
+<span class="eqtag">(11.29)</span></div>
+<p>（第二行代入 (11.27) 并翻转首因子符号）。把后两因子换成 \(\mathbf v_t\)、首因子用单样本估计，得 <strong>GTD2</strong>：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\rho_t(\mathbf x_t-\gamma\mathbf x_{t+1})
+\bigl(\mathbf x_t^\top\mathbf v_t\bigr).
+\]
+<span class="eqtag">(伴 6)</span></div>
+<p>先算内积 \(\mathbf x_t^\top\mathbf v_t\)（标量），全程 \(O(d)\)。再多做几步代数可得稍好的算法：把 (11.29) 首因子拆开，\(\mathbb E[\rho_t\mathbf x_t\mathbf x_t^\top]=\mathbb E[\mathbf x_t\mathbf x_t^\top]\)（因 \(\mathbb E_b[\rho_t\mid S_t]=1\)），于是首项与中因子逆相消、恰好还原半梯度 TD 的期望更新，剩下一项修正：</p>
+<div class="math">
+\[
+\mathbf w_{t+1}\doteq\mathbf w_t
++\alpha\rho_t\Bigl[\delta_t\mathbf x_t
+-\gamma\mathbf x_{t+1}
+\bigl(\mathbf x_t^\top\mathbf v_t\bigr)\Bigr].
+\]
+<span class="eqtag">(伴 7)</span></div>
+<p>这叫 <strong>TDC</strong>（TD with gradient correction，又名 GTD(0)）：就是半梯度 TD 更新 \(\alpha\rho_t\delta_t\mathbf x_t\) 加修正项 \(-\alpha\rho_t\gamma\mathbf x_{t+1}(\mathbf x_t^\top\mathbf v_t)\)。修正项的角色正是补上半梯度缺失的「目标对 \(\mathbf w\) 的依赖」，但补的是投影后的贝尔曼误差而非单样本后继梯度，所以不像朴素残差梯度那样被噪声带偏。原书图 11.5 是 TDC 在 Baird 反例上的表现（\(\alpha=0.005,\beta=0.05\)）：PBE 如愿降到 0，但 \(\mathbf w\) 各分量并不趋于 0、VE 仍接近 2——系统确实在朝最优解（\(\hat v\equiv0\) 对应 \(\mathbf w\) 正比于 \((1,1,1,1,1,1,4,2)^\top\)）收敛，只是 PBE 已近 0 后梯度极小、进展极慢。稳定不等于快，这是 Gradient-TD 的已知代价。</p>
+<p><strong>脚本验算（TDC 修正项的账）。</strong>取 \(\mathbf x_t=(1,0)^\top,\mathbf x_{t+1}=(0,2)^\top,\mathbf v_t=(0.3,-0.1)^\top,\rho_t=2,\delta_t=1.5,\alpha=0.1,\gamma=1\)（脚本取 \(\gamma\) 并入 \(\mathbf x_{t+1}\) 的简化账）：半梯度部分 \(\alpha\rho_t\delta_t\mathbf x_t=(0.3,0)^\top\)，修正项 \(-\alpha\rho_t\mathbf x_{t+1}(\mathbf x_t^\top\mathbf v_t)=(0,-0.12)^\top\)，TDC 总更新 \((0.3,-0.12)^\top\)；同一账下 GTD2 (伴 6) 的更新是 \((0.06,-0.12)^\top\)。两式修正方向相同、半梯度分量不同，正对应上面代数里「相消还原」的那一步。</p>
+<p>结构上 GTD2/TDC 都是<strong>级联</strong>（cascade）：主过程 \(\mathbf w\) 的逻辑依赖副过程 \(\mathbf v\) 已（近似）收敛，副过程不受主过程影响。收敛证明常用双时间尺度假设：副过程快、主过程慢，极限下 \(\beta\to0\) 且 \(\alpha/\beta\to0\)。扩展方向包括动作价值与控制（GQ）、资格迹（GTD(\(\lambda\))、GQ(\(\lambda\))）、非线性逼近，以及在半梯度与 Gradient-TD 之间插值的 Hybrid-TD（\(\pi\) 与 \(b\) 接近时像半梯度、相差大时像 Gradient-TD）。Gradient-TD 是目前理解最透、用得最广的稳定离策略方法。</p>
+<div class="warn"><span class="tag">坑</span><p>其一，\(\mathbf v\) 不是价值估计、不要拿它当 \(\hat v\) 用，它拟合的是 \(\rho_t\delta_t\)；其二，\(\beta\) 通常要比 \(\alpha\) 大（副过程更快），照原书图 11.5 的 \(\alpha=0.005,\beta=0.05\) 是十倍关系，把两者设成同量级会破坏级联假设、实践中明显变差；其三，PBE 降到 0 不等于 VE 小，Baird 例子里 VE 长时间停在 2 附近——汇报结果时别只报 PBE。</p></div>
+<hr>
+<h2 id="s-11-8"><span class="num">11.8</span> Emphatic-TD 方法</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-8">原文 §11.8</a></p>
+<p><strong>基础知识。</strong>第二条路线不换目标、换分布：线性半梯度 TD 在同策略分布下稳定，靠的是 §9.4 中矩阵 \(A\) 的正定性与 \(\mu_\pi\) 和 \(\pi\) 下转移概率的匹配（离策略时 \(A\) 一般定义为 \(\mathbb E_{s\sim b}[\mathbf x(s)\,\mathbb E[\gamma\mathbf x(S_{t+1})-\mathbf x(s)\mid S_t=s,A_t\sim\pi]^\top]\) 一类形式，正定性不再保证）。离策略时重要性采样修正了转移、但状态分布仍是 \(b\) 的，错位依旧。Emphatic-TD（§9.11 已为同策略引入）给状态重新加权——强调一些、淡化一些——把更新分布掰回同策略分布，稳定性随之恢复。</p>
+<p>「同策略分布」其实不唯一：无折扣回合制里，回合如何开始有多种方式（靠近终止状态开始、或远离开始），只要转移全由 \(\pi\) 产生、且遇到的状态都更新到终止，所得分布都是同策略分布、都保证稳定。折扣可看作伪终止：\(\gamma=0.9\) 即每步以 0.1 概率终止并立即在后继状态重启；重启方式可选，这给了构造同策略分布的自由度——不把新状态算作重启，折扣会迅速把同策略分布限制得很窄。一步 Emphatic-TD（回合制状态价值）定义为</p>
+<div class="math">
+\[
+\begin{aligned}
+\delta_t&\doteq R_{t+1}
++\gamma\hat v(S_{t+1},\mathbf w_t)
+-\hat v(S_t,\mathbf w_t),\\
+\mathbf w_{t+1}&\doteq\mathbf w_t
++\alpha M_t\rho_t\delta_t
+\nabla\hat v(S_t,\mathbf w_t),\\
+M_t&\doteq I_t+\gamma\rho_{t-1}M_{t-1},
+\end{aligned}
+\]
+<span class="eqtag">(伴 8)</span></div>
+<p>其中 \(I_t\) 是任意给定的 interest（关心程度），\(M_t\) 是 emphasis（强调权重），\(M_{-1}=0\)。与 (11.2) 相比只多了标量 \(M_t\)。\(M_t\) 的递推在累积「从某个被关心的状态出发、按 \(\pi\) 走到 \(S_t\) 的折扣概率权重」：\(\rho_{t-1}\) 把上一步动作分布从 \(b\) 换到 \(\pi\)，\(\gamma\) 是伪终止的存活概率，\(I_t\) 是新注入的关心。于是 \(\mathbb E_b[M_t\cdot(\text{更新})]\) 等效于在某个同策略分布下更新，§9.4 的正定性论证重新成立。</p>
+<p><strong>脚本验算（\(M_t\) 的方差账）。</strong>Baird 反例中 \(\rho_t\) 以 \(6/7\) 概率为 0（虚线动作）、\(1/7\) 概率为 7（实线动作）：\(\mathbb E_b[\rho_t]=1\)、\(\mathbb E_b[\rho_t^2]=7\)、\(\mathrm{Var}=6\)。取 \(I_t\equiv1,\gamma=0.99\)，\(M_t\) 随 \(\rho_{t-1}\) 序列 \(0,7,0,7,7\) 的取值依次为 \(1.0,7.93,1.0,7.93,55.9549\)——连着两次实线动作就把强调权重放大到约 56。原书图 11.6 是 Emphatic-TD 在 Baird 反例上的<strong>期望</strong>轨迹（\(I_t\equiv1,\alpha=0.03\)）：有振荡但最终收敛、VE 降到 0；但直接跑采样版方差高到几乎无法得到一致的实验结果——理论收敛、实践不收敛。这正是下一节方差问题的典型样本。</p>
+<div class="warn"><span class="tag">坑</span><p>\(M_t\) 不是步长调度、不能凭手感调：它由 \(I_t\) 与 \(\rho\) 历史递推决定，自由度只在 interest 的设定。把 \(M_t\) 截断或归一化来压方差会破坏「等效同策略分布」的论证，得到的是另一个无保证的算法——可以做，但要知道保证已经没了。</p></div>
+<hr>
+<h2 id="s-11-9"><span class="num">11.9</span> 降低方差</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-9">原文 §11.9</a></p>
+<p><strong>基础知识。</strong>本节无新编号公式，是方差问题的清单。离策略学习方差天然更大：数据与目标策略关系越远，能学到的越少（极端时什么都学不到）；只有 \(b\) 与 \(\pi\) 相近、访问相似状态与动作时才有实质进展。反过来，任一策略都有大量相近邻居，离策略的意义正是向这一大片相近策略泛化。方法在期望意义下稳定之后，瓶颈就是方差。</p>
+<p>重要性采样为何特别怕方差：比值 \(\rho_t\) 期望为 1（(5.13)），但实际值可极大或为 0；连乘 \(\rho_{t+1}\cdots\rho_{t+n}\) 期望仍为 1、方差却随步数膨胀（如上节 Baird 的单步 \(\mathrm{Var}(\rho_t)=6\)，连乘只会更糟）。这些比值乘在步长上，等于步长本身随机剧烈变化：偶尔的巨大步会把参数踢到梯度完全不同的区域，破坏 SGD 靠多步平均估梯度的前提；把 \(\alpha\) 压小到能防大步，期望步长又小得学习极慢。可借的工具包括动量、Polyak–Ruppert 平均（参数平均）、逐分量自适应步长、以及「重要性权重感知」的更新。第 5 章的加权重要性采样方差好得多，但推广到函数逼近很难、只能近似且要保持 \(O(d)\)。树备份（§7.5、(11.7)(11.8)）证明了不用重要性采样也能离策略学习，这条线已有稳定且更高效的扩展。互补的思路是让目标策略部分地由行为策略定义、保证两者永不相差太远（如 recognizer 类方法），从源头封顶 \(\rho_t\)。</p>
+<hr>
+<h2 id="s-11-10"><span class="num">11.10</span> 小结与编号速查</h2>
+<p><a class="src" href="../rlbook/ch11-off-policy-methods-with-approximation.html#s-11-10">原文 §11.10</a></p>
+<p>全章逻辑链：离策略困难分两半——目标修正靠重要性采样（(11.1)–(11.8) 直译表格算法），分布错位则致命：\(w\to2w\)、Baird、Tsitsiklis–Van Roy 三个反例（(11.9)(11.10)）显示半梯度方法、甚至每步最优拟合都会发散，提炼为致命三元组（§11.3）。几何语言（§11.4）把问题说清：投影 \(\Pi\)（(11.12)(11.13)）与贝尔曼算子 \(\mathcal B_\pi\)（(11.20)）的复合在错位分布下可扩张；VE、BE、PBE（(11.19)(11.22)）是三种不同的「最接近」。在 BE 上做 SGD（§11.5）收敛稳健但解错（A-split/A-presplit），且 BE 不可学（§11.6，(11.24) 对照 VE）。两条可行路线：Gradient-TD 对 PBE 做 SGD（(11.25)–(11.29)，第二向量 \(\mathbf v\) 换 \(O(d)\)），Emphatic-TD 用强调权重把分布掰回同策略（(伴 8)）；两者都已在 Baird 反例上（期望意义下）收敛，但一个慢、一个方差大，方差治理（§11.9）是未竟之事。原书的收尾判断：这一领域仍新而未定，哪些复杂性真正必要、如何与降方差手段结合，都还没有答案。</p>
+<div class="tablewrap"><table>
+<thead><tr><th>编号</th><th>是什么</th><th>关键假设 / 用途</th></tr></thead>
+<tbody>
+<tr><td>(11.1)</td><td>单步重要性采样比 \(\rho_t\)</td><td>需覆盖条件 \(b&gt;0\)；\(\mathbb E_b[\rho_t]=1\)</td></tr>
+<tr><td>(11.2)</td><td>半梯度离策略 TD(0)</td><td>\(\rho_t\) 乘整步；分布仍是 \(\mu_b\)</td></tr>
+<tr><td>(11.3)</td><td>回合制 TD 误差</td><td>折扣 \(\gamma\)；贝尔曼误差的样本版</td></tr>
+<tr><td>(11.4)</td><td>持续制差分 TD 误差</td><td>减 \(\bar R_t\)、无 \(\gamma\)</td></tr>
+<tr><td>(11.5)</td><td>半梯度 Expected Sarsa</td><td>不用 \(\rho_t\)；目标按 \(\pi\) 解析求和</td></tr>
+<tr><td>(11.6)</td><td>n 步半梯度 Sarsa</td><td>\(\rho\) 连乘不含 \(\rho_t\)；方差随 n 膨胀</td></tr>
+<tr><td>(11.7)</td><td>n 步树备份更新</td><td>无重要性采样；离策略性在回报里</td></tr>
+<tr><td>(11.8)</td><td>树备份回报</td><td>权重 \(\prod\pi(A_i\mid S_i)\le1\)</td></tr>
+<tr><td>(11.9)</td><td>Baird 的期望 DP 更新</td><td>均匀分布更新；谱半径 \(1.002393&gt;1\)</td></tr>
+<tr><td>(11.10)</td><td>Tsitsiklis–Van Roy 最小二乘迭代</td><td>\(\gamma&gt;5/(6-4\varepsilon)\) 即发散</td></tr>
+<tr><td>(11.11)</td><td>\(\mu\)-加权范数</td><td>\(\overline{\mathrm{VE}}=\|v_{\mathbf w}-v_\pi\|_\mu^2\)</td></tr>
+<tr><td>(11.12)</td><td>投影算子 \(\Pi\)</td><td>子空间内最近点；\(\Pi v_\pi\) 为 VE 最优</td></tr>
+<tr><td>(11.13)</td><td>投影矩阵</td><td>加权最小二乘正规方程；逆不存在用伪逆</td></tr>
+<tr><td>(11.14)(11.15)</td><td>范数与 \(v_{\mathbf w}\) 的矩阵写法</td><td>\(\|v\|_\mu^2=v^\top Dv\)，\(v_{\mathbf w}=X\mathbf w\)</td></tr>
+<tr><td>(11.16)</td><td>\(v_\pi\) 的贝尔曼方程</td><td>唯一精确解</td></tr>
+<tr><td>(11.17)(11.18)</td><td>贝尔曼误差 \(\bar\delta_{\mathbf w}(s)\)</td><td>TD 误差的期望</td></tr>
+<tr><td>(11.19)</td><td>均方贝尔曼误差 BE</td><td>极小点不同于 VE 最优；不可学</td></tr>
+<tr><td>(11.20)</td><td>贝尔曼算子 \(\mathcal B_\pi\)</td><td>\(\bar{\boldsymbol\delta}_{\mathbf w}=\mathcal B_\pi v_{\mathbf w}-v_{\mathbf w}\)</td></tr>
+<tr><td>(11.21)</td><td>不动点 \(v_\pi=\mathcal B_\pi v_\pi\)</td><td>(11.16) 的算子写法</td></tr>
+<tr><td>(11.22)</td><td>均方投影贝尔曼误差 PBE</td><td>零点即 TD 不动点；Gradient-TD 的目标</td></tr>
+<tr><td>(11.23)</td><td>朴素残差梯度更新</td><td>真 SGD 但解错（A-split \(3/4,1/4\)）</td></tr>
+<tr><td>(11.24)</td><td>RE = VE + 回报方差</td><td>VE 不可学但最优点可学</td></tr>
+<tr><td>(11.25)(11.26)</td><td>PBE 的矩阵展开</td><td>三因子乘积；\(\Pi^\top D\Pi\) 恒等式</td></tr>
+<tr><td>(11.27)</td><td>PBE 梯度的期望形式</td><td>首末因子不独立、不能直接采样相乘</td></tr>
+<tr><td>(11.28)</td><td>第二向量 \(\mathbf v\) 的定义</td><td>拟合 \(\rho_t\delta_t\) 的最小二乘解</td></tr>
+<tr><td>(11.29)</td><td>Gradient-TD 主更新（期望形式）</td><td>采样得 GTD2 (伴 6)；化简得 TDC (伴 7)</td></tr>
+<tr><td>(伴 1)</td><td>\(w\to2w\) 放大因子</td><td>\(\gamma&gt;1/2\) 发散、与 \(\alpha\) 无关</td></tr>
+<tr><td>(伴 2)</td><td>均方 TD 误差 TDE</td><td>罚含噪声的 \(\delta_t^2\)；时间平滑</td></tr>
+<tr><td>(伴 3)</td><td>残差梯度更新</td><td>需双后继样本；BE 不可学</td></tr>
+<tr><td>(伴 4)</td><td>PBE 梯度（矩阵形式）</td><td>(11.27) 的前身</td></tr>
+<tr><td>(伴 5)</td><td>\(\mathbf v\) 的 LMS 更新</td><td>步长 \(\beta\) 通常大于 \(\alpha\)</td></tr>
+<tr><td>(伴 6)(伴 7)</td><td>GTD2 / TDC 采样更新</td><td>TDC = 半梯度 TD + 梯度修正项</td></tr>
+<tr><td>(伴 8)</td><td>Emphatic-TD 三式</td><td>\(M_t\) 掰回同策略分布；方差大</td></tr>
+</tbody></table></div>
+<div class="warn"><span class="tag">坑</span><p>常见坑汇总：(11.2) 漏乘 \(\rho_t\) 或只乘自举项；(11.6) 的 \(\rho\) 连乘下标错位；以为 Expected Sarsa/树备份不用重要性采样就没有分布问题；把致命三元组当必然发散或当无害；减小 \(\alpha\) 试图治 Baird 式发散（只减速不治愈）；给半梯度 TD 补后继梯度当「修好」（朴素残差梯度解错）；拿 BE 当可优化目标（不可学、需双采样）；把 Gradient-TD 的 \(\mathbf v\) 当价值估计；\(\beta\) 与 \(\alpha\) 同量级破坏级联；只报 PBE 不报 VE；截断 \(M_t\) 压方差却仍宣称 Emphatic-TD 的保证；忽视 \(\rho\) 连乘的方差、把 n 步离策略更新的 \(\alpha\) 按同策略经验设。</p></div>
+<footer><p>纯静态 HTML · 本地 KaTeX · 面向 360 CSS px 单列阅读。</p><p>配套阅读：<a href="../rlbook/ch11-off-policy-methods-with-approximation.html">强化学习导论 · 第 11 章原文</a>。</p></footer>
+</article>
+</main>
+<script src="../assets/katex/katex.min.js" defer></script>
+<script src="../assets/katex/auto-render.min.js" defer></script>
+<script src="series.js"></script>
+<script src="../assets/js/nav.js"></script>
+</body>
+</html>
