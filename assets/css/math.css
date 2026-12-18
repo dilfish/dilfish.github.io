@@ -49,7 +49,7 @@ pre code{background:none;border:0;padding:0;font-size:inherit}
 
 /* 面包屑 */
 .crumb{font:13px/1.5 var(--sans);color:var(--muted);margin:0 0 1.4em}
-.crumb a{color:var(--muted);text-decoration:none}
+.crumb a{color:var(--muted);text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
 .crumb a:hover{color:var(--accent)}
 .crumb .sep{margin:0 .45em;opacity:.6}
 
@@ -150,7 +150,6 @@ ul.index li p.note{margin:.45em 0 0;padding:0;border:0;background:none;font-size
 
 /* 首页：系列卡片 */
 .cards{display:grid;gap:1rem;margin:1.4em 0}
-@media (min-width:720px){.cards{grid-template-columns:1fr 1fr}}
 .card{display:block;padding:1.1rem 1.15rem;border:1px solid var(--rule);border-radius:12px;
   background:var(--panel);text-decoration:none;color:var(--ink)}
 .card:hover{border-color:var(--accent);background:var(--accent-soft)}
@@ -163,7 +162,6 @@ ul.index li p.note{margin:.45em 0 0;padding:0;border:0;background:none;font-size
 footer{margin-top:3em;padding-top:1.2em;border-top:1px solid var(--rule);
   font:13px/1.7 var(--sans);color:var(--muted)}
 
-@media (min-width:720px){body{font-size:18px}main{padding:34px 24px 120px}h1{font-size:2rem}h2{font-size:1.42rem}}
 @media (max-width:380px){
   .tablewrap{max-width:100%}
   .tablewrap table{font-size:.84rem}
@@ -418,8 +416,8 @@ details.ttext pre{margin:.2em 0 .5rem;font-size:12.4px}
    公式块外层 .math 只负责横向滚动，视觉框交给站点自己的 .katex-display。 */
 body[data-series="eslmath"] .math{background:none;border:0;border-radius:0;padding:0;
   margin:1.1em 0;text-align:left;font-size:inherit;line-height:inherit}
-a.src{display:block;margin:.2em 0 1.2em;font:13px/1.5 var(--sans);color:var(--muted);
-  text-decoration:none;border-left:2px solid var(--rule);padding-left:.6rem}
+a.src{display:flex;align-items:center;min-height:44px;margin:.2em 0 1.2em;font:13px/1.5 var(--sans);color:var(--muted);
+  text-decoration:none;border-left:2px solid var(--rule);padding:.35rem 0 .35rem .6rem}
 a.src:hover{color:var(--accent);border-color:var(--accent)}
 .note .tag{display:block;font:700 .7rem/1 var(--sans);letter-spacing:.1em;
   text-transform:uppercase;color:var(--muted);margin-bottom:.3rem}
@@ -802,7 +800,8 @@ body[data-series="thellmmath"] .why b{color:var(--accent)}
 body[data-series="thellmmath"] .relnav{
   margin:1em 0 0;padding-top:.7em;border-top:1px dashed var(--rule);
   font:13px/1.7 var(--sans);color:var(--muted)}
-body[data-series="thellmmath"] .relnav a{margin-right:.9em;white-space:nowrap}
+body[data-series="thellmmath"] .relnav a{display:inline-flex;align-items:center;min-height:44px;
+  margin-right:.9em;white-space:nowrap}
 
 @media print{
   body[data-series="thellm"] figure.pageimg{break-inside:avoid}
